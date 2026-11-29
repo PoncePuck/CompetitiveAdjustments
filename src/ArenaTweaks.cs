@@ -1309,6 +1309,9 @@ namespace DashFallMod
 
         private static void LogWireFit()
         {
+            if (DashFallMod.Net.WrapSync.WrappingGovernsRange)
+                return;
+
             var nm = Unity.Netcode.NetworkManager.Singleton;
             bool useSynced = _hasSyncedTweaks && nm != null && !nm.IsServer;
             var cfg = CompetitiveAdjustments.ConfigManager.Config?.CompAdjust;
