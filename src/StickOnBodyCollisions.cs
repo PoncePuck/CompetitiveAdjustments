@@ -92,8 +92,18 @@ namespace CompetitivePuckTweaks.src {
         }
 
         /// <summary>Event listener: a player's team / role / phase changed.</summary>
-        public static void OnPlayerGameStateChanged(Dictionary<string, object> _) {
-            RefreshStickBodyIgnores();
+        public static void OnPlayerGameStateChanged(Dictionary<string, object> msg) {
+            if (msg == null) return;
+            var p = msg["player"] as Player;
+            if (p?.PlayerBody == null) return;
+
+            // only the player whose team or role changed
+            if (p.PlayerBody.Stick != null) {
+                if (GoalieStickIgnoreEnabled && p.Role == PlayerRole.Goalie)
+                    IgnoreOtherPlayersBodies(p.PlayerBody.Stick);
+                else
+                    RestoreStickBodyCollisions(p.PlayerBody.Stick);
+            }
         }
 
         private static void IgnoreOtherPlayersBodies(Stick stick) {
@@ -171,6 +181,33 @@ namespace CompetitivePuckTweaks.src {
             RefreshGoalieStickBodyCollisions();
         }
 
+        public static void IgnoreBody(Stick stick, PlayerBody playerBody) {
+            if (!_goalieIgnoredBodies.TryGetValue(stick, out var state)) {
+                state = new GoalieIgnoreState();
+                _goalieIgnoredBodies[stick] = state;
+            }
+
+            Collider[] stickCols = stick.GetComponentsInChildren<Collider>(true);
+            state.StickColliderCount = stickCols.Length;
+            state.Bodies.RemoveAll(c => c == null);
+
+            // Every pass re-applies every pair rather than skipping the ones already
+            // recorded: Unity drops a pair when either collider is disabled and enabled
+            // again, and ignoring a pair twice is harmless.  The list is only what
+            // RestoreStickBodyCollisions has to undo.
+            foreach (Collider bodyCol in StickPatch.CollectBodyColliders(playerBody)) {
+                if (bodyCol == null)
+                    continue;
+
+                bool applied = false;
+                foreach (Collider stickCol in stickCols)
+                    applied |= StickPatch.SetIgnore(stickCol, bodyCol, true);
+
+                if (applied && !state.Bodies.Contains(bodyCol))
+                    state.Bodies.Add(bodyCol);
+            }
+        }
+
         [HarmonyPatch(typeof(Stick), "OnNetworkPostSpawn")]
         public class Stick_OnNetworkPostSpawn_BodyIgnore_Patch {
             [HarmonyPostfix]
@@ -182,8 +219,16 @@ namespace CompetitivePuckTweaks.src {
         [HarmonyPatch(typeof(PlayerBodyV2), "OnNetworkPostSpawn")]
         public class PlayerBodyV2_OnNetworkPostSpawn_BodyIgnore_Patch {
             [HarmonyPostfix]
-            public static void Postfix() {
-                RefreshStickBodyIgnores();
+            public static void Postfix(PlayerBodyV2 __instance) {
+                // own stick vs own body, then every goalie stick vs this one new body
+                StickPatch.UnapplySelfStickOnBodyCollisions(__instance.Stick);
+                if (GoalieStickIgnoreEnabled) {
+                    foreach (Player player in PlayerManager.Instance.GetSpawnedPlayers()) {
+                        if (player == null || player.PlayerBody == null || player.Role != PlayerRole.Goalie)
+                            continue;
+                        IgnoreBody(player.Stick, __instance);
+                    }
+                }
             }
         }
 
@@ -218,11 +263,6 @@ namespace CompetitivePuckTweaks.src {
             public static void Postfix(Stick __instance) {
                 if (_disablePatch || !__instance.Player)
                     return;
-
-                if (Time.time >= _nextReconcileAt) {
-                    _nextReconcileAt = Time.time + RECONCILE_INTERVAL_SECONDS;
-                    RefreshStickBodyIgnores();
-                }
 
                 try {
                     float stickToBodyDistance = Vector3.Distance(__instance.Rigidbody.transform.position, __instance.PlayerBody.Rigidbody.transform.position);

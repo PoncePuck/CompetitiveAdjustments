@@ -126,6 +126,12 @@ namespace CompetitivePuckTweaks.src {
             if (a == null || b == null || a == b) return false;
             if (!a.enabled || !b.enabled || !a.gameObject.activeInHierarchy || !b.gameObject.activeInHierarchy)
                 return false;
+
+            // Already in the wanted state: skip. IgnoreCollision would rewrite both shapes'
+            // PhysX filter data and make PhysX re-filter all their pairs, even with no change.
+            if (Physics.GetIgnoreCollision(a, b) == ignore)
+                return true;
+
             Physics.IgnoreCollision(a, b, ignore);
             return true;
         }
