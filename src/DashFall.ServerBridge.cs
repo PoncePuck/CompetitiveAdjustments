@@ -26,6 +26,9 @@ namespace PoncePuck.Keybinds
         public bool GoalieDashExtendEnabled = true;
         public bool GoalieStancesEnabled = true;
         public bool SprintShoulderTrailEnabled = true;
+        // Tells the client its lateral / carve keys are live. Defaults off, and a server
+        // from before the section existed never sets the bit, which reads as off too.
+        public bool CompetitiveSkatingEnabled = false;
         
         /// <summary>Pack features into a ushort for network transmission</summary>
         public ushort ToUShort()
@@ -41,6 +44,7 @@ namespace PoncePuck.Keybinds
             if (GoalieDashExtendEnabled) b |= 256;
             if (GoalieStancesEnabled) b |= 512;
             if (SprintShoulderTrailEnabled) b |= 1024;
+            if (CompetitiveSkatingEnabled) b |= 2048;
             return b;
         }
         
@@ -61,7 +65,8 @@ namespace PoncePuck.Keybinds
                 GoalieStandingDashEnabled = (b & 128) != 0,
                 GoalieDashExtendEnabled = (b & 256) != 0,
                 GoalieStancesEnabled = (b & 512) != 0,
-                SprintShoulderTrailEnabled = (b & 1024) != 0
+                SprintShoulderTrailEnabled = (b & 1024) != 0,
+                CompetitiveSkatingEnabled = (b & 2048) != 0
             };
         }
         
@@ -516,7 +521,8 @@ namespace PoncePuck.Keybinds
                 GoalieStandingDashEnabled = cfg.GoalieStandingDashEnabled,
                 GoalieDashExtendEnabled = cfg.GoalieDashExtendEnabled,
                 GoalieStancesEnabled = cfg.GoalieStancesEnabled,
-                SprintShoulderTrailEnabled = compAdjust.SprintShoulderTrailEnabled
+                SprintShoulderTrailEnabled = compAdjust.SprintShoulderTrailEnabled,
+                CompetitiveSkatingEnabled = CompetitiveSkatingMod.Skating.ServerActive
             };
         }
 

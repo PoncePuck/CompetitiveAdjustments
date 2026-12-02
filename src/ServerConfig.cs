@@ -1,6 +1,7 @@
 ﻿// ServerConfig.cs
 // Unified server-side configuration for CompetitiveAdjustments.
-// Nested JSON: { "ConfigVersion": 12, "Dashfall": { ... }, "CompAdjust": { ... }, "CompTweaks": { ... } }
+// Nested JSON: { "ConfigVersion": 12, "Dashfall": { ... }, "CompAdjust": { ... }, "CompTweaks": { ... },
+//                "CompetitiveSkating": { ... } }
 // Uses JsonUtility with comment-stripping (DashFall pattern).
 
 using System;
@@ -469,7 +470,7 @@ namespace CompetitiveAdjustments {
         // Single source of truth for the config schema version.  Bump this
         // whenever fields are added or removed so existing files are migrated
         // (merged onto the current defaults) on the next load.
-        public const int CURRENT_VERSION = 19;
+        public const int CURRENT_VERSION = 20;
         public int ConfigVersion = CURRENT_VERSION;
         // Top-level section enables.  Each gates a whole feature category so
         // a user who only wants one category can disable the others without
@@ -478,9 +479,15 @@ namespace CompetitiveAdjustments {
         public bool EnableDashfall = true;
         public bool EnableCompAdjust = true;
         public bool EnableCompTweaks = true;
+        // Off by default, unlike the three above: those default on to preserve what an
+        // existing server already did, and what an existing server already did here is
+        // skate vanilla. Turning this on changes how every skater moves.
+        public bool EnableCompetitiveSkating = false;
         public DashfallConfig Dashfall = new DashfallConfig();
         public CompAdjustConfig CompAdjust = new CompAdjustConfig();
         public CompTweaksConfig CompTweaks = new CompTweaksConfig();
+        // Lateral skating and carve. See src/CompetitiveSkating.Config.cs.
+        public CompetitiveSkatingConfig CompetitiveSkating = new CompetitiveSkatingConfig();
         // Admin editor credentials.  NEVER serialized onto the wire.
         public AdminAuthConfig Admin = new AdminAuthConfig();
 
@@ -493,15 +500,18 @@ namespace CompetitiveAdjustments {
             string dashfallJson = JsonUtility.ToJson(Dashfall ?? new DashfallConfig(), false);
             string compAdjustJson = JsonUtility.ToJson(CompAdjust ?? new CompAdjustConfig(), false);
             string compTweaksJson = JsonUtility.ToJson(CompTweaks ?? new CompTweaksConfig(), false);
+            string skatingJson = JsonUtility.ToJson(CompetitiveSkating ?? new CompetitiveSkatingConfig(), false);
 
             return "{"
                 + "\"ConfigVersion\":" + ConfigVersion + ","
                 + "\"EnableDashfall\":" + (EnableDashfall ? "true" : "false") + ","
                 + "\"EnableCompAdjust\":" + (EnableCompAdjust ? "true" : "false") + ","
                 + "\"EnableCompTweaks\":" + (EnableCompTweaks ? "true" : "false") + ","
+                + "\"EnableCompetitiveSkating\":" + (EnableCompetitiveSkating ? "true" : "false") + ","
                 + "\"Dashfall\":" + dashfallJson + ","
                 + "\"CompAdjust\":" + compAdjustJson + ","
-                + "\"CompTweaks\":" + compTweaksJson
+                + "\"CompTweaks\":" + compTweaksJson + ","
+                + "\"CompetitiveSkating\":" + skatingJson
                 + "}";
         }
     }
@@ -609,6 +619,18 @@ namespace CompetitiveAdjustments {
         /// </summary>
         public static CompTweaksConfig CompTweaksEffective =>
             Config != null && Config.EnableCompTweaks ? Config.CompTweaks : _disabledCompTweaks;
+
+        /// <summary>
+        /// The CompetitiveSkating tuning. There is no "disabled" copy to return: the
+        /// section has no per-feature flags to force off, its patches simply do not run
+        /// while <see cref="CompetitiveSkatingEnabled"/> is false.
+        /// </summary>
+        public static CompetitiveSkatingConfig CompetitiveSkating =>
+            (Config != null ? Config.CompetitiveSkating : null) ?? _defaultCompetitiveSkating;
+        private static readonly CompetitiveSkatingConfig _defaultCompetitiveSkating = new CompetitiveSkatingConfig();
+
+        /// <summary>Master flag for the CompetitiveSkating section, as configured.</summary>
+        public static bool CompetitiveSkatingEnabled => Config != null && Config.EnableCompetitiveSkating;
 
         // Guarantees a valid, current-schema config file exists on disk.  This
         // never touches the in-memory Config or fires reconcile hooks -- that
@@ -830,6 +852,7 @@ namespace CompetitiveAdjustments {
             string dashfallJson = JsonUtility.ToJson(cfg.Dashfall, true);
             string compAdjustJson = JsonUtility.ToJson(cfg.CompAdjust, true);
             string compTweaksJson = JsonUtility.ToJson(cfg.CompTweaks, true);
+            string skatingJson = JsonUtility.ToJson(cfg.CompetitiveSkating ?? new CompetitiveSkatingConfig(), true);
             var admin = redactAdmin ? new AdminAuthConfig { EditorPassword = "" }
                                     : (cfg.Admin ?? new AdminAuthConfig());
             string adminJson = JsonUtility.ToJson(admin, true);
@@ -848,9 +871,11 @@ namespace CompetitiveAdjustments {
                 $"  \"EnableDashfall\":  {(cfg.EnableDashfall ? "true" : "false")},\n" +
                 $"  \"EnableCompAdjust\": {(cfg.EnableCompAdjust ? "true" : "false")},\n" +
                 $"  \"EnableCompTweaks\": {(cfg.EnableCompTweaks ? "true" : "false")},\n" +
+                $"  \"EnableCompetitiveSkating\": {(cfg.EnableCompetitiveSkating ? "true" : "false")},\n" +
                 $"  \"Dashfall\": {IndentBlock(dashfallJson)},\n" +
                 $"  \"CompAdjust\": {IndentBlock(compAdjustJson)},\n" +
                 $"  \"CompTweaks\": {IndentBlock(compTweaksJson)},\n" +
+                $"  \"CompetitiveSkating\": {IndentBlock(skatingJson)},\n" +
                 $"  \"Admin\": {IndentBlock(adminJson)}\n" +
                 $"}}";
         }
@@ -940,6 +965,8 @@ namespace CompetitiveAdjustments {
             cfg.EnableDashfall = ExtractTopLevelBool(clean, "EnableDashfall", true);
             cfg.EnableCompAdjust = ExtractTopLevelBool(clean, "EnableCompAdjust", true);
             cfg.EnableCompTweaks = ExtractTopLevelBool(clean, "EnableCompTweaks", true);
+            // A file from before the section existed has no flag, and gets it off.
+            cfg.EnableCompetitiveSkating = ExtractTopLevelBool(clean, "EnableCompetitiveSkating", false);
 
             // Extract each section and deserialize flat into its class.
             string dashfallJson = ExtractSection(clean, "Dashfall");
@@ -955,6 +982,10 @@ namespace CompetitiveAdjustments {
                 JsonUtility.FromJsonOverwrite(dashfallJson, cfg.CompAdjust);
             if (!string.IsNullOrEmpty(compTweaksJson))
                 JsonUtility.FromJsonOverwrite(compTweaksJson, cfg.CompTweaks);
+
+            string skatingJson = ExtractSection(clean, "CompetitiveSkating");
+            if (!string.IsNullOrEmpty(skatingJson))
+                JsonUtility.FromJsonOverwrite(skatingJson, cfg.CompetitiveSkating);
 
             MigrateArenaScaleAxes(cfg, ParseConfigVersion(clean));
 
@@ -1017,6 +1048,7 @@ namespace CompetitiveAdjustments {
                 cfg.EnableDashfall = ExtractTopLevelBool(clean, "EnableDashfall", cfg.EnableDashfall);
                 cfg.EnableCompAdjust = ExtractTopLevelBool(clean, "EnableCompAdjust", cfg.EnableCompAdjust);
                 cfg.EnableCompTweaks = ExtractTopLevelBool(clean, "EnableCompTweaks", cfg.EnableCompTweaks);
+                cfg.EnableCompetitiveSkating = ExtractTopLevelBool(clean, "EnableCompetitiveSkating", cfg.EnableCompetitiveSkating);
 
                 string dashfallJson = ExtractSection(clean, "Dashfall");
                 string compAdjustJson = ExtractSection(clean, "CompAdjust");
@@ -1025,6 +1057,11 @@ namespace CompetitiveAdjustments {
                 if (!string.IsNullOrEmpty(dashfallJson)) JsonUtility.FromJsonOverwrite(dashfallJson, cfg.Dashfall);
                 if (!string.IsNullOrEmpty(compAdjustJson)) JsonUtility.FromJsonOverwrite(compAdjustJson, cfg.CompAdjust);
                 if (!string.IsNullOrEmpty(compTweaksJson)) JsonUtility.FromJsonOverwrite(compTweaksJson, cfg.CompTweaks);
+                string skatingJson = ExtractSection(clean, "CompetitiveSkating");
+                if (!string.IsNullOrEmpty(skatingJson)) {
+                    if (cfg.CompetitiveSkating == null) cfg.CompetitiveSkating = new CompetitiveSkatingConfig();
+                    JsonUtility.FromJsonOverwrite(skatingJson, cfg.CompetitiveSkating);
+                }
                 // NOTE: no ExtractSection(clean, "Admin") here, by design.
 
                 Config = cfg;
@@ -1058,7 +1095,10 @@ namespace CompetitiveAdjustments {
                 // v18: PuckModifier integration fields — one representative
                 // field is enough to detect a pre-v18 file, same pattern as
                 // every check above.
-                || !clean.Contains("\"PuckCatchGenerosity\"");
+                || !clean.Contains("\"PuckCatchGenerosity\"")
+                // v20: the CompetitiveSkating section and its master flag.
+                || !clean.Contains("\"EnableCompetitiveSkating\"")
+                || !clean.Contains("\"CompetitiveSkating\"");
         }
 
         // Read the integer ConfigVersion, or -1 if absent/unparseable.  Parsing
