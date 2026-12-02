@@ -71,8 +71,10 @@ namespace CompetitivePuckTweaks.src
         /// </summary>
         public static float Movability(float t, float immovableUntil, float vanillaFrom)
         {
-            if (t >= vanillaFrom) return 1f;
+            // Immovable is checked first so it wins where the two zones meet: with
+            // immovableUntil at 1 the whole stick, blade tip included, cannot be moved.
             if (t <= immovableUntil) return 0f;
+            if (t >= vanillaFrom) return 1f;
             return (t - immovableUntil) / (vanillaFrom - immovableUntil);
         }
 
@@ -200,9 +202,13 @@ namespace CompetitivePuckTweaks.src
             bool active = cfg != null && cfg.SlashDisabled && IsServer;
             if (active)
             {
-                float vanillaFrom = Mathf.Clamp(cfg.SlashVanillaFrom, 0.01f, 1f);
-                _vanillaFrom = vanillaFrom;
-                _immovableUntil = Mathf.Clamp(cfg.SlashImmovableUntil, 0f, vanillaFrom - 0.001f);
+                // SlashImmovableUntil is taken as written, and SlashVanillaFrom gives way
+                // to it. It used to be the other way round: the immovable zone was clamped
+                // to stop just short of SlashVanillaFrom, so setting it to 1.0 with the
+                // default 0.5 still left the lower half of the stick vanilla.
+                float immovableUntil = Mathf.Clamp01(cfg.SlashImmovableUntil);
+                _immovableUntil = immovableUntil;
+                _vanillaFrom = Mathf.Max(Mathf.Clamp01(cfg.SlashVanillaFrom), immovableUntil);
             }
             _active = active;
             if (!active) return;

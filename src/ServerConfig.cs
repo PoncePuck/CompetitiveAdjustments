@@ -157,6 +157,8 @@ namespace CompetitiveAdjustments {
         // A stick hit between the knob and SlashImmovableUntil is not moved at all. From
         // there the hit counts for more and more, in a straight line, until
         // SlashVanillaFrom, and from that point to the blade collisions are vanilla.
+        // SlashImmovableUntil wins if the two overlap: at 1.0 the whole stick is
+        // immovable whatever SlashVanillaFrom says.
         // Named for what the player experiences: with slashing disabled (true), a stick
         // cannot be knocked about by its upper half, per the two fractions below. False
         // is vanilla, where a stick can be slashed anywhere along its length.
