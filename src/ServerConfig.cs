@@ -1,6 +1,7 @@
-// ServerConfig.cs
+ï»¿// ServerConfig.cs
 // Unified server-side configuration for CompetitiveAdjustments.
-// Nested JSON: { "ConfigVersion": 12, "Dashfall": { ... }, "CompAdjust": { ... }, "CompTweaks": { ... } }
+// Nested JSON: { "ConfigVersion": 12, "Dashfall": { ... }, "CompAdjust": { ... }, "CompTweaks": { ... },
+//                "CompetitiveSkating": { ... } }
 // Uses JsonUtility with comment-stripping (DashFall pattern).
 
 using System;
@@ -141,12 +142,38 @@ namespace CompetitiveAdjustments {
         public bool StickSpinFatigueServerEnforced = true;
 
         // --- High Sticking ---
+        // Lets a player raise their own stick past the vanilla limit: once the stick is
+        // above ActivateAngle, the limit opens up to MaxAngle. Nothing to do with Slash
+        // below, which is about one stick moving another.
         public bool HighStickingEnabled = false;
         public float HighStickingActivateAngle = -20f;
         public float HighStickingMaxAngle = -80f;
 
+        // --- Slash ---
+        // How much one stick can move another, by where along the shaft it is hit. See
+        // src/Slash.cs. Positions are fractions of the stick's length measured from the
+        // knob (0) to the tip of the blade (1).
+        //
+        // A stick hit between the knob and SlashImmovableUntil is not moved at all. From
+        // there the hit counts for more and more, in a straight line, until
+        // SlashVanillaFrom, and from that point to the blade collisions are vanilla.
+        // SlashImmovableUntil wins if the two overlap: at 1.0 the whole stick is
+        // immovable whatever SlashVanillaFrom says.
+        // Named for what the player experiences: with slashing disabled (true), a stick
+        // cannot be knocked about by its upper half, per the two fractions below. False
+        // is vanilla, where a stick can be slashed anywhere along its length.
+        public bool SlashDisabled = false;
+        public float SlashImmovableUntil = 0.35f;
+        public float SlashVanillaFrom = 0.7f;
+
         // --- Stick Body Collision ---
         public bool StickBodyCollision = false;
+        // Only meaningful while StickBodyCollision is on.  When true, a goalie's stick no
+        // longer collides with any other player's body (skaters or the other goalie).
+        // Skater sticks keep colliding with bodies as StickBodyCollision dictates, and
+        // skater sticks still collide with the goalie's body.  Server-side physics only,
+        // so it is not part of the client sync package.
+        public bool DisableGoalieStickBodyCollision = true;
 
         // --- Ball Mode ---
         public bool BallMode = false;
@@ -268,7 +295,7 @@ namespace CompetitiveAdjustments {
         // format that had no existing home in this file. See
         // PuckPresetImporter.cs for the field-by-field mapping from that JSON
         // onto these, and Tweaks.PuckAdvancedPhysics.cs for the gravity
-        // shaping, contact dampening, and launch cap this feeds — those are
+        // shaping, contact dampening, and launch cap this feeds â€” those are
         // NEW mechanics, ported from PuckModifier's own working
         // implementation rather than written fresh, specifically to avoid
         // re-discovering bugs that mod's own iteration history already found
@@ -278,17 +305,17 @@ namespace CompetitiveAdjustments {
         // total no-op against vanilla, matching this file's own existing
         // convention (PuckMaxSpeed=30, PuckStickTensor matching vanilla,
         // etc. are called out elsewhere in this codebase as no-ops at their
-        // defaults) — a server that never imports a puck preset should see
+        // defaults) â€” a server that never imports a puck preset should see
         // ZERO behavior change from this section existing at all.
 
-        // PuckDrag already covers LINEAR damping (Rigidbody.linearDamping —
+        // PuckDrag already covers LINEAR damping (Rigidbody.linearDamping â€”
         // see ApplyPuckPhysics). Nothing in this file sets angular damping
         // anywhere at all; this fills that gap. -1 = leave vanilla's own
         // Rigidbody default alone, same sentinel convention as the other
         // "leave vanilla alone" fields below.
         public float PuckAngularDrag = -1f;
 
-        // "Free"/airborne inertia tensor — vanilla's own default is 0.002 on
+        // "Free"/airborne inertia tensor â€” vanilla's own default is 0.002 on
         // every axis. ApplyPuckPhysics already sets stickTensor (the tensor
         // used WHILE touching a stick); this is the OTHER one, used whenever
         // the puck is not touching a stick, which nothing in this file
@@ -297,7 +324,7 @@ namespace CompetitiveAdjustments {
         public float PuckStickFreeTensorY = 0.002f;
         public float PuckStickFreeTensorZ = 0.002f;
 
-        // Multiplier on Physics.gravity, airborne only — grounded is
+        // Multiplier on Physics.gravity, airborne only â€” grounded is
         // deliberately excluded so this can never leak into ice-glide
         // friction (increased normal force -> increased friction
         // deceleration via F=mu*N), the same coupling bug PuckModifier's own
@@ -312,7 +339,7 @@ namespace CompetitiveAdjustments {
 
         // Quadratic (v^2) air resistance, airborne only, closed-form
         // integrated so it can never reverse or overshoot a puck's velocity
-        // regardless of tick rate — see Tweaks.PuckAdvancedPhysics.cs for
+        // regardless of tick rate â€” see Tweaks.PuckAdvancedPhysics.cs for
         // why this is not just PuckDrag with a bigger number. 0 = off.
         public float PuckAirDrag = 0f;
         // Multiplies PuckAirDrag when the puck presents its flat face to its
@@ -321,7 +348,7 @@ namespace CompetitiveAdjustments {
         public float PuckFlatFaceDragFactor = 1f;
 
         // Friction coefficient for the puck's own ice/board contact material.
-        // Applied via a PhysicsMaterial on IceCollider — see
+        // Applied via a PhysicsMaterial on IceCollider â€” see
         // ApplyPuckPhysics's own comment on why this cannot be a Rigidbody
         // property; the base game's own friction lives on the asset-bundle
         // collider material, not in code, the same fact CA's own README
@@ -329,12 +356,12 @@ namespace CompetitiveAdjustments {
         public float PuckIceFriction = -1f;
         // Restitution for ice/board contact. -1 (rather than a real
         // restitution value like 0 or 1) is the "leave vanilla's own asset
-        // material alone" sentinel — 0 is a fully valid, deliberately chosen
+        // material alone" sentinel â€” 0 is a fully valid, deliberately chosen
         // value (a puck that never bounces off the boards at all), so it
         // cannot ALSO mean "unset, don't touch this."
         public float PuckBounciness = -1f;
         // Separate restitution specifically for stick-on-puck contact,
-        // independent of PuckBounciness — same -1 "leave alone" sentinel.
+        // independent of PuckBounciness â€” same -1 "leave alone" sentinel.
         // PuckModifier's own history is the reason these are split at all:
         // a single shared bounciness value made stick touches elastic
         // whenever board bounce was tuned up to stop boards killing
@@ -356,7 +383,7 @@ namespace CompetitiveAdjustments {
 
         // Per-flight vertical launch speed ceiling (m/s), anchored to the
         // puck's velocity the last time it was actually grounded and
-        // randomized 70-100% of this value per flight — see
+        // randomized 70-100% of this value per flight â€” see
         // Tweaks.PuckAdvancedPhysics.cs for why both of those specifics
         // matter; a naive version of this cap was exploitable two different
         // ways during PuckModifier's own development before landing here.
@@ -367,14 +394,14 @@ namespace CompetitiveAdjustments {
         public float PuckMaxAngularVelocity = -1f; // same sentinel
 
         // World-space radius for the puck's own "is it touching the ice"
-        // check. Must track scale — see ApplyPuckPhysics's own comment — or
+        // check. Must track scale â€” see ApplyPuckPhysics's own comment â€” or
         // a shrunken puck stops detecting the ice at all. -1 = leave
         // vanilla's own value alone.
         public float PuckGroundedCheckRadius = -1f;
         // Y offset applied to the puck's own center of mass. 0 IS a valid,
         // meaningful value (centered, no offset) as well as vanilla's own
         // default, so unlike the -1 sentinels above this one has no way to
-        // distinguish "explicitly zero" from "unset" — accepted as a minor
+        // distinguish "explicitly zero" from "unset" â€” accepted as a minor
         // gap rather than adding a separate bool just for this one field.
         public float PuckCenterOfMassY = 0f;
 
@@ -382,18 +409,23 @@ namespace CompetitiveAdjustments {
         public float PuckGoalNetAngularDamp = -1f; // same sentinel
 
         // When true, mass/inertia are computed FROM PuckScale rather than
-        // read from PuckMass/tensor fields directly — mirrors PuckModifier's
+        // read from PuckMass/tensor fields directly â€” mirrors PuckModifier's
         // own deriveMassFromScale/deriveInertiaFromScale, off by default so
         // an imported preset with these left at PuckModifier's own explicit
         // "false" (as PakNewPuck.json's does) behaves identically here.
         public bool PuckDeriveMassFromScale = false;
         public bool PuckDeriveInertiaFromScale = false;
 
-        // Compensates the net's own anti-tunnelling sphere collider for
-        // PuckScale, so a shrunken puck does not also shrink the net's
-        // "definitely count this as a goal" volume. Off by default; only
-        // meaningful once PuckScale is actually non-1.
-        public bool PuckCompensateNetSphere = false;
+        // --- Shot on body fatigue ---
+        public bool EnableShotOnBodyFatigue = false;
+        public float ShotOnBodyFatigueMinPuckSpeed = 12f;
+        public float ShotOnBodyFatigueMaxPuckSpeed = 40f;
+        public float ShotOnBodyFatigueStaminaAtMinSpeed = 0.1f;
+        public float ShotOnBodyFatigueStaminaAtMaxSpeed = 0.4f;
+        public bool ShotOnBodyFatigueAffectGoalies = false;
+        public bool ShotOnBodyFatigueDropsPlayerOnLowStam = false;
+        public float ShotOnBodyFatigueLowStamThreshold = 0.2f;
+        public float ShotOnBodyFatigueLowStamMinShotSpeedThreshold = 25f;
 
         // --- Stick ---
         public bool DisableStickCollision = false;
@@ -458,7 +490,7 @@ namespace CompetitiveAdjustments {
         // Single source of truth for the config schema version.  Bump this
         // whenever fields are added or removed so existing files are migrated
         // (merged onto the current defaults) on the next load.
-        public const int CURRENT_VERSION = 18;
+        public const int CURRENT_VERSION = 21;
         public int ConfigVersion = CURRENT_VERSION;
         // Top-level section enables.  Each gates a whole feature category so
         // a user who only wants one category can disable the others without
@@ -467,9 +499,15 @@ namespace CompetitiveAdjustments {
         public bool EnableDashfall = true;
         public bool EnableCompAdjust = true;
         public bool EnableCompTweaks = true;
+        // Off by default, unlike the three above: those default on to preserve what an
+        // existing server already did, and what an existing server already did here is
+        // skate vanilla. Turning this on changes how every skater moves.
+        public bool EnableCompetitiveSkating = false;
         public DashfallConfig Dashfall = new DashfallConfig();
         public CompAdjustConfig CompAdjust = new CompAdjustConfig();
         public CompTweaksConfig CompTweaks = new CompTweaksConfig();
+        // Lateral skating and carve. See src/CompetitiveSkating.Config.cs.
+        public CompetitiveSkatingConfig CompetitiveSkating = new CompetitiveSkatingConfig();
         // Admin editor credentials.  NEVER serialized onto the wire.
         public AdminAuthConfig Admin = new AdminAuthConfig();
 
@@ -482,15 +520,18 @@ namespace CompetitiveAdjustments {
             string dashfallJson = JsonUtility.ToJson(Dashfall ?? new DashfallConfig(), false);
             string compAdjustJson = JsonUtility.ToJson(CompAdjust ?? new CompAdjustConfig(), false);
             string compTweaksJson = JsonUtility.ToJson(CompTweaks ?? new CompTweaksConfig(), false);
+            string skatingJson = JsonUtility.ToJson(CompetitiveSkating ?? new CompetitiveSkatingConfig(), false);
 
             return "{"
                 + "\"ConfigVersion\":" + ConfigVersion + ","
                 + "\"EnableDashfall\":" + (EnableDashfall ? "true" : "false") + ","
                 + "\"EnableCompAdjust\":" + (EnableCompAdjust ? "true" : "false") + ","
                 + "\"EnableCompTweaks\":" + (EnableCompTweaks ? "true" : "false") + ","
+                + "\"EnableCompetitiveSkating\":" + (EnableCompetitiveSkating ? "true" : "false") + ","
                 + "\"Dashfall\":" + dashfallJson + ","
                 + "\"CompAdjust\":" + compAdjustJson + ","
-                + "\"CompTweaks\":" + compTweaksJson
+                + "\"CompTweaks\":" + compTweaksJson + ","
+                + "\"CompetitiveSkating\":" + skatingJson
                 + "}";
         }
     }
@@ -529,6 +570,7 @@ namespace CompetitiveAdjustments {
             FreeBladeEnabled = false,
             StickSpinFatigueEnabled = false,
             HighStickingEnabled = false,
+            SlashDisabled = false,
             StickBodyCollision = false,
             BallMode = false,
         };
@@ -598,6 +640,18 @@ namespace CompetitiveAdjustments {
         /// </summary>
         public static CompTweaksConfig CompTweaksEffective =>
             Config != null && Config.EnableCompTweaks ? Config.CompTweaks : _disabledCompTweaks;
+
+        /// <summary>
+        /// The CompetitiveSkating tuning. There is no "disabled" copy to return: the
+        /// section has no per-feature flags to force off, its patches simply do not run
+        /// while <see cref="CompetitiveSkatingEnabled"/> is false.
+        /// </summary>
+        public static CompetitiveSkatingConfig CompetitiveSkating =>
+            (Config != null ? Config.CompetitiveSkating : null) ?? _defaultCompetitiveSkating;
+        private static readonly CompetitiveSkatingConfig _defaultCompetitiveSkating = new CompetitiveSkatingConfig();
+
+        /// <summary>Master flag for the CompetitiveSkating section, as configured.</summary>
+        public static bool CompetitiveSkatingEnabled => Config != null && Config.EnableCompetitiveSkating;
 
         // Guarantees a valid, current-schema config file exists on disk.  This
         // never touches the in-memory Config or fires reconcile hooks -- that
@@ -819,6 +873,7 @@ namespace CompetitiveAdjustments {
             string dashfallJson = JsonUtility.ToJson(cfg.Dashfall, true);
             string compAdjustJson = JsonUtility.ToJson(cfg.CompAdjust, true);
             string compTweaksJson = JsonUtility.ToJson(cfg.CompTweaks, true);
+            string skatingJson = JsonUtility.ToJson(cfg.CompetitiveSkating ?? new CompetitiveSkatingConfig(), true);
             var admin = redactAdmin ? new AdminAuthConfig { EditorPassword = "" }
                                     : (cfg.Admin ?? new AdminAuthConfig());
             string adminJson = JsonUtility.ToJson(admin, true);
@@ -837,9 +892,11 @@ namespace CompetitiveAdjustments {
                 $"  \"EnableDashfall\":  {(cfg.EnableDashfall ? "true" : "false")},\n" +
                 $"  \"EnableCompAdjust\": {(cfg.EnableCompAdjust ? "true" : "false")},\n" +
                 $"  \"EnableCompTweaks\": {(cfg.EnableCompTweaks ? "true" : "false")},\n" +
+                $"  \"EnableCompetitiveSkating\": {(cfg.EnableCompetitiveSkating ? "true" : "false")},\n" +
                 $"  \"Dashfall\": {IndentBlock(dashfallJson)},\n" +
                 $"  \"CompAdjust\": {IndentBlock(compAdjustJson)},\n" +
                 $"  \"CompTweaks\": {IndentBlock(compTweaksJson)},\n" +
+                $"  \"CompetitiveSkating\": {IndentBlock(skatingJson)},\n" +
                 $"  \"Admin\": {IndentBlock(adminJson)}\n" +
                 $"}}";
         }
@@ -929,6 +986,8 @@ namespace CompetitiveAdjustments {
             cfg.EnableDashfall = ExtractTopLevelBool(clean, "EnableDashfall", true);
             cfg.EnableCompAdjust = ExtractTopLevelBool(clean, "EnableCompAdjust", true);
             cfg.EnableCompTweaks = ExtractTopLevelBool(clean, "EnableCompTweaks", true);
+            // A file from before the section existed has no flag, and gets it off.
+            cfg.EnableCompetitiveSkating = ExtractTopLevelBool(clean, "EnableCompetitiveSkating", false);
 
             // Extract each section and deserialize flat into its class.
             string dashfallJson = ExtractSection(clean, "Dashfall");
@@ -944,6 +1003,10 @@ namespace CompetitiveAdjustments {
                 JsonUtility.FromJsonOverwrite(dashfallJson, cfg.CompAdjust);
             if (!string.IsNullOrEmpty(compTweaksJson))
                 JsonUtility.FromJsonOverwrite(compTweaksJson, cfg.CompTweaks);
+
+            string skatingJson = ExtractSection(clean, "CompetitiveSkating");
+            if (!string.IsNullOrEmpty(skatingJson))
+                JsonUtility.FromJsonOverwrite(skatingJson, cfg.CompetitiveSkating);
 
             MigrateArenaScaleAxes(cfg, ParseConfigVersion(clean));
 
@@ -1006,6 +1069,7 @@ namespace CompetitiveAdjustments {
                 cfg.EnableDashfall = ExtractTopLevelBool(clean, "EnableDashfall", cfg.EnableDashfall);
                 cfg.EnableCompAdjust = ExtractTopLevelBool(clean, "EnableCompAdjust", cfg.EnableCompAdjust);
                 cfg.EnableCompTweaks = ExtractTopLevelBool(clean, "EnableCompTweaks", cfg.EnableCompTweaks);
+                cfg.EnableCompetitiveSkating = ExtractTopLevelBool(clean, "EnableCompetitiveSkating", cfg.EnableCompetitiveSkating);
 
                 string dashfallJson = ExtractSection(clean, "Dashfall");
                 string compAdjustJson = ExtractSection(clean, "CompAdjust");
@@ -1014,6 +1078,11 @@ namespace CompetitiveAdjustments {
                 if (!string.IsNullOrEmpty(dashfallJson)) JsonUtility.FromJsonOverwrite(dashfallJson, cfg.Dashfall);
                 if (!string.IsNullOrEmpty(compAdjustJson)) JsonUtility.FromJsonOverwrite(compAdjustJson, cfg.CompAdjust);
                 if (!string.IsNullOrEmpty(compTweaksJson)) JsonUtility.FromJsonOverwrite(compTweaksJson, cfg.CompTweaks);
+                string skatingJson = ExtractSection(clean, "CompetitiveSkating");
+                if (!string.IsNullOrEmpty(skatingJson)) {
+                    if (cfg.CompetitiveSkating == null) cfg.CompetitiveSkating = new CompetitiveSkatingConfig();
+                    JsonUtility.FromJsonOverwrite(skatingJson, cfg.CompetitiveSkating);
+                }
                 // NOTE: no ExtractSection(clean, "Admin") here, by design.
 
                 Config = cfg;
@@ -1044,10 +1113,15 @@ namespace CompetitiveAdjustments {
                 || !clean.Contains("\"EnableCompTweaks\"")
                 || !clean.Contains("\"Admin\"")
                 || !clean.Contains("\"EditorPassword\"")
-                // v18: PuckModifier integration fields — one representative
+                // v18: PuckModifier integration fields â€” one representative
                 // field is enough to detect a pre-v18 file, same pattern as
                 // every check above.
-                || !clean.Contains("\"PuckCatchGenerosity\"");
+                || !clean.Contains("\"PuckCatchGenerosity\"")
+                // v20: the CompetitiveSkating section and its master flag.
+                || !clean.Contains("\"EnableCompetitiveSkating\"")
+                || !clean.Contains("\"CompetitiveSkating\"")
+                // v21: Slash.
+                || !clean.Contains("\"SlashDisabled\"");
         }
 
         // Read the integer ConfigVersion, or -1 if absent/unparseable.  Parsing

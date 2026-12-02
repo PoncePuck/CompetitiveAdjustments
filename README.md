@@ -28,6 +28,7 @@ Built as a BepInEx-style plugin DLL loaded from `Puck/Plugins/CompetitiveAdjustm
 - Free blade.
 - Stick spin fatigue: a speed limit on the blade, earned by spinning it.
 - Higher stick (activate angle plus max angle).
+- Slash: a stick hit near its knob cannot be moved by another stick; the effect ramps up linearly to vanilla at the middle of the stick (`SlashDisabled`, `SlashImmovableUntil`, `SlashVanillaFrom`, as fractions of stick length from the knob).
 - Stick-body collision.
 - Mid-stick collider, disable shaft/stick collision, alter stick positioner output, stick speed decay.
 - Client-side blade spin clamp (Free Blade Spin Lock) with configurable min/max.
@@ -73,6 +74,18 @@ The enable flag rides a spare bit of `ConfigSyncPackage.BoolFlags` rather than o
 - Solver iterations, fixed delta time.
 - Soft boards, board bounce tweak.
 
+### Skating (CompetitiveSkating)
+
+A port of the standalone CompetitiveSkating plugin, off by default (`EnableCompetitiveSkating`).
+
+- **Lateral skating.** Hold Q or E to push left or right. Sideways speed is its own channel on the server, with its own acceleration, cap, glide friction and stamina cost, so it adds to forward skating instead of steering it.
+- **Carve.** Hold C on the ice to drop into a carve: sideways speed is shed and partly turned into forward speed, and turning is boosted, at a stamina cost.
+- The forward and backward acceleration shaping, speed caps, softened body hits, rear bumps, first-mover burst and pressure escape that the original shipped alongside them. Each has its own values in the section.
+
+The server runs the model ([CompetitiveSkating.Movement.cs](src/CompetitiveSkating.Movement.cs)); the client only maps the three keys onto the game's own lateral and slide inputs ([CompetitiveSkating.Input.cs](src/CompetitiveSkating.Input.cs)), and only while the server reports the section on. The keys are stored with the other client keybinds, in `config/ModHub/DashFall/PonceKeybinds.Skater.json` as `lateralleftkey`, `lateralrightkey` and `carvekey` (defaults `Q`, `E`, `C`; same chord format as the other entries). A file watcher re-reads the file about half a second after it changes on disk, so an outside settings UI only has to rewrite it. Not carried over from the original: the ESC-menu rebind page, the crossover rhythm boost, and the tackle threshold overrides (CompTweaks owns `Tackle*`).
+
+If the standalone plugin is still installed alongside, the section stands down and logs a warning, so skating is never applied twice.
+
 ### Network
 - **Chunked position sync** ([src/Net/](src/Net/)). Replaces the vanilla 16-bit position quantisation with a per-object chunk offset table. Vanilla precision (1.5 mm grid) is preserved while range extends to +/-4 km. Hysteresis-driven chunk handoffs with deferred apply by tickId. A client-side reject filter guards against the rare cross-channel race.
 - Reliable bulk snapshot on late join, plus a client-initiated request once the client's CMM handler is registered.
@@ -86,12 +99,14 @@ src/                            all source
   GoalNetTweaks.cs              goal net rescaling, synced-tweaks state machine, refresh runner
   StaminaPatch.cs               skater / goalie stamina drain and regen
   StickAnglePatch.cs            free blade, spin lock, high sticking
+  Slash.cs                      how far a stick can be moved by another, by where it is hit
   StickSpinFatigue.cs           blade speed limit earned by spinning, client and server halves
   StickOnBodyCollisions.cs      stick-body collision rules
   StickPositionerPatch.cs       stick positioner output alteration
   MovementPatch.cs              turn / accel / max-speed
   DashMod.cs / DiveMod.cs       dash and dive
   TwistMod.cs / SlideInfluenceMod.cs   twist while sliding, slide influence
+  CompetitiveSkating.{Config,Input,Movement,BodyContacts,Separation}.cs   lateral skating and carve
   GoalieDashExtend.cs / Stances.cs     goalie dash extend, stances
   BallModePatch.cs              puck physics flavour switch
   BoardColliderPatch.cs         soft boards / bounce
@@ -100,12 +115,12 @@ src/                            all source
   Tweaks.StickPatch.cs          stick-side patches
   SprintShoulderTrail.cs        sprint shoulder trail visual
   ModMenuHub.cs                 shared Ponce mod-menu hub, no longer used by this mod (see below)
-  ServerConfig.cs               nested JSON config (Dashfall / CompAdjust / CompTweaks)
+  ServerConfig.cs               nested JSON config (Dashfall / CompAdjust / CompTweaks / CompetitiveSkating)
   DashFall.Theme.cs             shared design system: palette, geometry, widget factories
   DashFall.{Config,UI,HUD,Input,ClientRunner,RoleSuppression,ServerBridge,Parsing}.cs   DashFall-side runtime
   Companion.PluginCore.cs       companion (client-only) plugin
   Tweaks.PluginCore.cs          comp-tweaks plugin core
-  CompetitiveAdjustmentsGameMod.cs / DashFallGameMod.cs   BasePlugin entry points
+  CompetitiveAdjustmentsGameMod.cs / DashFallGameMod.cs / CompetitiveSkatingGameMod.cs   BasePlugin entry points
   CompatAliases.cs              global using PlayerBodyV2 = PlayerBody
   Utils.cs / SmallPatches.cs    shared helpers and version constants
   Net/
@@ -143,11 +158,12 @@ References (resolved from `libs/`):
 
 ### Server config
 
-Path: `Puck/Plugins/CompetitiveAdjustments/CompetitiveAdjustments.json`. Single nested JSON with three sections:
+Path: `Puck/Plugins/CompetitiveAdjustments/CompetitiveAdjustments.json`. Single nested JSON with four sections:
 
 - `Dashfall`. Movement, dive, dash, stamina, feature flags ([DashfallConfig](src/ServerConfig.cs)).
 - `CompAdjust`. Arena, goals, sticks, torso, ball mode, free blade, etc. ([CompAdjustConfig](src/ServerConfig.cs)).
 - `CompTweaks`. Physics tuning (turns, accel, max speed, drag) ([CompTweaksConfig](src/ServerConfig.cs)).
+- `CompetitiveSkating`. Lateral skating and carve ([CompetitiveSkatingConfig](src/CompetitiveSkating.Config.cs)). Off unless `EnableCompetitiveSkating` is true.
 
 JSON line comments (`// ...`) are stripped on load.
 

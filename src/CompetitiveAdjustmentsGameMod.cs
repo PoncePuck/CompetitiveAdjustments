@@ -4,6 +4,7 @@
 //   Server  → CompetitivePuckTweaks (physics/gameplay tuning)
 //   Client  → CompetitiveCompanion (visual companion)
 //   Both    → DashFall (dash/dive/twist – it self-gates its own client components)
+//   Both    → CompetitiveSkating (lateral skating / carve – server model, client keys)
 
 using System;
 using System.Reflection;
@@ -16,6 +17,7 @@ public sealed class CompetitiveAdjustmentsGameMod : IPuckPlugin
     private static CompetitiveAdjustmentsGameMod _instance;
     private Harmony _lifecycleHarmony;
     private DashFallGameMod _dashFall;
+    private CompetitiveSkatingGameMod _skating;
     private CompetitivePuckTweaks.src.PluginCore _tweaks;
     private CompetitiveCompanion.PluginCore _companion;
 
@@ -54,7 +56,7 @@ public sealed class CompetitiveAdjustmentsGameMod : IPuckPlugin
 
             var cfg = CompetitiveAdjustments.ConfigManager.Config;
             CompetitiveAdjustments.ConfigManager.Log(
-                $"Enabled.  Section enables: Dashfall={cfg.EnableDashfall} CompAdjust={cfg.EnableCompAdjust} CompTweaks={cfg.EnableCompTweaks}.");
+                $"Enabled.  Section enables: Dashfall={cfg.EnableDashfall} CompAdjust={cfg.EnableCompAdjust} CompTweaks={cfg.EnableCompTweaks} CompetitiveSkating={cfg.EnableCompetitiveSkating}.");
             return true;
         }
         catch (Exception ex)
@@ -96,6 +98,16 @@ public sealed class CompetitiveAdjustmentsGameMod : IPuckPlugin
                     CompetitiveAdjustments.ConfigManager.LogWarning("DashFall sub-mod failed to enable on apply.");
             }
 
+            // Same reasoning as DashFall: loaded for every role and gated at runtime by
+            // EnableCompetitiveSkating, so the section can be switched live from the
+            // admin editor without patching or unpatching anything.
+            if (_skating == null)
+            {
+                _skating = new CompetitiveSkatingGameMod();
+                if (!_skating.OnEnable())
+                    CompetitiveAdjustments.ConfigManager.LogWarning("CompetitiveSkating sub-mod failed to enable on apply.");
+            }
+
             if (isServerSide)
             {
                 // Tweaks.OnEnable bails when NetworkManager.IsServer is false,
@@ -131,6 +143,7 @@ public sealed class CompetitiveAdjustmentsGameMod : IPuckPlugin
             _lifecycleHarmony?.UnpatchSelf();
             _lifecycleHarmony = null;
             _dashFall?.OnDisable();
+            _skating?.OnDisable();
             _tweaks?.OnDisable();
             _companion?.OnDisable();
             _instance = null;
