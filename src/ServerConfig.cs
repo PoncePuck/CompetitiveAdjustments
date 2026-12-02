@@ -163,8 +163,8 @@ namespace CompetitiveAdjustments {
         // cannot be knocked about by its upper half, per the two fractions below. False
         // is vanilla, where a stick can be slashed anywhere along its length.
         public bool SlashDisabled = false;
-        public float SlashImmovableUntil = 0.1f;
-        public float SlashVanillaFrom = 0.5f;
+        public float SlashImmovableUntil = 0.35f;
+        public float SlashVanillaFrom = 0.7f;
 
         // --- Stick Body Collision ---
         public bool StickBodyCollision = false;
