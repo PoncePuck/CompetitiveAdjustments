@@ -492,6 +492,12 @@ namespace DashFallMod.Client
                     if (string.IsNullOrEmpty(cfg.slideinfluencerightkeytype)) cfg.slideinfluencerightkeytype = "CONTINUOUS";
                     if (string.IsNullOrEmpty(cfg.slideinfluenceforwardkeytype)) cfg.slideinfluenceforwardkeytype = "CONTINUOUS";
                     if (string.IsNullOrEmpty(cfg.slideinfluencebackwardkeytype)) cfg.slideinfluencebackwardkeytype = "CONTINUOUS";
+
+                    // A file from before the skating keys existed: write them out now, so
+                    // they are there to be seen and edited rather than only in memory.
+                    if (!json.Contains("\"lateralleftkey\"") || !json.Contains("\"lateralrightkey\"")
+                        || !json.Contains("\"carvekey\""))
+                        SaveSkaterConfig(cfg);
                     
                     return cfg;
                 }
