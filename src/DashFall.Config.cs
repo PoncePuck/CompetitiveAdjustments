@@ -183,6 +183,14 @@ namespace DashFallMod.Client
         public List<string> slideinfluencerightkey = new List<string>();
         public List<string> slideinfluenceforwardkey = new List<string>();
         public List<string> slideinfluencebackwardkey = new List<string>();
+
+        // CompetitiveSkating. Always "held while down", so they carry no ...keytype.
+        // The initialisers are the defaults a file written before these existed gets:
+        // JsonUtility leaves a field it does not find in the JSON as constructed. An
+        // empty list in the file is a deliberate unbind and stays empty.
+        public List<string> lateralleftkey = new List<string> { "Q" };
+        public List<string> lateralrightkey = new List<string> { "E" };
+        public List<string> carvekey = new List<string> { "C" };
         
         // Action types: "PRESS", "RELEASE", "DOUBLE PRESS", "HOLD" for pressable actions
         public string divekeytype = "PRESS";
@@ -470,6 +478,9 @@ namespace DashFallMod.Client
                     cfg.slideinfluencerightkey = cfg.slideinfluencerightkey ?? new List<string>();
                     cfg.slideinfluenceforwardkey = cfg.slideinfluenceforwardkey ?? new List<string>();
                     cfg.slideinfluencebackwardkey = cfg.slideinfluencebackwardkey ?? new List<string>();
+                    cfg.lateralleftkey = cfg.lateralleftkey ?? new List<string>();
+                    cfg.lateralrightkey = cfg.lateralrightkey ?? new List<string>();
+                    cfg.carvekey = cfg.carvekey ?? new List<string>();
                     
                     // Ensure key types have proper defaults (DOUBLE PRESS for twists)
                     if (string.IsNullOrEmpty(cfg.divekeytype)) cfg.divekeytype = "PRESS";

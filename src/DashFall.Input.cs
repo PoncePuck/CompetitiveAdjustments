@@ -72,6 +72,10 @@ namespace DashFallMod.Client
             BindActionList(_skater.slideinfluenceforwardkey, "slideinfluenceforward", _skaterChordToActions);
             BindActionList(_skater.slideinfluencebackwardkey, "slideinfluencebackward", _skaterChordToActions);
 
+            // CompetitiveSkating reads its keys as held state instead of sending actions,
+            // so they are handed over rather than put in the chord map.
+            CompetitiveSkatingMod.SkatingBinds.Set(_skater.lateralleftkey, _skater.lateralrightkey, _skater.carvekey);
+
             // Goalie bindings
             BindActionList(_goalie.divekey, "dive", _goalieChordToActions);
             BindActionList(_goalie.standingdashleftkey, "goaliestandingdashleft", _goalieChordToActions);
@@ -340,7 +344,7 @@ namespace DashFallMod.Client
                    (k == KeyCode.Mouse4 && (Mouse.current.backButton?.isPressed ?? false)));
         }
 
-        private static bool ChordStillHeld(KeyChord kc)
+        internal static bool ChordStillHeld(KeyChord kc)
         {
             if (!ModsSatisfied(kc)) return false;
             for (int i = 0; i < kc.Keys.Length; i++)

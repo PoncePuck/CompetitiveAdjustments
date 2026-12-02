@@ -9,6 +9,8 @@ namespace CompetitivePuckTweaks.src {
         public void LoadListeners() {
             PluginCore.Log("Loading ModificationEvent...");
             Physics.ContactModifyEvent += this.ModificationEvent;
+            // Slash multiplies the mass scales this handler assigns, so it has to run after it.
+            Slash.MoveToEndOfContactChain();
             PluginCore.Log("ModificationEvent loaded");
         }
 

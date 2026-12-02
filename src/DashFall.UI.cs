@@ -501,10 +501,12 @@ namespace DashFallMod.Client
             masters.Add(MakeEditorToggleRow("Enable Dashfall", cfg.EnableDashfall, v => cfg.EnableDashfall = v));
             masters.Add(MakeEditorToggleRow("Enable CompAdjust", cfg.EnableCompAdjust, v => cfg.EnableCompAdjust = v));
             masters.Add(MakeEditorToggleRow("Enable CompTweaks", cfg.EnableCompTweaks, v => cfg.EnableCompTweaks = v));
+            masters.Add(MakeEditorToggleRow("Enable CompetitiveSkating", cfg.EnableCompetitiveSkating, v => cfg.EnableCompetitiveSkating = v));
 
             BuildEditableSection(AddCfgSection(body, "Dashfall"), cfg.Dashfall);
             BuildEditableSection(AddCfgSection(body, "CompAdjust"), cfg.CompAdjust);
             BuildEditableSection(AddCfgSection(body, "CompTweaks"), cfg.CompTweaks);
+            BuildEditableSection(AddCfgSection(body, "CompetitiveSkating"), cfg.CompetitiveSkating);
 
             _actionsSection.Add(body);
         }
@@ -725,12 +727,15 @@ namespace DashFallMod.Client
             c.EnableDashfall = src.EnableDashfall;
             c.EnableCompAdjust = src.EnableCompAdjust;
             c.EnableCompTweaks = src.EnableCompTweaks;
+            c.EnableCompetitiveSkating = src.EnableCompetitiveSkating;
             if (src.Dashfall != null)
                 c.Dashfall = JsonUtility.FromJson<CompetitiveAdjustments.DashfallConfig>(JsonUtility.ToJson(src.Dashfall));
             if (src.CompAdjust != null)
                 c.CompAdjust = JsonUtility.FromJson<CompetitiveAdjustments.CompAdjustConfig>(JsonUtility.ToJson(src.CompAdjust));
             if (src.CompTweaks != null)
                 c.CompTweaks = JsonUtility.FromJson<CompetitiveAdjustments.CompTweaksConfig>(JsonUtility.ToJson(src.CompTweaks));
+            if (src.CompetitiveSkating != null)
+                c.CompetitiveSkating = JsonUtility.FromJson<CompetitiveAdjustments.CompetitiveSkatingConfig>(JsonUtility.ToJson(src.CompetitiveSkating));
             return c;
         }
 
@@ -1500,6 +1505,9 @@ namespace DashFallMod.Client
             _skater.slideinfluencerightkey = new List<string>();
             _skater.slideinfluenceforwardkey = new List<string>();
             _skater.slideinfluencebackwardkey = new List<string>();
+            _skater.lateralleftkey = new List<string> { "Q" };
+            _skater.lateralrightkey = new List<string> { "E" };
+            _skater.carvekey = new List<string> { "C" };
 
             // Skater action types
             _skater.divekeytype = "PRESS";

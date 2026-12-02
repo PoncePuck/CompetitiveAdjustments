@@ -140,6 +140,7 @@ namespace CompetitivePuckTweaks.src {
             PluginCore.Log($"Disabling...");
             try {
                 _harmony.UnpatchSelf();
+                Slash.Unsubscribe();
                 if (_physicsListenersLoaded) {
                     utilObj.UnloadListeners();
                     _physicsListenersLoaded = false;
