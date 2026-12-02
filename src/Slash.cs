@@ -197,7 +197,7 @@ namespace CompetitivePuckTweaks.src
             // Read the config here, on the main thread, once per stick per tick. Cheap,
             // and it means a live edit in the admin editor applies on the next tick.
             var cfg = CompetitiveAdjustments.ConfigManager.CompAdjustEffective;
-            bool active = cfg != null && cfg.SlashEnabled && IsServer;
+            bool active = cfg != null && cfg.SlashDisabled && IsServer;
             if (active)
             {
                 float vanillaFrom = Mathf.Clamp(cfg.SlashVanillaFrom, 0.01f, 1f);

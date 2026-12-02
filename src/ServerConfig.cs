@@ -157,7 +157,10 @@ namespace CompetitiveAdjustments {
         // A stick hit between the knob and SlashImmovableUntil is not moved at all. From
         // there the hit counts for more and more, in a straight line, until
         // SlashVanillaFrom, and from that point to the blade collisions are vanilla.
-        public bool SlashEnabled = false;
+        // Named for what the player experiences: with slashing disabled (true), a stick
+        // cannot be knocked about by its upper half, per the two fractions below. False
+        // is vanilla, where a stick can be slashed anywhere along its length.
+        public bool SlashDisabled = false;
         public float SlashImmovableUntil = 0.1f;
         public float SlashVanillaFrom = 0.5f;
 
@@ -565,7 +568,7 @@ namespace CompetitiveAdjustments {
             FreeBladeEnabled = false,
             StickSpinFatigueEnabled = false,
             HighStickingEnabled = false,
-            SlashEnabled = false,
+            SlashDisabled = false,
             StickBodyCollision = false,
             BallMode = false,
         };
@@ -1116,7 +1119,7 @@ namespace CompetitiveAdjustments {
                 || !clean.Contains("\"EnableCompetitiveSkating\"")
                 || !clean.Contains("\"CompetitiveSkating\"")
                 // v21: Slash.
-                || !clean.Contains("\"SlashEnabled\"");
+                || !clean.Contains("\"SlashDisabled\"");
         }
 
         // Read the integer ConfigVersion, or -1 if absent/unparseable.  Parsing
