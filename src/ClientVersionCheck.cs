@@ -236,6 +236,23 @@ namespace CompetitiveAdjustments
 
         // ---------- server side ----------
 
+        /// <summary>
+        /// The oldest client build this server accepts right now. The fixed minimum, raised
+        /// by whichever features the operator has switched on that an older client lacks.
+        /// Read on every sweep, so switching a feature on mid-session reaches the players
+        /// already connected.
+        /// </summary>
+        private static int RequiredBuild
+        {
+            get
+            {
+                int required = SharedConstants.MIN_SUPPORTED_CLIENT_BUILD;
+                if (CompetitiveSkatingMod.Skating.ServerActive)
+                    required = Math.Max(required, SharedConstants.COMPETITIVE_SKATING_BUILD);
+                return required;
+            }
+        }
+
         /// <summary>Handler for PPKB/ClientVersion. Registered alongside the other PPKB handlers.</summary>
         internal static void OnClientVersionMsg(ulong senderId, FastBufferReader reader)
         {
@@ -250,9 +267,9 @@ namespace CompetitiveAdjustments
                 reader.ReadValueSafe(out build);
                 _reportedBuild[senderId] = build;
 
-                if (build < SharedConstants.MIN_SUPPORTED_CLIENT_BUILD)
-                    ConfigManager.Log($"Client {senderId} reports build {build}, below the minimum " +
-                                      $"{SharedConstants.MIN_SUPPORTED_CLIENT_BUILD}.");
+                int required = RequiredBuild;
+                if (build < required)
+                    ConfigManager.Log($"Client {senderId} reports build {build}, below the minimum {required}.");
 
                 // Optional capability byte. Absent from clients built before it existed,
                 // so its absence means "no capabilities" rather than a malformed message.
@@ -353,7 +370,8 @@ namespace CompetitiveAdjustments
                 }
 
                 bool reported = _reportedBuild.TryGetValue(id, out int build);
-                if (reported && build >= SharedConstants.MIN_SUPPORTED_CLIENT_BUILD) continue;
+                int required = RequiredBuild;
+                if (reported && build >= required) continue;
 
                 // Silent, but not for long enough to conclude anything yet.
                 if (!reported && now - _firstSeen[id] < GraceSeconds) continue;
@@ -361,26 +379,31 @@ namespace CompetitiveAdjustments
                 if (_lastNotified.TryGetValue(id, out double last) && now - last < RenotifySeconds) continue;
                 _lastNotified[id] = now;
 
-                Notify(nm, id, reported, build);
+                Notify(nm, id, reported, build, required);
 
                 // Only a client that answered can be told anything it will understand.
-                if (reported) SendPopupTrigger(nm, id, build);
+                if (reported) SendPopupTrigger(nm, id, build, required);
             }
         }
 
-        private static void Notify(NetworkManager nm, ulong clientId, bool reported, int build)
+        private static void Notify(NetworkManager nm, ulong clientId, bool reported, int build, int required)
         {
             string reason = reported
-                ? $"reports build {build}, below the minimum {SharedConstants.MIN_SUPPORTED_CLIENT_BUILD}"
+                ? $"reports build {build}, below the minimum {required}"
                 : $"did not report a build within {GraceSeconds:0}s, so it predates the check entirely";
 
             // The operator line matters as much as the player line. Half of diagnosing this
             // has been getting a log off the player's machine; now the SERVER knows, and an
             // admin can answer "why does the rink look wrong for one guy" from their own console.
+            // A client that reported parses everything; what it lacks is a feature this
+            // server has on. Only a silent one is old enough to misread the sync itself.
             ConfigManager.LogWarning(
                 $"Client {clientId} is running an out-of-date {SharedConstants.MOD_NAME}: {reason}. " +
-                "It will not apply this server's arena or goal geometry, and its config sync will " +
-                "fail to parse. Told the player to reinstall.");
+                (reported
+                    ? "It is missing features this server has switched on. "
+                    : "It will not apply this server's arena or goal geometry, and its config sync will " +
+                      "fail to parse. ") +
+                "Told the player to reinstall.");
 
             // Vanilla chat, and it has to be. Every PPKB/* channel is exactly what this client
             // cannot read; that is how we know it is stale. Chat is the only thing that reaches it.
@@ -388,8 +411,11 @@ namespace CompetitiveAdjustments
             // The wording is specific about unsubscribing because Steam reports these installs
             // as up to date, so "update the mod" reads as already done and gets ignored.
             string text =
-                $"Your {SharedConstants.MOD_NAME} mod is OUT OF DATE, so this server's rink and goal " +
-                "settings are not being applied for you. Steam may still show it as up to date. " +
+                $"Your {SharedConstants.MOD_NAME} mod is OUT OF DATE, so " +
+                (reported
+                    ? "some of this server's features are missing for you. "
+                    : "this server's rink and goal settings are not being applied for you. ") +
+                "Steam may still show it as up to date. " +
                 "Unsubscribe from COMPADJUST in the Steam Workshop, fully close the game, resubscribe, " +
                 "then relaunch.";
 
@@ -447,11 +473,12 @@ namespace CompetitiveAdjustments
         /// cannot be sent anything it could read, by definition, so chat remains the only
         /// thing that reaches it and this is skipped.
         ///
-        /// Today MIN_SUPPORTED_CLIENT_BUILD equals the first build that reports at all, so
-        /// this path is empty. It becomes the main path the first time the minimum is raised,
-        /// which is exactly when a popup beats a line of chat somebody scrolled past.
+        /// MIN_SUPPORTED_CLIENT_BUILD alone still equals the first build that reports at all,
+        /// so on a server with no newer feature switched on this path is empty. It is the
+        /// main path as soon as RequiredBuild rises above that, which is exactly when a popup
+        /// beats a line of chat somebody scrolled past.
         /// </summary>
-        private static void SendPopupTrigger(NetworkManager nm, ulong clientId, int theirBuild)
+        private static void SendPopupTrigger(NetworkManager nm, ulong clientId, int theirBuild, int required)
         {
             var cmm = nm.CustomMessagingManager;
             if (cmm == null) return;
@@ -461,7 +488,7 @@ namespace CompetitiveAdjustments
                 using (var w = new FastBufferWriter(sizeof(int) * 2, Unity.Collections.Allocator.Temp))
                 {
                     w.WriteValueSafe(theirBuild);
-                    w.WriteValueSafe(SharedConstants.MIN_SUPPORTED_CLIENT_BUILD);
+                    w.WriteValueSafe(required);
                     cmm.SendNamedMessage(RejectMessageName, clientId, w, NetworkDelivery.Reliable);
                 }
             }
