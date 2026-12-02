@@ -10,8 +10,7 @@ using UnityEngine.InputSystem;
 namespace CompetitivePuckTweaks.src
 {
     /// <summary>
-    /// Shared accessor cache for private PlayerInput fields used by both
-    /// FreeBlade and HighSticking features.
+    /// Shared accessor cache for the private PlayerInput fields FreeBlade uses.
     /// </summary>
     internal static class StickAngleRefs
     {
@@ -21,18 +20,11 @@ namespace CompetitivePuckTweaks.src
         internal static readonly AccessTools.FieldRef<PlayerInput, int> maxBladeRef =
             AccessTools.FieldRefAccess<PlayerInput, int>("maximumBladeAngle");
 
-        internal static readonly AccessTools.FieldRef<PlayerInput, Vector2> minStickAngleRef =
-            AccessTools.FieldRefAccess<PlayerInput, Vector2>("minimumStickRaycastOriginAngle");
-
-        internal static readonly AccessTools.FieldRef<PlayerInput, Vector2> maxStickAngleRef =
-            AccessTools.FieldRefAccess<PlayerInput, Vector2>("maximumStickRaycastOriginAngle");
-
         internal static readonly AccessTools.FieldRef<PlayerInput, float> bladeAngleBufferRef =
             AccessTools.FieldRefAccess<PlayerInput, float>("bladeAngleBuffer");
 
         // Routed through CompAdjustEffective so EnableCompAdjust=false silences
-        // FreeBlade AND HighSticking at the same time, without each consumer
-        // needing its own master check.
+        // FreeBlade without each consumer needing its own master check.
         internal static CompetitiveAdjustments.CompAdjustConfig Cfg =>
             CompetitiveAdjustments.ConfigManager.CompAdjustEffective;
 
@@ -56,7 +48,7 @@ namespace CompetitivePuckTweaks.src
         }
 
         /// <summary>
-        /// Re-apply or restore FreeBlade / HighSticking limits on all live players.
+        /// Re-apply or restore FreeBlade limits on all live players.
         /// Called from /reload and config sync receive so changes take effect at runtime.
         /// </summary>
         internal static void RefreshFreeBladeForAllPlayers()
@@ -82,13 +74,6 @@ namespace CompetitivePuckTweaks.src
                     {
                         minBladeRef(player.PlayerInput) = orig.min;
                         maxBladeRef(player.PlayerInput) = orig.max;
-                    }
-
-                    if (cfg.HighStickingEnabled)
-                    {
-                        Vector2 min = minStickAngleRef(player.PlayerInput);
-                        min.x = cfg.HighStickingMaxAngle;
-                        minStickAngleRef(player.PlayerInput) = min;
                     }
                 }
             }
@@ -118,13 +103,6 @@ namespace CompetitivePuckTweaks.src
                 StickAngleRefs.minBladeRef(__instance.PlayerInput) = -127;
                 StickAngleRefs.maxBladeRef(__instance.PlayerInput) = 127;
             }
-
-            if (cfg.HighStickingEnabled)
-            {
-                Vector2 min = StickAngleRefs.minStickAngleRef(__instance.PlayerInput);
-                min.x = cfg.HighStickingMaxAngle;
-                StickAngleRefs.minStickAngleRef(__instance.PlayerInput) = min;
-            }
         }
     }
 
@@ -141,42 +119,6 @@ namespace CompetitivePuckTweaks.src
         }
     }
 
-    // ── 3. Dynamic high-sticking: only expand range at high angles ──────────
-
-    [HarmonyPatch(typeof(StickPositioner), "FixedUpdate")]
-    public static class HighStickingFixedUpdatePatch
-    {
-        private static readonly AccessTools.FieldRef<StickPositioner, GameObject> raycastOriginRef =
-            AccessTools.FieldRefAccess<StickPositioner, GameObject>("raycastOrigin");
-
-        [HarmonyPrefix]
-        public static void Prefix(StickPositioner __instance)
-        {
-            var cfg = StickAngleRefs.Cfg;
-            if (!cfg.HighStickingEnabled) return;
-            if (__instance.Player == null || __instance.Player.PlayerInput == null) return;
-
-            var input = __instance.Player.PlayerInput;
-
-            // Read current vertical angle of the raycast origin
-            GameObject origin = raycastOriginRef(__instance);
-            if (origin == null) return;
-
-            float currentAngle = origin.transform.localEulerAngles.x;
-            // Normalize to signed range [-180, 180]
-            if (currentAngle > 180f) currentAngle -= 360f;
-
-            // Activation check: only expand range when angle reaches the threshold.
-            // ActivateAngle and MaxAngle are negative (e.g. -20 and -80).
-            // More negative = higher stick position.
-            Vector2 min = StickAngleRefs.minStickAngleRef(input);
-            if (currentAngle <= cfg.HighStickingActivateAngle)
-                min.x = cfg.HighStickingMaxAngle;
-            else
-                min.x = -25f; // vanilla default
-            StickAngleRefs.minStickAngleRef(input) = min;
-        }
-    }
 }
 
 // ═══════════════════════════════════════════════════════════════════════════

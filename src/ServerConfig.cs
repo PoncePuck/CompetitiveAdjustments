@@ -141,10 +141,21 @@ namespace CompetitiveAdjustments {
         // rule entirely to the clients.
         public bool StickSpinFatigueServerEnforced = true;
 
-        // --- High Sticking ---
-        public bool HighStickingEnabled = false;
-        public float HighStickingActivateAngle = -20f;
-        public float HighStickingMaxAngle = -80f;
+        // --- Slash ---
+        // How much one stick can move another, by where along the shaft it is hit. See
+        // src/Slash.cs. Positions are fractions of the stick's length measured from the
+        // knob (0) to the tip of the blade (1).
+        //
+        // A stick hit between the knob and SlashImmovableUntil is not moved at all. From
+        // there the hit counts for more and more, in a straight line, until
+        // SlashVanillaFrom, and from that point to the blade collisions are vanilla.
+        //
+        // These replaced HighStickingEnabled / ActivateAngle / MaxAngle at ConfigVersion
+        // 21. That feature was unrelated (it let a player raise their own stick higher)
+        // and is gone; its keys are simply dropped from an old file on upgrade.
+        public bool SlashEnabled = false;
+        public float SlashImmovableUntil = 0.1f;
+        public float SlashVanillaFrom = 0.5f;
 
         // --- Stick Body Collision ---
         public bool StickBodyCollision = false;
@@ -470,7 +481,7 @@ namespace CompetitiveAdjustments {
         // Single source of truth for the config schema version.  Bump this
         // whenever fields are added or removed so existing files are migrated
         // (merged onto the current defaults) on the next load.
-        public const int CURRENT_VERSION = 20;
+        public const int CURRENT_VERSION = 21;
         public int ConfigVersion = CURRENT_VERSION;
         // Top-level section enables.  Each gates a whole feature category so
         // a user who only wants one category can disable the others without
@@ -549,7 +560,7 @@ namespace CompetitiveAdjustments {
             EnableArenaTweaks = false,
             FreeBladeEnabled = false,
             StickSpinFatigueEnabled = false,
-            HighStickingEnabled = false,
+            SlashEnabled = false,
             StickBodyCollision = false,
             BallMode = false,
         };
@@ -1098,7 +1109,9 @@ namespace CompetitiveAdjustments {
                 || !clean.Contains("\"PuckCatchGenerosity\"")
                 // v20: the CompetitiveSkating section and its master flag.
                 || !clean.Contains("\"EnableCompetitiveSkating\"")
-                || !clean.Contains("\"CompetitiveSkating\"");
+                || !clean.Contains("\"CompetitiveSkating\"")
+                // v21: Slash replaced HighSticking.
+                || !clean.Contains("\"SlashEnabled\"");
         }
 
         // Read the integer ConfigVersion, or -1 if absent/unparseable.  Parsing

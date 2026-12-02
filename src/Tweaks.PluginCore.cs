@@ -140,6 +140,7 @@ namespace CompetitivePuckTweaks.src {
             PluginCore.Log($"Disabling...");
             try {
                 _harmony.UnpatchSelf();
+                Slash.Unsubscribe();
                 if (_physicsListenersLoaded) {
                     utilObj.UnloadListeners();
                     _physicsListenersLoaded = false;
@@ -390,7 +391,7 @@ namespace CompetitivePuckTweaks.src {
             // Pick up DisableGoalieStickBodyCollision (or StickBodyCollision) edits on /reload.
             StickOnBodyCollisions.RefreshStickBodyIgnores();
 
-            // Re-apply free blade / high sticking to existing players on /reload.
+            // Re-apply free blade to existing players on /reload.
             StickAngleRefs.RefreshFreeBladeForAllPlayers();
         }
 

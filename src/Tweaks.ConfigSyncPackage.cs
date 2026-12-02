@@ -10,8 +10,13 @@ namespace CompetitivePuckTweaks.src
         public float PuckScaleZ;
         public float LegPadOffset;
         public uint BoolFlags;
-        public float HighStickingActivateAngle;
-        public float HighStickingMaxAngle;
+        // Two float slots that carried the HighSticking angles. That feature is gone
+        // (Slash replaced it, and Slash is server-only so it syncs nothing), but the
+        // slots stay: the payload is positional and size-checked, so dropping them would
+        // make every build on the other side of the change reject the whole package.
+        // Sent as 0, ignored on receipt.
+        public float Reserved0;
+        public float Reserved1;
 
         // Exact serialized size of the field run below, in bytes.  This payload is
         // positional with no field names, so a build that adds or removes a field
@@ -31,8 +36,8 @@ namespace CompetitivePuckTweaks.src
             PuckScaleZ = c.PuckScaleZ;
             LegPadOffset = c.ButterflyPadOffset;
             BoolFlags = PackBools(c, df);
-            HighStickingActivateAngle = df?.HighStickingActivateAngle ?? -20f;
-            HighStickingMaxAngle     = df?.HighStickingMaxAngle     ?? -80f;
+            Reserved0 = 0f;
+            Reserved1 = 0f;
         }
 
         public void NetworkSerialize<T>(BufferSerializer<T> serializer) where T : IReaderWriter
@@ -43,8 +48,8 @@ namespace CompetitivePuckTweaks.src
             serializer.SerializeValue(ref PuckScaleZ);
             serializer.SerializeValue(ref LegPadOffset);
             serializer.SerializeValue(ref BoolFlags);
-            serializer.SerializeValue(ref HighStickingActivateAngle);
-            serializer.SerializeValue(ref HighStickingMaxAngle);
+            serializer.SerializeValue(ref Reserved0);
+            serializer.SerializeValue(ref Reserved1);
         }
 
         public static uint PackBools(CompetitiveAdjustments.CompTweaksConfig c, CompetitiveAdjustments.CompAdjustConfig df = null)
@@ -67,7 +72,8 @@ namespace CompetitivePuckTweaks.src
             if (c.EnableJohnBoardBounceTweak)  b |= 1u << 14;
             if (c.BananaMode)                  b |= 1u << 15;
             if (df?.FreeBladeEnabled           == true) b |= 1u << 18;
-            if (df?.HighStickingEnabled        == true) b |= 1u << 19;
+            // Bit 19 was HighStickingEnabled. Left vacant rather than reused, so an older
+            // peer never reads a new meaning into it.
             if (df?.BallMode                  == true) b |= 1u << 20;
             if (df?.StickBodyCollision        == true) b |= 1u << 21;
             // A spare bit in the existing uint rather than a new field, which is what makes
@@ -128,9 +134,6 @@ namespace CompetitivePuckTweaks.src
         {
             if (df == null) return;
             df.FreeBladeEnabled             = (pkg.BoolFlags & (1u << 18)) != 0;
-            df.HighStickingEnabled          = (pkg.BoolFlags & (1u << 19)) != 0;
-            df.HighStickingActivateAngle    = pkg.HighStickingActivateAngle;
-            df.HighStickingMaxAngle         = pkg.HighStickingMaxAngle;
             df.BallMode                     = (pkg.BoolFlags & (1u << 20)) != 0;
             df.StickBodyCollision           = (pkg.BoolFlags & (1u << 21)) != 0;
             // Server wrapping status. Deliberately NOT stored on the config object: it is
