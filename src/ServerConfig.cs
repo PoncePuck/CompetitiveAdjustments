@@ -141,6 +141,14 @@ namespace CompetitiveAdjustments {
         // rule entirely to the clients.
         public bool StickSpinFatigueServerEnforced = true;
 
+        // --- High Sticking ---
+        // Lets a player raise their own stick past the vanilla limit: once the stick is
+        // above ActivateAngle, the limit opens up to MaxAngle. Nothing to do with Slash
+        // below, which is about one stick moving another.
+        public bool HighStickingEnabled = false;
+        public float HighStickingActivateAngle = -20f;
+        public float HighStickingMaxAngle = -80f;
+
         // --- Slash ---
         // How much one stick can move another, by where along the shaft it is hit. See
         // src/Slash.cs. Positions are fractions of the stick's length measured from the
@@ -149,10 +157,6 @@ namespace CompetitiveAdjustments {
         // A stick hit between the knob and SlashImmovableUntil is not moved at all. From
         // there the hit counts for more and more, in a straight line, until
         // SlashVanillaFrom, and from that point to the blade collisions are vanilla.
-        //
-        // These replaced HighStickingEnabled / ActivateAngle / MaxAngle at ConfigVersion
-        // 21. That feature was unrelated (it let a player raise their own stick higher)
-        // and is gone; its keys are simply dropped from an old file on upgrade.
         public bool SlashEnabled = false;
         public float SlashImmovableUntil = 0.1f;
         public float SlashVanillaFrom = 0.5f;
@@ -560,6 +564,7 @@ namespace CompetitiveAdjustments {
             EnableArenaTweaks = false,
             FreeBladeEnabled = false,
             StickSpinFatigueEnabled = false,
+            HighStickingEnabled = false,
             SlashEnabled = false,
             StickBodyCollision = false,
             BallMode = false,
@@ -1110,7 +1115,7 @@ namespace CompetitiveAdjustments {
                 // v20: the CompetitiveSkating section and its master flag.
                 || !clean.Contains("\"EnableCompetitiveSkating\"")
                 || !clean.Contains("\"CompetitiveSkating\"")
-                // v21: Slash replaced HighSticking.
+                // v21: Slash.
                 || !clean.Contains("\"SlashEnabled\"");
         }
 

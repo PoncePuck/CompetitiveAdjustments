@@ -18,8 +18,8 @@
 // Server only: stick physics is simulated on the server and replicated, so there is
 // nothing for a client to do and nothing to sync.
 //
-// This replaced the feature that was called HighSticking, which did something
-// unrelated (it let a player raise their own stick further).
+// Not to be confused with HighSticking (src/StickAnglePatch.cs), which lets a player
+// raise their own stick further and has nothing to do with collisions.
 
 using System;
 using System.Collections.Generic;

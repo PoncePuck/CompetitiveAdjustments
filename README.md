@@ -27,6 +27,7 @@ Built as a BepInEx-style plugin DLL loaded from `Puck/Plugins/CompetitiveAdjustm
 ### Stick
 - Free blade.
 - Stick spin fatigue: a speed limit on the blade, earned by spinning it.
+- Higher stick (activate angle plus max angle).
 - Slash: a stick hit near its knob cannot be moved by another stick; the effect ramps up linearly to vanilla at the middle of the stick (`SlashEnabled`, `SlashImmovableUntil`, `SlashVanillaFrom`, as fractions of stick length from the knob).
 - Stick-body collision.
 - Mid-stick collider, disable shaft/stick collision, alter stick positioner output, stick speed decay.
@@ -97,7 +98,7 @@ src/                            all source
   ArenaTweaks.cs                custom arena prefab spawn / collider sync / audio reverb / network-bounds lifecycle
   GoalNetTweaks.cs              goal net rescaling, synced-tweaks state machine, refresh runner
   StaminaPatch.cs               skater / goalie stamina drain and regen
-  StickAnglePatch.cs            free blade, spin lock
+  StickAnglePatch.cs            free blade, spin lock, high sticking
   Slash.cs                      how far a stick can be moved by another, by where it is hit
   StickSpinFatigue.cs           blade speed limit earned by spinning, client and server halves
   StickOnBodyCollisions.cs      stick-body collision rules
