@@ -10,8 +10,8 @@
 //   CompetitiveSkating.Separation.cs    server: first-mover burst and pressure escape
 //
 // What the original had that this does not:
-//   - The ESC-menu page for rebinding the three keys. The binds are plain defaults in
-//     SkatingBinds until they get a home in the shared keybind settings.
+//   - The ESC-menu page for rebinding the three keys. The binds are stored with the
+//     other client keybinds (PonceKeybinds.Skater.json) instead.
 //   - The crossover rhythm boost.
 //   - Its own version handshake (CompSkate_Ping / Pong). The client learns the section
 //     is on from the PPKB/Features sync every other feature already uses.
@@ -22,13 +22,11 @@ using System;
 using HarmonyLib;
 using Unity.Netcode;
 using UnityEngine;
-using UnityEngine.InputSystem;
 using CompetitiveSkatingMod;
 
 public sealed class CompetitiveSkatingGameMod
 {
     private Harmony _harmony;
-    private bool _listeningForDevices;
 
     public bool OnEnable()
     {
@@ -38,14 +36,6 @@ public sealed class CompetitiveSkatingGameMod
             HarmonyPatchHelper.PatchNamespaces(_harmony, "CompetitiveSkatingMod");
 
             BodyContacts.Enable();
-
-            bool isHeadless = Application.isBatchMode ||
-                              SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null;
-            if (!isHeadless)
-            {
-                InputSystem.onDeviceChange += OnDeviceChange;
-                _listeningForDevices = true;
-            }
             return true;
         }
         catch (Exception ex)
@@ -57,21 +47,12 @@ public sealed class CompetitiveSkatingGameMod
 
     public bool OnDisable()
     {
-        if (_listeningForDevices)
-        {
-            InputSystem.onDeviceChange -= OnDeviceChange;
-            _listeningForDevices = false;
-        }
         _harmony?.UnpatchSelf();
         _harmony = null;
         BodyContacts.Disable();
         SkatingMovement.Clear();
         return true;
     }
-
-    // A keyboard or mouse that was unplugged and came back is a new control object, so
-    // the resolved binds have to be looked up again.
-    private static void OnDeviceChange(InputDevice device, InputDeviceChange change) => SkatingBinds.Invalidate();
 }
 
 namespace CompetitiveSkatingMod

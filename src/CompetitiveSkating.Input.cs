@@ -12,77 +12,54 @@
 using System.Collections.Generic;
 using HarmonyLib;
 using UnityEngine;
-using UnityEngine.InputSystem;
-using UnityEngine.InputSystem.Controls;
+using DashFallMod.Client;
 
 namespace CompetitiveSkatingMod
 {
     /// <summary>
-    /// The three skating binds, as Input System control paths. Several controls joined
-    /// with " + " make a chord that needs all of them held.
-    ///
-    /// These are fixed defaults for now. Whatever ends up owning key configuration only
-    /// has to call <see cref="Set"/>; nothing else in the section knows where a bind
-    /// came from.
+    /// The three skating binds. They live with every other client keybind, in
+    /// PonceKeybinds.Skater.json (lateralleftkey, lateralrightkey, carvekey), in the same
+    /// chord format: "Q", "Shift+Q", "MB4", several entries meaning any of them.
+    /// DashFallClientRunner hands them over whenever that file is loaded or saved.
     /// </summary>
     public static class SkatingBinds
     {
-        public const string DefaultLeft = "<Keyboard>/q";
-        public const string DefaultRight = "<Keyboard>/e";
-        public const string DefaultCarve = "<Keyboard>/c";
+        private static readonly List<KeyChord> _left = Parse(new[] { "Q" });
+        private static readonly List<KeyChord> _right = Parse(new[] { "E" });
+        private static readonly List<KeyChord> _carve = Parse(new[] { "C" });
 
-        public static string Left { get; private set; } = DefaultLeft;
-        public static string Right { get; private set; } = DefaultRight;
-        public static string Carve { get; private set; } = DefaultCarve;
-
-        private static readonly List<ButtonControl> _left = new List<ButtonControl>();
-        private static readonly List<ButtonControl> _right = new List<ButtonControl>();
-        private static readonly List<ButtonControl> _carve = new List<ButtonControl>();
-        private static bool _resolved;
-
-        /// <summary>Replace the binds. A null or empty path leaves that action unbound.</summary>
-        public static void Set(string left, string right, string carve)
+        /// <summary>Replace the binds. A null or empty list leaves that action unbound.</summary>
+        public static void Set(IList<string> left, IList<string> right, IList<string> carve)
         {
-            Left = left ?? "";
-            Right = right ?? "";
-            Carve = carve ?? "";
-            _resolved = false;
+            Replace(_left, left);
+            Replace(_right, right);
+            Replace(_carve, carve);
         }
-
-        /// <summary>Forget the resolved controls; they are looked up again on next use.</summary>
-        public static void Invalidate() => _resolved = false;
 
         internal static bool LeftHeld => Held(_left);
         internal static bool RightHeld => Held(_right);
         internal static bool CarveHeld => Held(_carve);
 
-        private static bool Held(List<ButtonControl> controls)
+        private static bool Held(List<KeyChord> chords)
         {
-            if (!_resolved) Resolve();
-            if (controls.Count == 0) return false;
-            for (int i = 0; i < controls.Count; i++)
-                if (controls[i] == null || !controls[i].isPressed) return false;
-            return true;
+            for (int i = 0; i < chords.Count; i++)
+                if (DashFallClientRunner.ChordStillHeld(chords[i])) return true;
+            return false;
         }
 
-        private static void Resolve()
-        {
-            Parse(Left, _left);
-            Parse(Right, _right);
-            Parse(Carve, _carve);
-            _resolved = true;
-        }
-
-        private static void Parse(string bind, List<ButtonControl> into)
+        private static void Replace(List<KeyChord> into, IList<string> specs)
         {
             into.Clear();
-            if (string.IsNullOrEmpty(bind)) return;
+            into.AddRange(Parse(specs));
+        }
 
-            foreach (string part in bind.Split(new[] { " + " }, System.StringSplitOptions.RemoveEmptyEntries))
-            {
-                if (InputSystem.FindControl(part.Trim()) is ButtonControl control)
-                    into.Add(control);
-            }
+        private static List<KeyChord> Parse(IList<string> specs)
+        {
+            var chords = new List<KeyChord>();
+            if (specs == null) return chords;
+            for (int i = 0; i < specs.Count; i++)
+                if (DashFallParsing.TryParseChord(specs[i], out KeyChord chord)) chords.Add(chord);
+            return chords;
         }
     }
 

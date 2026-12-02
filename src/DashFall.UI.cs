@@ -1505,6 +1505,9 @@ namespace DashFallMod.Client
             _skater.slideinfluencerightkey = new List<string>();
             _skater.slideinfluenceforwardkey = new List<string>();
             _skater.slideinfluencebackwardkey = new List<string>();
+            _skater.lateralleftkey = new List<string> { "Q" };
+            _skater.lateralrightkey = new List<string> { "E" };
+            _skater.carvekey = new List<string> { "C" };
 
             // Skater action types
             _skater.divekeytype = "PRESS";

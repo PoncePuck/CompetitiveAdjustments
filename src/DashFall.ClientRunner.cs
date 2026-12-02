@@ -82,6 +82,7 @@ namespace DashFallMod.Client
 
             RebuildLookups();
             ResetInputActions();
+            RememberKeybindFileTimes();
 
             // Subscribe to server features received event to refresh UI and apply settings
             PoncePuck.Keybinds.ServerBridge.OnFeaturesReceived += OnServerFeaturesReceived;
@@ -411,6 +412,8 @@ namespace DashFallMod.Client
                 // could silently never run.
                 TryBindClientStopped(nm);
 
+                PollKeybindFiles();
+
                 // Re-apply the minimap if the vanilla minimap-size slider changed while arena
                 // tweaks are active. No vanilla settings-changed event exists to hook, so we
                 // poll the cheap scalar; gated to an active session and to frames where it
@@ -580,6 +583,79 @@ namespace DashFallMod.Client
             DashFallConfigLoader.SaveGoalieConfig(_goalie);
             RebuildLookups();
             ResetInputActions();
+            RememberKeybindFileTimes();
+        }
+
+        // ---- Keybind files edited from outside this mod ----
+        //
+        // PonceKeybinds.Skater.json and PonceKeybinds.Goalie.json are the whole interface:
+        // anything that rewrites them (another mod's settings UI, a text editor) has
+        // rebound the keys. The files are checked once a second and reloaded once their
+        // write time has moved and settled. A mod that would rather not wait can call ReloadKeybinds().
+
+        private DateTime _skaterFileTime, _goalieFileTime;
+        private DateTime _pendingSkaterFileTime, _pendingGoalieFileTime;
+        private float _nextKeybindFileCheck;
+
+        private static DateTime FileTime(string path)
+        {
+            try { return System.IO.File.Exists(path) ? System.IO.File.GetLastWriteTimeUtc(path) : default; }
+            catch { return default; }
+        }
+
+        private void RememberKeybindFileTimes()
+        {
+            _skaterFileTime = FileTime(DashFallConfigLoader.SkaterPath);
+            _goalieFileTime = FileTime(DashFallConfigLoader.GoaliePath);
+        }
+
+        private void PollKeybindFiles()
+        {
+            if (Time.unscaledTime < _nextKeybindFileCheck) return;
+            _nextKeybindFileCheck = Time.unscaledTime + 1f;
+
+            // The panel holds unsaved edits and writes both files when it closes.
+            if (IsDashFallPanelOpen || _isCapturing) return;
+
+            var skater = FileTime(DashFallConfigLoader.SkaterPath);
+            var goalie = FileTime(DashFallConfigLoader.GoaliePath);
+            if (skater == _skaterFileTime && goalie == _goalieFileTime)
+            {
+                _pendingSkaterFileTime = _pendingGoalieFileTime = default;
+                return;
+            }
+
+            // Wait for the same new time on two checks running, so a file is never read
+            // while its writer is still halfway through it. A file that fails to parse
+            // is replaced with defaults by the loader, which is the thing to avoid.
+            if (skater != _pendingSkaterFileTime || goalie != _pendingGoalieFileTime)
+            {
+                _pendingSkaterFileTime = skater;
+                _pendingGoalieFileTime = goalie;
+                return;
+            }
+            ReloadKeybindsNow();
+        }
+
+        private void ReloadKeybindsNow()
+        {
+            _skater = DashFallConfigLoader.LoadSkaterConfig();
+            _goalie = DashFallConfigLoader.LoadGoalieConfig();
+            RebuildLookups();
+            ResetInputActions();
+            RememberKeybindFileTimes();
+            Debug.Log("[COMPADJUST] Keybind files reloaded");
+        }
+
+        /// <summary>
+        /// Re-read both keybind files now. For another mod that has just written them.
+        /// Returns false when there is no client runner (dedicated server).
+        /// </summary>
+        public static bool ReloadKeybinds()
+        {
+            if (_instance == null) return false;
+            _instance.ReloadKeybindsNow();
+            return true;
         }
 
         // Resolves the UIDocument root the panel, capture overlay, HUD and version popup are
