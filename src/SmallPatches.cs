@@ -46,7 +46,7 @@ namespace CompetitiveAdjustments
         /// build below it. The popup that branch raises is previewable from the debug section
         /// of the SETTINGS tab so it does not go untested. See ForceShowServerRejectedForTest.
         /// </summary>
-        public const int MIN_SUPPORTED_CLIENT_BUILD = 2;
+        public const int MIN_SUPPORTED_CLIENT_BUILD = 4;
 
         /// <summary>
         /// The first build with CompetitiveSkating. A server with that section switched on
