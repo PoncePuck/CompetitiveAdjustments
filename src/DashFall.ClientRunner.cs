@@ -83,6 +83,7 @@ namespace DashFallMod.Client
             RebuildLookups();
             ResetInputActions();
             RememberKeybindFileTimes();
+            StartKeybindWatcher();
 
             // Subscribe to server features received event to refresh UI and apply settings
             PoncePuck.Keybinds.ServerBridge.OnFeaturesReceived += OnServerFeaturesReceived;
@@ -363,6 +364,7 @@ namespace DashFallMod.Client
 
         void OnDestroy()
         {
+            StopKeybindWatcher();
             try
             {
                 PoncePuck.Keybinds.ServerBridge.OnFeaturesReceived -= OnServerFeaturesReceived;
@@ -412,7 +414,7 @@ namespace DashFallMod.Client
                 // could silently never run.
                 TryBindClientStopped(nm);
 
-                PollKeybindFiles();
+                ApplyWatchedKeybindWrite();
 
                 // Re-apply the minimap if the vanilla minimap-size slider changed while arena
                 // tweaks are active. No vanilla settings-changed event exists to hook, so we
@@ -590,12 +592,17 @@ namespace DashFallMod.Client
         //
         // PonceKeybinds.Skater.json and PonceKeybinds.Goalie.json are the whole interface:
         // anything that rewrites them (another mod's settings UI, a text editor) has
-        // rebound the keys. The files are checked once a second and reloaded once their
-        // write time has moved and settled. A mod that would rather not wait can call ReloadKeybinds().
+        // rebound the keys. A FileSystemWatcher reports the write, so nothing touches the
+        // disk until there is something to read. A mod that would rather not depend on
+        // the watcher can call ReloadKeybinds().
 
+        private System.IO.FileSystemWatcher _keybindWatcher;
         private DateTime _skaterFileTime, _goalieFileTime;
-        private DateTime _pendingSkaterFileTime, _pendingGoalieFileTime;
-        private float _nextKeybindFileCheck;
+
+        // Set by the watcher, on a thread-pool thread, to the Stopwatch time of the latest
+        // write; 0 means nothing is waiting. Update only ever reads this one field.
+        private long _keybindWriteAt;
+        private static readonly long KeybindSettleTicks = System.Diagnostics.Stopwatch.Frequency / 2;
 
         private static DateTime FileTime(string path)
         {
@@ -609,31 +616,72 @@ namespace DashFallMod.Client
             _goalieFileTime = FileTime(DashFallConfigLoader.GoaliePath);
         }
 
-        private void PollKeybindFiles()
+        private void StartKeybindWatcher()
         {
-            if (Time.unscaledTime < _nextKeybindFileCheck) return;
-            _nextKeybindFileCheck = Time.unscaledTime + 1f;
+            try
+            {
+                string dir = System.IO.Path.GetDirectoryName(DashFallConfigLoader.SkaterPath);
+                _keybindWatcher = new System.IO.FileSystemWatcher(dir, "PonceKeybinds.*.json")
+                {
+                    // FileName as well as LastWrite: a writer that saves to a temporary
+                    // file and renames it over the real one never "writes" the real one.
+                    NotifyFilter = System.IO.NotifyFilters.LastWrite | System.IO.NotifyFilters.FileName
+                                   | System.IO.NotifyFilters.Size,
+                    IncludeSubdirectories = false,
+                };
+                _keybindWatcher.Changed += OnKeybindFileEvent;
+                _keybindWatcher.Created += OnKeybindFileEvent;
+                _keybindWatcher.Renamed += OnKeybindFileEvent;
+                _keybindWatcher.EnableRaisingEvents = true;
+            }
+            catch (Exception e)
+            {
+                _keybindWatcher = null;
+                Debug.LogWarning($"[COMPADJUST] Keybind files are not being watched ({e.Message}); " +
+                                 "outside edits apply on restart or through ReloadKeybinds()");
+            }
+        }
+
+        private void StopKeybindWatcher()
+        {
+            if (_keybindWatcher == null) return;
+            try
+            {
+                _keybindWatcher.EnableRaisingEvents = false;
+                _keybindWatcher.Dispose();
+            }
+            catch { }
+            _keybindWatcher = null;
+        }
+
+        // Not the main thread: record that a write happened and nothing else.
+        private void OnKeybindFileEvent(object sender, System.IO.FileSystemEventArgs e)
+        {
+            System.Threading.Interlocked.Exchange(ref _keybindWriteAt,
+                Math.Max(1L, System.Diagnostics.Stopwatch.GetTimestamp()));
+        }
+
+        private void ApplyWatchedKeybindWrite()
+        {
+            long writeAt = System.Threading.Interlocked.Read(ref _keybindWriteAt);
+            if (writeAt == 0) return;
+
+            // One save is several events, and the first arrives before the writer is done.
+            // Wait until they have stopped for half a second: a half-written file fails to
+            // parse, and the loader replaces a file it cannot parse with defaults.
+            if (System.Diagnostics.Stopwatch.GetTimestamp() - writeAt < KeybindSettleTicks) return;
 
             // The panel holds unsaved edits and writes both files when it closes.
             if (IsDashFallPanelOpen || _isCapturing) return;
 
-            var skater = FileTime(DashFallConfigLoader.SkaterPath);
-            var goalie = FileTime(DashFallConfigLoader.GoaliePath);
-            if (skater == _skaterFileTime && goalie == _goalieFileTime)
-            {
-                _pendingSkaterFileTime = _pendingGoalieFileTime = default;
-                return;
-            }
+            // Unless a newer write landed meanwhile, this one is handled.
+            System.Threading.Interlocked.CompareExchange(ref _keybindWriteAt, 0, writeAt);
 
-            // Wait for the same new time on two checks running, so a file is never read
-            // while its writer is still halfway through it. A file that fails to parse
-            // is replaced with defaults by the loader, which is the thing to avoid.
-            if (skater != _pendingSkaterFileTime || goalie != _pendingGoalieFileTime)
-            {
-                _pendingSkaterFileTime = skater;
-                _pendingGoalieFileTime = goalie;
+            // This mod's own saves arrive here too; their times are already remembered.
+            if (FileTime(DashFallConfigLoader.SkaterPath) == _skaterFileTime
+                && FileTime(DashFallConfigLoader.GoaliePath) == _goalieFileTime)
                 return;
-            }
+
             ReloadKeybindsNow();
         }
 
