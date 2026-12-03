@@ -9,8 +9,8 @@ namespace CompetitiveAdjustments
     public static class SharedConstants
     {
         public const string MOD_NAME = "COMPADJUST";
-        public const string COMPANION_VERSION = "0.4c";
-        public const string TWEAKS_VERSION = "0.6a-b45";
+        public const string COMPANION_VERSION = "0.5";
+        public const string TWEAKS_VERSION = "0.7";
 
         /// <summary>
         /// Monotonic build number, the one thing two builds can compare without agreeing on
@@ -22,7 +22,7 @@ namespace CompetitiveAdjustments
         /// has to remember to append to, and a version that never made the list reads as
         /// current. A number only has to be bigger.
         /// </summary>
-        public const int MOD_BUILD = 4;
+        public const int MOD_BUILD = 5;
 
         /// <summary>
         /// The oldest client build this server will not complain about.
