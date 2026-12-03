@@ -462,7 +462,8 @@ namespace DashFallMod
         /// </summary>
         private static Matrix4x4 ResolveDrawMatrix(MeshRenderer mr, Matrix4x4 delta)
         {
-            return delta * BakedToWorld(mr);
+            Transform batchRoot = GetBatchRoot(mr);
+            return batchRoot == null ? delta : delta * batchRoot.localToWorldMatrix;
         }
 
         /// <summary>

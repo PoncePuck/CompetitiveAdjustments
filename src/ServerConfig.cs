@@ -97,16 +97,21 @@ namespace CompetitiveAdjustments {
         // of the rink get it. Needs EnableArenaTweaks. See src/ArenaEndGlass.cs.
         //
         // How much taller the glass is at the end boards, in world units (the same units
-        // as ArenaOffsetY, applied after ArenaScaleY). 0 turns the ramp off. The rink is
-        // not built to real-world scale, so 2 ft is not simply 0.61: judge it against
-        // the glass height the log prints ("End glass: ... glass y a..b").
+        // as ArenaOffsetY, applied after ArenaScaleY). The rink is not built to
+        // real-world scale, so 2 ft is not simply 0.61: judge it against the glass
+        // height the log prints ("End glass: ... glass y a..b").
+        //
+        // 0 IS THE OFF SWITCH, and the only one. At 0 the feature does not run at all:
+        // the glass, its dividers and the barrier collider are left exactly as they
+        // are, and nothing extra is sent to clients. The two positions below do nothing
+        // while this is 0, whatever they are set to.
         public float EndGlassExtraHeight = 0f;
         // Where the rise begins and where it is complete, as distances from centre ice
         // along the length of a VANILLA rink. They scale with ArenaScaleZ on their own,
         // so use the same numbers you would for an unscaled rink (the Ruleset mod's
-        // faceoff dot Z, for instance). 0 means work it out: the end is the end boards,
-        // and the start is 69% of the way there, which is where the end-zone faceoff
-        // dots sit on an NHL sheet.
+        // faceoff dot Z, for instance). The defaults are measured on the stock rink.
+        // 0 means work it out instead: the end is the end boards, and the start is 69%
+        // of the way there, which is where the end-zone faceoff dots sit on an NHL sheet.
         public float EndGlassRampStartZ = 29.1f;
         public float EndGlassRampEndZ = 30.4f;
 

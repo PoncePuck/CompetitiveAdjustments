@@ -172,9 +172,9 @@ JSON line comments (`// ...`) are stripped on load.
 
 `ArenaScaleY` makes the whole rink taller: boards, glass, goals and ceiling together, by one factor everywhere. The glass ramp is the other thing a real rink does, which is taller glass behind the nets only. Three `CompAdjust` fields, all needing `EnableArenaTweaks`:
 
-- `EndGlassExtraHeight`. How much taller the glass is at the end boards, in world units, applied on top of `ArenaScaleY`. `0` (the default) turns the ramp off. The rink is not built to real-world scale, so pick the value against the glass height the log reports rather than converting 2 ft.
-- `EndGlassRampStartZ`. Distance from centre ice, along the length of a vanilla rink, where the glass starts to rise. `0` means 69% of the way to the end boards, which is where the end-zone faceoff dots are on an NHL sheet. Set it to the real dot position if that guess is off.
-- `EndGlassRampEndZ`. Distance from centre ice where the full height is reached. `0` means the end boards.
+- `EndGlassExtraHeight`. How much taller the glass is at the end boards, in world units, applied on top of `ArenaScaleY`. `0` (the default) is the off switch, and the only one: at `0` the feature does not run at all, whatever the two positions below are set to. The glass, its dividers and the barrier collider are left exactly as they are, and the sync message to clients is the same bytes as before the feature existed. The rink is not built to real-world scale, so pick the value against the glass height the log reports rather than converting 2 ft.
+- `EndGlassRampStartZ`. Distance from centre ice, along the length of a vanilla rink, where the glass starts to rise. Defaults to `29.1`, measured on the stock rink. `0` means work it out instead: 69% of the way to the end boards, which is where the end-zone faceoff dots are on an NHL sheet.
+- `EndGlassRampEndZ`. Distance from centre ice where the full height is reached. Defaults to `30.4`. `0` means the end boards.
 
 Both positions are vanilla-rink numbers and follow `ArenaScaleZ` on their own. The rise is linear in distance along the rink, so it carries round the corners and is at full height along the whole end wall. The boards do not move: the glass is stretched from its bottom edge.
 

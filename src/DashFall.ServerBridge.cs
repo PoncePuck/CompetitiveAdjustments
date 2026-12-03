@@ -624,9 +624,17 @@ namespace PoncePuck.Keybinds
                     writer.WriteValueSafe(cfg.ArenaOffsetZ);
                     // Optional tail, see OnGoalTweaksMsg. Anything added after this must
                     // stay optional too, or bump ArenaSyncWireVersion.
-                    writer.WriteValueSafe(cfg.EndGlassExtraHeight);
-                    writer.WriteValueSafe(cfg.EndGlassRampStartZ);
-                    writer.WriteValueSafe(cfg.EndGlassRampEndZ);
+                    //
+                    // Left off entirely while the ramp is off, so a server that does not
+                    // use it sends the same bytes it always has. The client reads a
+                    // missing tail as "ramp off", which is also how it learns that a ramp
+                    // it was told about earlier has since been switched off.
+                    if (cfg.EnableArenaTweaks && DashFallMod.ArenaEndGlass.IsOn(cfg.EndGlassExtraHeight))
+                    {
+                        writer.WriteValueSafe(cfg.EndGlassExtraHeight);
+                        writer.WriteValueSafe(cfg.EndGlassRampStartZ);
+                        writer.WriteValueSafe(cfg.EndGlassRampEndZ);
+                    }
                     _cmm.SendNamedMessage("PPKB/GoalTweaks", clientId, writer);
                 }
             }

@@ -107,7 +107,19 @@ namespace DashFallMod
         private static float _rampStartZ;
         private static float _rampEndZ;
 
-        internal static bool Enabled => _extraHeight > 0.0005f;
+        /// <summary>
+        /// THE switch. EndGlassExtraHeight at 0 is the feature being off, and off means
+        /// nothing here runs: no glass is looked for, no mesh is read or swapped, no
+        /// collider is built, and the proxy does exactly what it did before this file
+        /// existed. The two ramp positions never enable anything by themselves, which
+        /// matters because they ship with non-zero defaults.
+        ///
+        /// Written as "greater than" so that NaN, which compares false to everything,
+        /// lands on off.
+        /// </summary>
+        internal static bool IsOn(float extraHeight) => extraHeight > 0.0005f;
+
+        internal static bool Enabled => IsOn(_extraHeight);
 
         internal static void Configure(float extraHeight, float rampStartZ, float rampEndZ)
         {

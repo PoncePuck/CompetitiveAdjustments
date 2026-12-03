@@ -730,6 +730,16 @@ namespace DashFallMod
             float endGlassExtra  = arenaEnabled ? Mathf.Max(0f, ResolveOffset(useSynced, useSynced ? _syncedEndGlassExtraHeight : cfg.EndGlassExtraHeight, "EndGlassExtraHeight")) : 0f;
             float endGlassStartZ = Mathf.Max(0f, ResolveOffset(useSynced, useSynced ? _syncedEndGlassRampStartZ : cfg.EndGlassRampStartZ, "EndGlassRampStartZ"));
             float endGlassEndZ   = Mathf.Max(0f, ResolveOffset(useSynced, useSynced ? _syncedEndGlassRampEndZ : cfg.EndGlassRampEndZ, "EndGlassRampEndZ"));
+            // Off is off. With no extra height the two positions describe a ramp that
+            // does not exist, so they are dropped here rather than carried into the
+            // refresh hash, where editing one would tear down and rebuild the whole
+            // visual layer to arrive at exactly what was already on screen.
+            if (!ArenaEndGlass.IsOn(endGlassExtra))
+            {
+                endGlassExtra = 0f;
+                endGlassStartZ = 0f;
+                endGlassEndZ = 0f;
+            }
             int currentHash = ComputeRefreshHash(
                 enabled, thicknessScale, scaleX, scaleY, scaleZ, goalBackOffset,
                 arenaEnabled, arenaWidth, arenaHeight, arenaLength,
