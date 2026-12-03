@@ -56,6 +56,9 @@ namespace DashFallMod
         private static float _syncedArenaOffsetX = 0f;
         private static float _syncedArenaOffsetY = 0f;
         private static float _syncedArenaOffsetZ = 0f;
+        private static float _syncedEndGlassExtraHeight = 0f;
+        private static float _syncedEndGlassRampStartZ = 0f;
+        private static float _syncedEndGlassRampEndZ = 0f;
         private static bool _loggedArenaRootMissing;
         // Pairs populated by SyncArenaVisualAppearance; used by LiveSyncArenaSourceTextures
         // to propagate per-frame texture/color changes from the (hidden) source renderers to
@@ -264,6 +267,35 @@ namespace DashFallMod
             try { OnTweaksSynced?.Invoke(); } catch { }
         }
 
+        /// <summary>
+        /// The end-zone glass ramp, as stated by the server. Call it BEFORE
+        /// SetSyncedTweaks, which is what applies everything; on its own this only
+        /// records the numbers.
+        ///
+        /// Separate from SetSyncedTweaks rather than three more arguments on it because
+        /// that signature is positional, thirteen values long, and public. Same rules as
+        /// there: stored raw and sanitized at the point of use, and mirrored into the
+        /// config on a client only, where the config is a display copy of what the server
+        /// said.
+        /// </summary>
+        public static void SetSyncedEndGlass(float extraHeight, float rampStartZ, float rampEndZ)
+        {
+            _syncedEndGlassExtraHeight = extraHeight;
+            _syncedEndGlassRampStartZ = rampStartZ;
+            _syncedEndGlassRampEndZ = rampEndZ;
+
+            var nmRole = NetworkManager.Singleton;
+            var ca = (nmRole != null && nmRole.IsServer)
+                ? null
+                : CompetitiveAdjustments.ConfigManager.Config?.CompAdjust;
+            if (ca != null)
+            {
+                ca.EndGlassExtraHeight = extraHeight;
+                ca.EndGlassRampStartZ = rampStartZ;
+                ca.EndGlassRampEndZ = rampEndZ;
+            }
+        }
+
         // Fired whenever synced tweaks are received from the server (or applied locally).
         // Client-side systems (minimap, HUD) subscribe to re-apply dependent state.
         public static event Action OnTweaksSynced;
@@ -317,7 +349,7 @@ namespace DashFallMod
         // the bundled arena prefab with the base rink it stood in for, and both are gone
         // with it: the hybrid resize scales the REAL base geometry, so 1.0 is base size by
         // construction and there is nothing left to correct. The ServerConfig
-        // SpawnFitInset field is kept so existing config files still load.
+        // SpawnFitInset field was removed in ConfigVersion 23.
 
         /// <summary>
         /// Kept as a stable no-op. The faceoff PlayerPosition and puck PuckPosition
@@ -366,6 +398,9 @@ namespace DashFallMod
                 // failed early attempt does not latch the bundled prefab in for good and
                 // late-appearing geometry still gets picked up.
                 TickArenaProxyRescan();
+                // Same idea for the end-zone glass collider: its first attempt can land
+                // before the barrier it is built on is there to be traced.
+                ArenaEndGlass.Tick();
                 // The 1 Hz ChunkSyncClient.TickRegistrationRetry() poll that used to sit
                 // here is gone. It existed to retry a CustomMessagingManager handler
                 // registration for the old chunk side channel; the B1231 design carries
@@ -524,6 +559,7 @@ namespace DashFallMod
 
             try {
                 ArenaProxyVisual.Clear();
+                ArenaEndGlass.ClearVisuals();
                 RestoreAllStrandedScenery();
 
                 // RESTORE BEFORE FORGETTING. Every one of these baselines is "the vanilla
@@ -687,6 +723,23 @@ namespace DashFallMod
             float arenaOffsetX   = ResolveOffset(useSynced, useSynced ? _syncedArenaOffsetX : cfg.ArenaOffsetX, "ArenaOffsetX");
             float arenaOffsetY   = ResolveOffset(useSynced, useSynced ? _syncedArenaOffsetY : cfg.ArenaOffsetY, "ArenaOffsetY");
             float arenaOffsetZ   = ResolveOffset(useSynced, useSynced ? _syncedArenaOffsetZ : cfg.ArenaOffsetZ, "ArenaOffsetZ");
+            // End-zone glass ramp. Part of the arena resize, so it is off whenever that is.
+            // Negative values have no meaning for any of the three (0 is "off" for the
+            // height and "work it out from the rink" for the two positions), so they
+            // floor at 0 rather than produce glass that dips below the boards.
+            float endGlassExtra  = arenaEnabled ? Mathf.Max(0f, ResolveOffset(useSynced, useSynced ? _syncedEndGlassExtraHeight : cfg.EndGlassExtraHeight, "EndGlassExtraHeight")) : 0f;
+            float endGlassStartZ = Mathf.Max(0f, ResolveOffset(useSynced, useSynced ? _syncedEndGlassRampStartZ : cfg.EndGlassRampStartZ, "EndGlassRampStartZ"));
+            float endGlassEndZ   = Mathf.Max(0f, ResolveOffset(useSynced, useSynced ? _syncedEndGlassRampEndZ : cfg.EndGlassRampEndZ, "EndGlassRampEndZ"));
+            // Off is off. With no extra height the two positions describe a ramp that
+            // does not exist, so they are dropped here rather than carried into the
+            // refresh hash, where editing one would tear down and rebuild the whole
+            // visual layer to arrive at exactly what was already on screen.
+            if (!ArenaEndGlass.IsOn(endGlassExtra))
+            {
+                endGlassExtra = 0f;
+                endGlassStartZ = 0f;
+                endGlassEndZ = 0f;
+            }
             int currentHash = ComputeRefreshHash(
                 enabled, thicknessScale, scaleX, scaleY, scaleZ, goalBackOffset,
                 arenaEnabled, arenaWidth, arenaHeight, arenaLength,
@@ -696,6 +749,11 @@ namespace DashFallMod
                 // Client-local, so it is not in ComputeRefreshHash: fold it in or
                 // switching the arena visual mode never triggers a rebuild.
                 currentHash = currentHash * 397 ^ (int)ResolveArenaVisualMode();
+                // Not in ComputeRefreshHash either, whose thirteen positional floats are
+                // easy enough to get out of order as it is.
+                currentHash = currentHash * 397 ^ endGlassExtra.GetHashCode();
+                currentHash = currentHash * 397 ^ endGlassStartZ.GetHashCode();
+                currentHash = currentHash * 397 ^ endGlassEndZ.GetHashCode();
             }
 
             // Two separate questions, and collapsing them is what tied arena state to
@@ -721,6 +779,10 @@ namespace DashFallMod
                     // tore down and rebuilt every proxy group, which costs a frame of
                     // vanilla-sized geometry and a lighting flash for everyone already in game.
                     if (configChanged) InvalidateVisualState();
+
+                    // Read by SyncArenaVisuals, for the collider, and by the proxy scan it
+                    // starts, for the glass itself.
+                    ArenaEndGlass.Configure(endGlassExtra, endGlassStartZ, endGlassEndZ);
 
                     SyncArenaVisuals(
                         arenaEnabled,

@@ -82,6 +82,8 @@ namespace DashFallMod.Client
 
             RebuildLookups();
             ResetInputActions();
+            RememberKeybindFileTimes();
+            StartKeybindWatcher();
 
             // Subscribe to server features received event to refresh UI and apply settings
             PoncePuck.Keybinds.ServerBridge.OnFeaturesReceived += OnServerFeaturesReceived;
@@ -365,6 +367,7 @@ namespace DashFallMod.Client
 
         void OnDestroy()
         {
+            StopKeybindWatcher();
             try
             {
                 PoncePuck.Keybinds.ServerBridge.OnFeaturesReceived -= OnServerFeaturesReceived;
@@ -413,6 +416,8 @@ namespace DashFallMod.Client
                 // reset + ClearSyncedTweaks so a later vanilla server is treated as vanilla)
                 // could silently never run.
                 TryBindClientStopped(nm);
+
+                ApplyWatchedKeybindWrite();
 
                 // Re-apply the minimap if the vanilla minimap-size slider changed while arena
                 // tweaks are active. No vanilla settings-changed event exists to hook, so we
@@ -583,6 +588,125 @@ namespace DashFallMod.Client
             DashFallConfigLoader.SaveGoalieConfig(_goalie);
             RebuildLookups();
             ResetInputActions();
+            RememberKeybindFileTimes();
+        }
+
+        // ---- Keybind files edited from outside this mod ----
+        //
+        // PonceKeybinds.Skater.json and PonceKeybinds.Goalie.json are the whole interface:
+        // anything that rewrites them (another mod's settings UI, a text editor) has
+        // rebound the keys. A FileSystemWatcher reports the write, so nothing touches the
+        // disk until there is something to read. A mod that would rather not depend on
+        // the watcher can call ReloadKeybinds().
+
+        private System.IO.FileSystemWatcher _keybindWatcher;
+        private DateTime _skaterFileTime, _goalieFileTime;
+
+        // Set by the watcher, on a thread-pool thread, to the Stopwatch time of the latest
+        // write; 0 means nothing is waiting. Update only ever reads this one field.
+        private long _keybindWriteAt;
+        private static readonly long KeybindSettleTicks = System.Diagnostics.Stopwatch.Frequency / 2;
+
+        private static DateTime FileTime(string path)
+        {
+            try { return System.IO.File.Exists(path) ? System.IO.File.GetLastWriteTimeUtc(path) : default; }
+            catch { return default; }
+        }
+
+        private void RememberKeybindFileTimes()
+        {
+            _skaterFileTime = FileTime(DashFallConfigLoader.SkaterPath);
+            _goalieFileTime = FileTime(DashFallConfigLoader.GoaliePath);
+        }
+
+        private void StartKeybindWatcher()
+        {
+            try
+            {
+                string dir = System.IO.Path.GetDirectoryName(DashFallConfigLoader.SkaterPath);
+                _keybindWatcher = new System.IO.FileSystemWatcher(dir, "PonceKeybinds.*.json")
+                {
+                    // FileName as well as LastWrite: a writer that saves to a temporary
+                    // file and renames it over the real one never "writes" the real one.
+                    NotifyFilter = System.IO.NotifyFilters.LastWrite | System.IO.NotifyFilters.FileName
+                                   | System.IO.NotifyFilters.Size,
+                    IncludeSubdirectories = false,
+                };
+                _keybindWatcher.Changed += OnKeybindFileEvent;
+                _keybindWatcher.Created += OnKeybindFileEvent;
+                _keybindWatcher.Renamed += OnKeybindFileEvent;
+                _keybindWatcher.EnableRaisingEvents = true;
+            }
+            catch (Exception e)
+            {
+                _keybindWatcher = null;
+                Debug.LogWarning($"[COMPADJUST] Keybind files are not being watched ({e.Message}); " +
+                                 "outside edits apply on restart or through ReloadKeybinds()");
+            }
+        }
+
+        private void StopKeybindWatcher()
+        {
+            if (_keybindWatcher == null) return;
+            try
+            {
+                _keybindWatcher.EnableRaisingEvents = false;
+                _keybindWatcher.Dispose();
+            }
+            catch { }
+            _keybindWatcher = null;
+        }
+
+        // Not the main thread: record that a write happened and nothing else.
+        private void OnKeybindFileEvent(object sender, System.IO.FileSystemEventArgs e)
+        {
+            System.Threading.Interlocked.Exchange(ref _keybindWriteAt,
+                Math.Max(1L, System.Diagnostics.Stopwatch.GetTimestamp()));
+        }
+
+        private void ApplyWatchedKeybindWrite()
+        {
+            long writeAt = System.Threading.Interlocked.Read(ref _keybindWriteAt);
+            if (writeAt == 0) return;
+
+            // One save is several events, and the first arrives before the writer is done.
+            // Wait until they have stopped for half a second: a half-written file fails to
+            // parse, and the loader replaces a file it cannot parse with defaults.
+            if (System.Diagnostics.Stopwatch.GetTimestamp() - writeAt < KeybindSettleTicks) return;
+
+            // The panel holds unsaved edits and writes both files when it closes.
+            if (IsDashFallPanelOpen || _isCapturing) return;
+
+            // Unless a newer write landed meanwhile, this one is handled.
+            System.Threading.Interlocked.CompareExchange(ref _keybindWriteAt, 0, writeAt);
+
+            // This mod's own saves arrive here too; their times are already remembered.
+            if (FileTime(DashFallConfigLoader.SkaterPath) == _skaterFileTime
+                && FileTime(DashFallConfigLoader.GoaliePath) == _goalieFileTime)
+                return;
+
+            ReloadKeybindsNow();
+        }
+
+        private void ReloadKeybindsNow()
+        {
+            _skater = DashFallConfigLoader.LoadSkaterConfig();
+            _goalie = DashFallConfigLoader.LoadGoalieConfig();
+            RebuildLookups();
+            ResetInputActions();
+            RememberKeybindFileTimes();
+            Debug.Log("[COMPADJUST] Keybind files reloaded");
+        }
+
+        /// <summary>
+        /// Re-read both keybind files now. For another mod that has just written them.
+        /// Returns false when there is no client runner (dedicated server).
+        /// </summary>
+        public static bool ReloadKeybinds()
+        {
+            if (_instance == null) return false;
+            _instance.ReloadKeybindsNow();
+            return true;
         }
 
         // Resolves the UIDocument root the panel, capture overlay, HUD and version popup are

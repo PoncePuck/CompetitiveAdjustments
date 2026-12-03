@@ -1,6 +1,7 @@
 ﻿// ServerConfig.cs
 // Unified server-side configuration for CompetitiveAdjustments.
-// Nested JSON: { "ConfigVersion": 12, "Dashfall": { ... }, "CompAdjust": { ... }, "CompTweaks": { ... } }
+// Nested JSON: { "ConfigVersion": 12, "Dashfall": { ... }, "CompAdjust": { ... }, "CompTweaks": { ... },
+//                "CompetitiveSkating": { ... } }
 // Uses JsonUtility with comment-stripping (DashFall pattern).
 
 using System;
@@ -67,25 +68,9 @@ namespace CompetitiveAdjustments {
         public float GoalSizeScaleY = 1f;
         public float GoalSizeScaleZ = 1f;
         public float GoalBackOffset = 0f;
-        // Custom goal-frame alignment. The bundled frame prefab's mesh orientation
-        // does not match the b1117 goal, so expose live-tunable local rotation (Euler
-        // degrees), position offset, and uniform scale to line the frame up with the
-        // net. Applied on every goal refresh (host path), so /reload updates it live.
-        // RotY defaults to 180: the b1117 goal frame faces opposite the prefab mesh
-        // (confirmed in-game). Scale defaults to the historical 100x Blender-unit
-        // correction; the b1117 goal is slightly larger, so bump it if the frame reads
-        // small against the net.
-        public float GoalFrameRotX = 0f;
-        public float GoalFrameRotY = 180f;
-        public float GoalFrameRotZ = 0f;
-        public float GoalFrameOffsetX = 0f;
-        public float GoalFrameOffsetY = 0f;
-        public float GoalFrameOffsetZ = 0f;
-        public float GoalFrameScale = 100f;
-        // Inset applied to faceoff/spawn positions when the arena is scaled. 1.0 keeps
-        // spawns at the exact proportional spot (correct now that ArenaScale 1.0 == the
-        // base rink); <1 pulls them toward centre ice.
-        public float SpawnFitInset = 1.0f;
+        // GoalFrameRot/Offset/Scale (aligned the removed bundled frame prefab) and
+        // SpawnFitInset (retired with the bundled arena prefab) were dropped in
+        // ConfigVersion 23. JsonUtility ignores those keys in older files.
         public bool EnableArenaTweaks = false;
         // Arena scale axes are WORLD axes, and have been since ConfigVersion 16.
         // Before that Y and Z were swapped: ArenaScaleY drove world Z and ArenaScaleZ
@@ -103,6 +88,32 @@ namespace CompetitiveAdjustments {
         public float ArenaOffsetX = 0f;
         public float ArenaOffsetY = 0.0108f;
         public float ArenaOffsetZ = 0f;
+
+        // --- End-zone glass ramp ---
+        // Taller glass behind the nets, as in an NHL rink. Stretches the glass ONLY:
+        // the boards, goals and ceiling stay where ArenaScaleY put them. The glass keeps
+        // its normal height from centre ice out to the ramp start, rises in a straight
+        // line from there, and is EndGlassExtraHeight taller at the ramp end. Both ends
+        // of the rink get it. Needs EnableArenaTweaks. See src/ArenaEndGlass.cs.
+        //
+        // How much taller the glass is at the end boards, in world units (the same units
+        // as ArenaOffsetY, applied after ArenaScaleY). The rink is not built to
+        // real-world scale, so 2 ft is not simply 0.61: judge it against the glass
+        // height the log prints ("End glass: ... glass y a..b").
+        //
+        // 0 IS THE OFF SWITCH, and the only one. At 0 the feature does not run at all:
+        // the glass, its dividers and the barrier collider are left exactly as they
+        // are, and nothing extra is sent to clients. The two positions below do nothing
+        // while this is 0, whatever they are set to.
+        public float EndGlassExtraHeight = 0f;
+        // Where the rise begins and where it is complete, as distances from centre ice
+        // along the length of a VANILLA rink. They scale with ArenaScaleZ on their own,
+        // so use the same numbers you would for an unscaled rink (the Ruleset mod's
+        // faceoff dot Z, for instance). The defaults are measured on the stock rink.
+        // 0 means work it out instead: the end is the end boards, and the start is 69%
+        // of the way there, which is where the end-zone faceoff dots sit on an NHL sheet.
+        public float EndGlassRampStartZ = 29.1f;
+        public float EndGlassRampEndZ = 30.4f;
 
         // --- Free Blade ---
         public bool FreeBladeEnabled = false;
@@ -141,9 +152,29 @@ namespace CompetitiveAdjustments {
         public bool StickSpinFatigueServerEnforced = true;
 
         // --- High Sticking ---
+        // Lets a player raise their own stick past the vanilla limit: once the stick is
+        // above ActivateAngle, the limit opens up to MaxAngle. Nothing to do with Slash
+        // below, which is about one stick moving another.
         public bool HighStickingEnabled = false;
         public float HighStickingActivateAngle = -20f;
         public float HighStickingMaxAngle = -80f;
+
+        // --- Slash ---
+        // How much one stick can move another, by where along the shaft it is hit. See
+        // src/Slash.cs. Positions are fractions of the stick's length measured from the
+        // knob (0) to the tip of the blade (1).
+        //
+        // A stick hit between the knob and SlashImmovableUntil is not moved at all. From
+        // there the hit counts for more and more, in a straight line, until
+        // SlashVanillaFrom, and from that point to the blade collisions are vanilla.
+        // SlashImmovableUntil wins if the two overlap: at 1.0 the whole stick is
+        // immovable whatever SlashVanillaFrom says.
+        // Named for what the player experiences: with slashing disabled (true), a stick
+        // cannot be knocked about by its upper half, per the two fractions below. False
+        // is vanilla, where a stick can be slashed anywhere along its length.
+        public bool SlashDisabled = false;
+        public float SlashImmovableUntil = 0.35f;
+        public float SlashVanillaFrom = 0.7f;
 
         // --- Stick Body Collision ---
         public bool StickBodyCollision = false;
@@ -439,7 +470,6 @@ namespace CompetitiveAdjustments {
         public bool EnableSoftBoards = false;
         public float BoardBounciness = 0.19f;
         public float BoardFriction = 0.1f;
-        public float BoardSoftness = 0.5f;
 
         // --- Physics ---
         public float FixedDeltaTime = 0.01f;
@@ -479,7 +509,7 @@ namespace CompetitiveAdjustments {
         // Single source of truth for the config schema version.  Bump this
         // whenever fields are added or removed so existing files are migrated
         // (merged onto the current defaults) on the next load.
-        public const int CURRENT_VERSION = 20;
+        public const int CURRENT_VERSION = 24;
         public int ConfigVersion = CURRENT_VERSION;
         // Top-level section enables.  Each gates a whole feature category so
         // a user who only wants one category can disable the others without
@@ -488,9 +518,15 @@ namespace CompetitiveAdjustments {
         public bool EnableDashfall = true;
         public bool EnableCompAdjust = true;
         public bool EnableCompTweaks = true;
+        // Off by default, unlike the three above: those default on to preserve what an
+        // existing server already did, and what an existing server already did here is
+        // skate vanilla. Turning this on changes how every skater moves.
+        public bool EnableCompetitiveSkating = false;
         public DashfallConfig Dashfall = new DashfallConfig();
         public CompAdjustConfig CompAdjust = new CompAdjustConfig();
         public CompTweaksConfig CompTweaks = new CompTweaksConfig();
+        // Lateral skating and carve. See src/CompetitiveSkating.Config.cs.
+        public CompetitiveSkatingConfig CompetitiveSkating = new CompetitiveSkatingConfig();
         // Admin editor credentials.  NEVER serialized onto the wire.
         public AdminAuthConfig Admin = new AdminAuthConfig();
 
@@ -503,15 +539,18 @@ namespace CompetitiveAdjustments {
             string dashfallJson = JsonUtility.ToJson(Dashfall ?? new DashfallConfig(), false);
             string compAdjustJson = JsonUtility.ToJson(CompAdjust ?? new CompAdjustConfig(), false);
             string compTweaksJson = JsonUtility.ToJson(CompTweaks ?? new CompTweaksConfig(), false);
+            string skatingJson = JsonUtility.ToJson(CompetitiveSkating ?? new CompetitiveSkatingConfig(), false);
 
             return "{"
                 + "\"ConfigVersion\":" + ConfigVersion + ","
                 + "\"EnableDashfall\":" + (EnableDashfall ? "true" : "false") + ","
                 + "\"EnableCompAdjust\":" + (EnableCompAdjust ? "true" : "false") + ","
                 + "\"EnableCompTweaks\":" + (EnableCompTweaks ? "true" : "false") + ","
+                + "\"EnableCompetitiveSkating\":" + (EnableCompetitiveSkating ? "true" : "false") + ","
                 + "\"Dashfall\":" + dashfallJson + ","
                 + "\"CompAdjust\":" + compAdjustJson + ","
-                + "\"CompTweaks\":" + compTweaksJson
+                + "\"CompTweaks\":" + compTweaksJson + ","
+                + "\"CompetitiveSkating\":" + skatingJson
                 + "}";
         }
     }
@@ -550,6 +589,7 @@ namespace CompetitiveAdjustments {
             FreeBladeEnabled = false,
             StickSpinFatigueEnabled = false,
             HighStickingEnabled = false,
+            SlashDisabled = false,
             StickBodyCollision = false,
             BallMode = false,
         };
@@ -619,6 +659,18 @@ namespace CompetitiveAdjustments {
         /// </summary>
         public static CompTweaksConfig CompTweaksEffective =>
             Config != null && Config.EnableCompTweaks ? Config.CompTweaks : _disabledCompTweaks;
+
+        /// <summary>
+        /// The CompetitiveSkating tuning. There is no "disabled" copy to return: the
+        /// section has no per-feature flags to force off, its patches simply do not run
+        /// while <see cref="CompetitiveSkatingEnabled"/> is false.
+        /// </summary>
+        public static CompetitiveSkatingConfig CompetitiveSkating =>
+            (Config != null ? Config.CompetitiveSkating : null) ?? _defaultCompetitiveSkating;
+        private static readonly CompetitiveSkatingConfig _defaultCompetitiveSkating = new CompetitiveSkatingConfig();
+
+        /// <summary>Master flag for the CompetitiveSkating section, as configured.</summary>
+        public static bool CompetitiveSkatingEnabled => Config != null && Config.EnableCompetitiveSkating;
 
         // Guarantees a valid, current-schema config file exists on disk.  This
         // never touches the in-memory Config or fires reconcile hooks -- that
@@ -840,6 +892,7 @@ namespace CompetitiveAdjustments {
             string dashfallJson = JsonUtility.ToJson(cfg.Dashfall, true);
             string compAdjustJson = JsonUtility.ToJson(cfg.CompAdjust, true);
             string compTweaksJson = JsonUtility.ToJson(cfg.CompTweaks, true);
+            string skatingJson = JsonUtility.ToJson(cfg.CompetitiveSkating ?? new CompetitiveSkatingConfig(), true);
             var admin = redactAdmin ? new AdminAuthConfig { EditorPassword = "" }
                                     : (cfg.Admin ?? new AdminAuthConfig());
             string adminJson = JsonUtility.ToJson(admin, true);
@@ -858,9 +911,11 @@ namespace CompetitiveAdjustments {
                 $"  \"EnableDashfall\":  {(cfg.EnableDashfall ? "true" : "false")},\n" +
                 $"  \"EnableCompAdjust\": {(cfg.EnableCompAdjust ? "true" : "false")},\n" +
                 $"  \"EnableCompTweaks\": {(cfg.EnableCompTweaks ? "true" : "false")},\n" +
+                $"  \"EnableCompetitiveSkating\": {(cfg.EnableCompetitiveSkating ? "true" : "false")},\n" +
                 $"  \"Dashfall\": {IndentBlock(dashfallJson)},\n" +
                 $"  \"CompAdjust\": {IndentBlock(compAdjustJson)},\n" +
                 $"  \"CompTweaks\": {IndentBlock(compTweaksJson)},\n" +
+                $"  \"CompetitiveSkating\": {IndentBlock(skatingJson)},\n" +
                 $"  \"Admin\": {IndentBlock(adminJson)}\n" +
                 $"}}";
         }
@@ -950,6 +1005,8 @@ namespace CompetitiveAdjustments {
             cfg.EnableDashfall = ExtractTopLevelBool(clean, "EnableDashfall", true);
             cfg.EnableCompAdjust = ExtractTopLevelBool(clean, "EnableCompAdjust", true);
             cfg.EnableCompTweaks = ExtractTopLevelBool(clean, "EnableCompTweaks", true);
+            // A file from before the section existed has no flag, and gets it off.
+            cfg.EnableCompetitiveSkating = ExtractTopLevelBool(clean, "EnableCompetitiveSkating", false);
 
             // Extract each section and deserialize flat into its class.
             string dashfallJson = ExtractSection(clean, "Dashfall");
@@ -965,6 +1022,10 @@ namespace CompetitiveAdjustments {
                 JsonUtility.FromJsonOverwrite(dashfallJson, cfg.CompAdjust);
             if (!string.IsNullOrEmpty(compTweaksJson))
                 JsonUtility.FromJsonOverwrite(compTweaksJson, cfg.CompTweaks);
+
+            string skatingJson = ExtractSection(clean, "CompetitiveSkating");
+            if (!string.IsNullOrEmpty(skatingJson))
+                JsonUtility.FromJsonOverwrite(skatingJson, cfg.CompetitiveSkating);
 
             MigrateArenaScaleAxes(cfg, ParseConfigVersion(clean));
 
@@ -1027,6 +1088,7 @@ namespace CompetitiveAdjustments {
                 cfg.EnableDashfall = ExtractTopLevelBool(clean, "EnableDashfall", cfg.EnableDashfall);
                 cfg.EnableCompAdjust = ExtractTopLevelBool(clean, "EnableCompAdjust", cfg.EnableCompAdjust);
                 cfg.EnableCompTweaks = ExtractTopLevelBool(clean, "EnableCompTweaks", cfg.EnableCompTweaks);
+                cfg.EnableCompetitiveSkating = ExtractTopLevelBool(clean, "EnableCompetitiveSkating", cfg.EnableCompetitiveSkating);
 
                 string dashfallJson = ExtractSection(clean, "Dashfall");
                 string compAdjustJson = ExtractSection(clean, "CompAdjust");
@@ -1035,6 +1097,11 @@ namespace CompetitiveAdjustments {
                 if (!string.IsNullOrEmpty(dashfallJson)) JsonUtility.FromJsonOverwrite(dashfallJson, cfg.Dashfall);
                 if (!string.IsNullOrEmpty(compAdjustJson)) JsonUtility.FromJsonOverwrite(compAdjustJson, cfg.CompAdjust);
                 if (!string.IsNullOrEmpty(compTweaksJson)) JsonUtility.FromJsonOverwrite(compTweaksJson, cfg.CompTweaks);
+                string skatingJson = ExtractSection(clean, "CompetitiveSkating");
+                if (!string.IsNullOrEmpty(skatingJson)) {
+                    if (cfg.CompetitiveSkating == null) cfg.CompetitiveSkating = new CompetitiveSkatingConfig();
+                    JsonUtility.FromJsonOverwrite(skatingJson, cfg.CompetitiveSkating);
+                }
                 // NOTE: no ExtractSection(clean, "Admin") here, by design.
 
                 Config = cfg;
@@ -1068,7 +1135,14 @@ namespace CompetitiveAdjustments {
                 // v18: PuckModifier integration fields — one representative
                 // field is enough to detect a pre-v18 file, same pattern as
                 // every check above.
-                || !clean.Contains("\"PuckCatchGenerosity\"");
+                || !clean.Contains("\"PuckCatchGenerosity\"")
+                // v20: the CompetitiveSkating section and its master flag.
+                || !clean.Contains("\"EnableCompetitiveSkating\"")
+                || !clean.Contains("\"CompetitiveSkating\"")
+                // v21: Slash.
+                || !clean.Contains("\"SlashDisabled\"")
+                // v22: end-zone glass ramp.
+                || !clean.Contains("\"EndGlassExtraHeight\"");
         }
 
         // Read the integer ConfigVersion, or -1 if absent/unparseable.  Parsing

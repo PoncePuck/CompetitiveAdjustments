@@ -373,6 +373,15 @@ namespace DashFallMod.Client
                 sec.Add(MakeBindRow("SLIDE DI BACKWARD", () => _skater.slideinfluencebackwardkey, v => _skater.slideinfluencebackwardkey = v,
                     () => _skater.slideinfluencebackwardkeytype, v => _skater.slideinfluencebackwardkeytype = v, BindRowType.Holdable,
                     !hasFeatures || features.SkaterSlideInfluenceEnabled));
+
+                // CompetitiveSkating. Held keys with no trigger type to choose.
+                bool skatingOn = !hasFeatures || features.CompetitiveSkatingEnabled;
+                sec.Add(MakeBindRow("LATERAL SKATE LEFT", () => _skater.lateralleftkey, v => _skater.lateralleftkey = v,
+                    null, null, BindRowType.Holdable, skatingOn));
+                sec.Add(MakeBindRow("LATERAL SKATE RIGHT", () => _skater.lateralrightkey, v => _skater.lateralrightkey = v,
+                    null, null, BindRowType.Holdable, skatingOn));
+                sec.Add(MakeBindRow("CARVE", () => _skater.carvekey, v => _skater.carvekey = v,
+                    null, null, BindRowType.Holdable, skatingOn));
             }
             else if (_activeTab == ActiveTab.Goalie)
             {
@@ -501,10 +510,12 @@ namespace DashFallMod.Client
             masters.Add(MakeEditorToggleRow("Enable Dashfall", cfg.EnableDashfall, v => cfg.EnableDashfall = v));
             masters.Add(MakeEditorToggleRow("Enable CompAdjust", cfg.EnableCompAdjust, v => cfg.EnableCompAdjust = v));
             masters.Add(MakeEditorToggleRow("Enable CompTweaks", cfg.EnableCompTweaks, v => cfg.EnableCompTweaks = v));
+            masters.Add(MakeEditorToggleRow("Enable CompetitiveSkating", cfg.EnableCompetitiveSkating, v => cfg.EnableCompetitiveSkating = v));
 
             BuildEditableSection(AddCfgSection(body, "Dashfall"), cfg.Dashfall);
             BuildEditableSection(AddCfgSection(body, "CompAdjust"), cfg.CompAdjust);
             BuildEditableSection(AddCfgSection(body, "CompTweaks"), cfg.CompTweaks);
+            BuildEditableSection(AddCfgSection(body, "CompetitiveSkating"), cfg.CompetitiveSkating);
 
             _actionsSection.Add(body);
         }
@@ -725,12 +736,15 @@ namespace DashFallMod.Client
             c.EnableDashfall = src.EnableDashfall;
             c.EnableCompAdjust = src.EnableCompAdjust;
             c.EnableCompTweaks = src.EnableCompTweaks;
+            c.EnableCompetitiveSkating = src.EnableCompetitiveSkating;
             if (src.Dashfall != null)
                 c.Dashfall = JsonUtility.FromJson<CompetitiveAdjustments.DashfallConfig>(JsonUtility.ToJson(src.Dashfall));
             if (src.CompAdjust != null)
                 c.CompAdjust = JsonUtility.FromJson<CompetitiveAdjustments.CompAdjustConfig>(JsonUtility.ToJson(src.CompAdjust));
             if (src.CompTweaks != null)
                 c.CompTweaks = JsonUtility.FromJson<CompetitiveAdjustments.CompTweaksConfig>(JsonUtility.ToJson(src.CompTweaks));
+            if (src.CompetitiveSkating != null)
+                c.CompetitiveSkating = JsonUtility.FromJson<CompetitiveAdjustments.CompetitiveSkatingConfig>(JsonUtility.ToJson(src.CompetitiveSkating));
             return c;
         }
 
@@ -1424,7 +1438,20 @@ namespace DashFallMod.Client
             bindBtn.SetEnabled(enabled);
             right.Add(bindBtn);
 
-            // Create the appropriate dropdown based on row type
+            // Create the appropriate dropdown based on row type. A row with no type accessors
+            // is an action that is simply held, so it gets an empty slot of the same width
+            // and its BIND button still lines up with the rows above it.
+            if (typeGetter == null || typeSetter == null)
+            {
+                var spacer = new UITK.VisualElement();
+                spacer.style.width = 150f;
+                spacer.style.marginLeft = DashFallTheme.GAP;
+                spacer.style.flexShrink = 0;
+                right.Add(spacer);
+                RefreshChips();
+                return row;
+            }
+
             List<string> choices;
             if (rowType == BindRowType.Pressable)
             {
@@ -1493,19 +1520,20 @@ namespace DashFallMod.Client
 
             _skater.dashleftkey = new List<string>();
             _skater.dashrightkey = new List<string>();
-            _skater.powercarvekey = new List<string>();
             _skater.twistleftkey = new List<string>();
             _skater.twistrightkey = new List<string>();
             _skater.slideinfluenceleftkey = new List<string>();
             _skater.slideinfluencerightkey = new List<string>();
             _skater.slideinfluenceforwardkey = new List<string>();
             _skater.slideinfluencebackwardkey = new List<string>();
+            _skater.lateralleftkey = new List<string> { "Q" };
+            _skater.lateralrightkey = new List<string> { "E" };
+            _skater.carvekey = new List<string> { "C" };
 
             // Skater action types
             _skater.divekeytype = "PRESS";
             _skater.dashleftkeytype = "PRESS";
             _skater.dashrightkeytype = "PRESS";
-            _skater.powercarvekeytype = "HOLD";
             _skater.twistleftkeytype = "DOUBLE PRESS";
             _skater.twistrightkeytype = "DOUBLE PRESS";
             _skater.slideinfluenceleftkeytype = "CONTINUOUS";

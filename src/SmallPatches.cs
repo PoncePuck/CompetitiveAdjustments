@@ -9,8 +9,8 @@ namespace CompetitiveAdjustments
     public static class SharedConstants
     {
         public const string MOD_NAME = "COMPADJUST";
-        public const string COMPANION_VERSION = "0.4c";
-        public const string TWEAKS_VERSION = "0.6a-b45";
+        public const string COMPANION_VERSION = "0.5";
+        public const string TWEAKS_VERSION = "0.7";
 
         /// <summary>
         /// Monotonic build number, the one thing two builds can compare without agreeing on
@@ -22,7 +22,7 @@ namespace CompetitiveAdjustments
         /// has to remember to append to, and a version that never made the list reads as
         /// current. A number only has to be bigger.
         /// </summary>
-        public const int MOD_BUILD = 3;
+        public const int MOD_BUILD = 5;
 
         /// <summary>
         /// The oldest client build this server will not complain about.
@@ -46,7 +46,20 @@ namespace CompetitiveAdjustments
         /// build below it. The popup that branch raises is previewable from the debug section
         /// of the SETTINGS tab so it does not go untested. See ForceShowServerRejectedForTest.
         /// </summary>
-        public const int MIN_SUPPORTED_CLIENT_BUILD = 2;
+        public const int MIN_SUPPORTED_CLIENT_BUILD = 4;
+
+        /// <summary>
+        /// The first build with CompetitiveSkating. A server with that section switched on
+        /// requires at least this, whatever MIN_SUPPORTED_CLIENT_BUILD says: an older
+        /// client parses everything correctly but has no lateral skate or carve keys, so
+        /// its player is on the ice without a move everyone else has. A server with the
+        /// section off asks nothing new of anyone and keeps the plain minimum.
+        ///
+        /// This is the pattern for a feature an older client is not broken by but cannot
+        /// take part in: give it the build it first shipped in and add it to
+        /// ClientVersionCheck.RequiredBuild, rather than raising the minimum for everyone.
+        /// </summary>
+        public const int COMPETITIVE_SKATING_BUILD = 4;
     }
 }
 

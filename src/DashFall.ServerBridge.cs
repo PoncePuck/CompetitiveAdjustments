@@ -26,6 +26,9 @@ namespace PoncePuck.Keybinds
         public bool GoalieDashExtendEnabled = true;
         public bool GoalieStancesEnabled = true;
         public bool SprintShoulderTrailEnabled = true;
+        // Tells the client its lateral / carve keys are live. Defaults off, and a server
+        // from before the section existed never sets the bit, which reads as off too.
+        public bool CompetitiveSkatingEnabled = false;
         
         /// <summary>Pack features into a ushort for network transmission</summary>
         public ushort ToUShort()
@@ -41,6 +44,7 @@ namespace PoncePuck.Keybinds
             if (GoalieDashExtendEnabled) b |= 256;
             if (GoalieStancesEnabled) b |= 512;
             if (SprintShoulderTrailEnabled) b |= 1024;
+            if (CompetitiveSkatingEnabled) b |= 2048;
             return b;
         }
         
@@ -61,7 +65,8 @@ namespace PoncePuck.Keybinds
                 GoalieStandingDashEnabled = (b & 128) != 0,
                 GoalieDashExtendEnabled = (b & 256) != 0,
                 GoalieStancesEnabled = (b & 512) != 0,
-                SprintShoulderTrailEnabled = (b & 1024) != 0
+                SprintShoulderTrailEnabled = (b & 1024) != 0,
+                CompetitiveSkatingEnabled = (b & 2048) != 0
             };
         }
         
@@ -442,6 +447,28 @@ namespace PoncePuck.Keybinds
                 reader.ReadValueSafe(out arenaOffsetY);
                 reader.ReadValueSafe(out arenaOffsetZ);
 
+                // End-zone glass ramp: an OPTIONAL tail, which is why adding it did not
+                // bump ArenaSyncWireVersion. The version guards against two builds
+                // reading the same bytes and meaning different things by them, and
+                // nothing before this point has moved or changed meaning. A server that
+                // predates the ramp sends no tail and reads here as "ramp off"; a client
+                // that predates it stops reading before the tail and draws normal glass.
+                // Bumping instead would have cost every not-yet-updated client the whole
+                // arena resize for the sake of a feature it can simply not show.
+                float endGlassExtraHeight = 0f;
+                float endGlassRampStartZ = 0f;
+                float endGlassRampEndZ = 0f;
+                if (reader.Length - reader.Position >= 3 * sizeof(float))
+                {
+                    reader.ReadValueSafe(out endGlassExtraHeight);
+                    reader.ReadValueSafe(out endGlassRampStartZ);
+                    reader.ReadValueSafe(out endGlassRampEndZ);
+                }
+
+                // Before SetSyncedTweaks, which applies the lot in one refresh.
+                DashFallMod.GoalNetTweaks.SetSyncedEndGlass(
+                    endGlassExtraHeight, endGlassRampStartZ, endGlassRampEndZ);
+
                 DashFallMod.GoalNetTweaks.SetSyncedTweaks(
                     enabled,
                     thicknessScale,
@@ -516,7 +543,8 @@ namespace PoncePuck.Keybinds
                 GoalieStandingDashEnabled = cfg.GoalieStandingDashEnabled,
                 GoalieDashExtendEnabled = cfg.GoalieDashExtendEnabled,
                 GoalieStancesEnabled = cfg.GoalieStancesEnabled,
-                SprintShoulderTrailEnabled = compAdjust.SprintShoulderTrailEnabled
+                SprintShoulderTrailEnabled = compAdjust.SprintShoulderTrailEnabled,
+                CompetitiveSkatingEnabled = CompetitiveSkatingMod.Skating.ServerActive
             };
         }
 
@@ -594,6 +622,19 @@ namespace PoncePuck.Keybinds
                     writer.WriteValueSafe(cfg.ArenaOffsetX);
                     writer.WriteValueSafe(cfg.ArenaOffsetY);
                     writer.WriteValueSafe(cfg.ArenaOffsetZ);
+                    // Optional tail, see OnGoalTweaksMsg. Anything added after this must
+                    // stay optional too, or bump ArenaSyncWireVersion.
+                    //
+                    // Left off entirely while the ramp is off, so a server that does not
+                    // use it sends the same bytes it always has. The client reads a
+                    // missing tail as "ramp off", which is also how it learns that a ramp
+                    // it was told about earlier has since been switched off.
+                    if (cfg.EnableArenaTweaks && DashFallMod.ArenaEndGlass.IsOn(cfg.EndGlassExtraHeight))
+                    {
+                        writer.WriteValueSafe(cfg.EndGlassExtraHeight);
+                        writer.WriteValueSafe(cfg.EndGlassRampStartZ);
+                        writer.WriteValueSafe(cfg.EndGlassRampEndZ);
+                    }
                     _cmm.SendNamedMessage("PPKB/GoalTweaks", clientId, writer);
                 }
             }

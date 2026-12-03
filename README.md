@@ -18,6 +18,7 @@ Built as a BepInEx-style plugin DLL loaded from `Puck/Plugins/CompetitiveAdjustm
 
 ### Visuals
 - Arena rescale, offset, and rotation, with a custom arena prefab and collider clone.
+- End-zone glass ramp: taller glass behind the nets, rising in a straight line from the end-zone faceoff dots to the end boards. Glass only, visuals and collision. See [End-zone glass ramp](#end-zone-glass-ramp).
 - Goal net resize (per axis), thickness scale, back offset.
 - Audio reverb zone follows the resized arena.
 - Custom skater torso mesh and collider, with a client-side visibility toggle.
@@ -29,6 +30,7 @@ Built as a BepInEx-style plugin DLL loaded from `Puck/Plugins/CompetitiveAdjustm
 - Free blade.
 - Stick spin fatigue: a speed limit on the blade, earned by spinning it.
 - Higher stick (activate angle plus max angle).
+- Slash: a stick hit near its knob cannot be moved by another stick; the effect ramps up linearly to vanilla at the middle of the stick (`SlashDisabled`, `SlashImmovableUntil`, `SlashVanillaFrom`, as fractions of stick length from the knob).
 - Stick-body collision.
 - Mid-stick collider, disable shaft/stick collision, alter stick positioner output, stick speed decay.
 - Client-side blade spin clamp (Free Blade Spin Lock) with configurable min/max.
@@ -74,6 +76,18 @@ The enable flag rides a spare bit of `ConfigSyncPackage.BoolFlags` rather than o
 - Solver iterations, fixed delta time.
 - Soft boards, board bounce tweak.
 
+### Skating (CompetitiveSkating)
+
+A port of the standalone CompetitiveSkating plugin, off by default (`EnableCompetitiveSkating`).
+
+- **Lateral skating.** Hold Q or E to push left or right. Sideways speed is its own channel on the server, with its own acceleration, cap, glide friction and stamina cost, so it adds to forward skating instead of steering it.
+- **Carve.** Hold C on the ice to drop into a carve: sideways speed is shed and partly turned into forward speed, and turning is boosted, at a stamina cost.
+- The forward and backward acceleration shaping, speed caps, softened body hits, rear bumps, first-mover burst and pressure escape that the original shipped alongside them. Each has its own values in the section.
+
+The server runs the model ([CompetitiveSkating.Movement.cs](src/CompetitiveSkating.Movement.cs)); the client only maps the three keys onto the game's own lateral and slide inputs ([CompetitiveSkating.Input.cs](src/CompetitiveSkating.Input.cs)), and only while the server reports the section on. The keys are stored with the other client keybinds, in `config/ModHub/DashFall/PonceKeybinds.Skater.json` as `lateralleftkey`, `lateralrightkey` and `carvekey` (defaults `Q`, `E`, `C`; same chord format as the other entries). A file watcher re-reads the file about half a second after it changes on disk, so an outside settings UI only has to rewrite it. Not carried over from the original: the ESC-menu rebind page, the crossover rhythm boost, and the tackle threshold overrides (CompTweaks owns `Tackle*`).
+
+If the standalone plugin is still installed alongside, the section stands down and logs a warning, so skating is never applied twice.
+
 ### Network
 - **Chunked position sync** ([src/Net/](src/Net/)). Replaces the vanilla 16-bit position quantisation with a per-object chunk offset table. Vanilla precision (1.5 mm grid) is preserved while range extends to +/-4 km. Hysteresis-driven chunk handoffs with deferred apply by tickId. A client-side reject filter guards against the rare cross-channel race.
 - Reliable bulk snapshot on late join, plus a client-initiated request once the client's CMM handler is registered.
@@ -87,12 +101,14 @@ src/                            all source
   GoalNetTweaks.cs              goal net rescaling, synced-tweaks state machine, refresh runner
   StaminaPatch.cs               skater / goalie stamina drain and regen
   StickAnglePatch.cs            free blade, spin lock, high sticking
+  Slash.cs                      how far a stick can be moved by another, by where it is hit
   StickSpinFatigue.cs           blade speed limit earned by spinning, client and server halves
   StickOnBodyCollisions.cs      stick-body collision rules
   StickPositionerPatch.cs       stick positioner output alteration
   MovementPatch.cs              turn / accel / max-speed
   DashMod.cs / DiveMod.cs       dash and dive
   TwistMod.cs / SlideInfluenceMod.cs   twist while sliding, slide influence
+  CompetitiveSkating.{Config,Input,Movement,BodyContacts,Separation}.cs   lateral skating and carve
   GoalieDashExtend.cs / Stances.cs     goalie dash extend, stances
   BallModePatch.cs              puck physics flavour switch
   BoardColliderPatch.cs         soft boards / bounce
@@ -101,12 +117,12 @@ src/                            all source
   Tweaks.StickPatch.cs          stick-side patches
   SprintShoulderTrail.cs        sprint shoulder trail visual
   ModMenuHub.cs                 shared Ponce mod-menu hub, no longer used by this mod (see below)
-  ServerConfig.cs               nested JSON config (Dashfall / CompAdjust / CompTweaks)
+  ServerConfig.cs               nested JSON config (Dashfall / CompAdjust / CompTweaks / CompetitiveSkating)
   DashFall.Theme.cs             shared design system: palette, geometry, widget factories
   DashFall.{Config,UI,HUD,Input,ClientRunner,RoleSuppression,ServerBridge,Parsing}.cs   DashFall-side runtime
   Companion.PluginCore.cs       companion (client-only) plugin
   Tweaks.PluginCore.cs          comp-tweaks plugin core
-  CompetitiveAdjustmentsGameMod.cs / DashFallGameMod.cs   BasePlugin entry points
+  CompetitiveAdjustmentsGameMod.cs / DashFallGameMod.cs / CompetitiveSkatingGameMod.cs   BasePlugin entry points
   CompatAliases.cs              global using PlayerBodyV2 = PlayerBody
   Utils.cs / SmallPatches.cs    shared helpers and version constants
   Net/
@@ -144,13 +160,30 @@ References (resolved from `libs/`):
 
 ### Server config
 
-Path: `Puck/Plugins/CompetitiveAdjustments/CompetitiveAdjustments.json`. Single nested JSON with three sections:
+Path: `Puck/Plugins/CompetitiveAdjustments/CompetitiveAdjustments.json`. Single nested JSON with four sections:
 
 - `Dashfall`. Movement, dive, dash, stamina, feature flags ([DashfallConfig](src/ServerConfig.cs)).
 - `CompAdjust`. Arena, goals, sticks, torso, ball mode, free blade, etc. ([CompAdjustConfig](src/ServerConfig.cs)).
 - `CompTweaks`. Physics tuning (turns, accel, max speed, drag) ([CompTweaksConfig](src/ServerConfig.cs)).
+- `CompetitiveSkating`. Lateral skating and carve ([CompetitiveSkatingConfig](src/CompetitiveSkating.Config.cs)). Off unless `EnableCompetitiveSkating` is true.
 
 JSON line comments (`// ...`) are stripped on load.
+
+#### End-zone glass ramp
+
+`ArenaScaleY` makes the whole rink taller: boards, glass, goals and ceiling together, by one factor everywhere. The glass ramp is the other thing a real rink does, which is taller glass behind the nets only. Three `CompAdjust` fields, all needing `EnableArenaTweaks`:
+
+- `EndGlassExtraHeight`. How much taller the glass is at the end boards, in world units, applied on top of `ArenaScaleY`. `0` (the default) is the off switch, and the only one: at `0` the feature does not run at all, whatever the two positions below are set to. The glass, its dividers and the barrier collider are left exactly as they are, and the sync message to clients is the same bytes as before the feature existed. The rink is not built to real-world scale, so pick the value against the glass height the log reports rather than converting 2 ft.
+- `EndGlassRampStartZ`. Distance from centre ice, along the length of a vanilla rink, where the glass starts to rise. Defaults to `29.1`, measured on the stock rink. `0` means work it out instead: 69% of the way to the end boards, which is where the end-zone faceoff dots are on an NHL sheet.
+- `EndGlassRampEndZ`. Distance from centre ice where the full height is reached. Defaults to `30.4`. `0` means the end boards.
+
+Both positions are vanilla-rink numbers and follow `ArenaScaleZ` on their own. The rise is linear in distance along the rink, so it carries round the corners and is at full height along the whole end wall. The boards do not move: the glass is stretched from its bottom edge.
+
+The dividers between panes grow with the glass. They are not named after it, so they are recognised by shape instead: anything inside the rink that reaches into the ramped part and whose top edge sits at the top of the glass is treated as a fitting and stretched the same way. The log names what was picked up.
+
+Clients see it because the glass is redrawn from a deformed copy of its mesh ([ArenaEndGlass.cs](src/ArenaEndGlass.cs)). Servers enforce it with a wedge collider parented on top of the game's `Barrier Collider`, so it follows that object when the Ruleset mod lowers it; while the barrier is still at full height the wedge is up at the ceiling and changes nothing. The values travel as an optional tail on `PPKB/GoalTweaks`, so a client that predates the feature keeps its arena resize and simply draws normal glass.
+
+Look for the `End glass:` lines in `Logs\Puck.log`. They state which renderers were treated as glass, the glass height and ramp positions that were used, and whether the collider was built. If no glass is found the log lists what is under the level root instead. With the ramp on, `ArenaVisualMode` `batchroot` draws the arena through the `drawmesh` path, because a batch root can move vertices but not reshape them.
 
 ### Client config
 
