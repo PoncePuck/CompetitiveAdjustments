@@ -729,6 +729,10 @@ namespace DashFallMod
             
             int padId = legPad.GetInstanceID();
             
+            // The cache is dropped whenever the pad offset moves the markers, and the
+            // branches below read it without filling it. A no-op once it is filled.
+            CacheLegPositions(legPad, padId);
+            
             // Detect game-native extend: Butterfly -> ButterflyExtended
             // Player pressed Q/E to extend - fully yield control to the game.
             // We only fix the starting position so the game's tween begins from where
