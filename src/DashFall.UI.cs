@@ -373,6 +373,15 @@ namespace DashFallMod.Client
                 sec.Add(MakeBindRow("SLIDE DI BACKWARD", () => _skater.slideinfluencebackwardkey, v => _skater.slideinfluencebackwardkey = v,
                     () => _skater.slideinfluencebackwardkeytype, v => _skater.slideinfluencebackwardkeytype = v, BindRowType.Holdable,
                     !hasFeatures || features.SkaterSlideInfluenceEnabled));
+
+                // CompetitiveSkating. Held keys with no trigger type to choose.
+                bool skatingOn = !hasFeatures || features.CompetitiveSkatingEnabled;
+                sec.Add(MakeBindRow("LATERAL SKATE LEFT", () => _skater.lateralleftkey, v => _skater.lateralleftkey = v,
+                    null, null, BindRowType.Holdable, skatingOn));
+                sec.Add(MakeBindRow("LATERAL SKATE RIGHT", () => _skater.lateralrightkey, v => _skater.lateralrightkey = v,
+                    null, null, BindRowType.Holdable, skatingOn));
+                sec.Add(MakeBindRow("CARVE", () => _skater.carvekey, v => _skater.carvekey = v,
+                    null, null, BindRowType.Holdable, skatingOn));
             }
             else if (_activeTab == ActiveTab.Goalie)
             {
@@ -1429,7 +1438,20 @@ namespace DashFallMod.Client
             bindBtn.SetEnabled(enabled);
             right.Add(bindBtn);
 
-            // Create the appropriate dropdown based on row type
+            // Create the appropriate dropdown based on row type. A row with no type accessors
+            // is an action that is simply held, so it gets an empty slot of the same width
+            // and its BIND button still lines up with the rows above it.
+            if (typeGetter == null || typeSetter == null)
+            {
+                var spacer = new UITK.VisualElement();
+                spacer.style.width = 150f;
+                spacer.style.marginLeft = DashFallTheme.GAP;
+                spacer.style.flexShrink = 0;
+                right.Add(spacer);
+                RefreshChips();
+                return row;
+            }
+
             List<string> choices;
             if (rowType == BindRowType.Pressable)
             {
