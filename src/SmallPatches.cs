@@ -60,6 +60,15 @@ namespace CompetitiveAdjustments
         /// ClientVersionCheck.RequiredBuild, rather than raising the minimum for everyone.
         /// </summary>
         public const int COMPETITIVE_SKATING_BUILD = 4;
+
+        /// <summary>
+        /// The first build that understands CPT_sync_padscale. A server whose goalie pad
+        /// scale is anything other than vanilla requires at least this: an older client
+        /// has no handler for the message, so it keeps drawing vanilla sized pads while
+        /// the server resolves shots against the scaled ones, and saves and goals stop
+        /// matching what that player sees. A server with the pads at 1 asks nothing new.
+        /// </summary>
+        public const int GOALIE_PAD_SCALE_BUILD = 6;
     }
 }
 

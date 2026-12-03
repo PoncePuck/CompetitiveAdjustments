@@ -249,6 +249,8 @@ namespace CompetitiveAdjustments
                 int required = SharedConstants.MIN_SUPPORTED_CLIENT_BUILD;
                 if (CompetitiveSkatingMod.Skating.ServerActive)
                     required = Math.Max(required, SharedConstants.COMPETITIVE_SKATING_BUILD);
+                if (DashFallMod.GoaliePadScale.ServerActive)
+                    required = Math.Max(required, SharedConstants.GOALIE_PAD_SCALE_BUILD);
                 return required;
             }
         }

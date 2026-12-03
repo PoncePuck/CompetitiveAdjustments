@@ -99,6 +99,14 @@ namespace DashFallMod
         }
 
         /// <summary>
+        /// True when this server's config asks for pads that are not vanilla sized. Read
+        /// from the config rather than from _current, which is only refreshed when a pad
+        /// spawns or the config is applied. See SharedConstants.GOALIE_PAD_SCALE_BUILD.
+        /// </summary>
+        public static bool ServerActive =>
+            Compose(CompetitiveAdjustments.ConfigManager.CompTweaksEffective) != Vector3.one;
+
+        /// <summary>
         /// A server (dedicated or host) reads its own config. Everything else uses what
         /// the server sent, and vanilla until it has: a client must never size its pads
         /// from its own local config file.
