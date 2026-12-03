@@ -62,6 +62,7 @@ namespace DashFallMod
             public Transform Pad;
             public string BoxSource;
             public Vector3 BaseScale;     // prefab localScale, captured before we touch it
+            public Vector3 AppliedScale;  // what Apply last wrote, so Update never has to read it back
             public bool HasBox;
             public Vector3 BoxCenter;     // pad-local bounds of everything solid under the pad
             public Vector3 BoxExtents;
@@ -167,25 +168,16 @@ namespace DashFallMod
         public static void Update_Postfix(PlayerLegPad __instance)
         {
             if (!_scaled) return;
-            if (!_entries.TryGetValue(__instance.GetInstanceID(), out Entry e)) return;
+            if (!_entries.TryGetValue(__instance.GetInstanceID(), out Entry e) || !e.HasBox) return;
 
             Transform pad = e.Pad;
             if (pad == null) return;
-
-            // Hold the scale, not just set it once. Nothing in the game or this mod is
-            // known to write a pad's scale, but a pad that silently went back to prefab
-            // size on one peer is a collider that no longer matches what the other draws,
-            // and that costs one comparison a frame to rule out.
-            Vector3 target = Vector3.Scale(e.BaseScale, _current);
-            if (pad.localScale != target) pad.localScale = target;
-
-            if (!e.HasBox) return;
 
             // The parent's up axis, seen from inside the pad. The game measures the ice
             // along the parent's up, so that is the axis "lowest point" is taken on.
             Vector3 up = Quaternion.Inverse(pad.localRotation) * Vector3.up;
 
-            float lift = LowestPoint(up, e.BaseScale, e) - LowestPoint(up, pad.localScale, e);
+            float lift = LowestPoint(up, e.BaseScale, e) - LowestPoint(up, e.AppliedScale, e);
             if (lift == 0f || float.IsNaN(lift)) return;
 
             Vector3 p = pad.localPosition;
@@ -209,6 +201,7 @@ namespace DashFallMod
         {
             if (e.Pad == null) return;
             Vector3 target = Vector3.Scale(e.BaseScale, _current);
+            e.AppliedScale = target;
             if (e.Pad.localScale != target) e.Pad.localScale = target;
         }
 
