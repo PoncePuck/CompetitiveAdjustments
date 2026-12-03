@@ -86,7 +86,10 @@ namespace DashFallMod
             if (!enabled)
             {
                 _proxyWanted = false;
+                _proxyGlassOnly = false;
                 ArenaProxyVisual.Clear();
+                ArenaEndGlass.ClearVisuals();
+                ArenaEndGlass.ClearCollider();
                 RestoreAllStrandedScenery();
                 RestoreLevelDefaultScale();
                 RemoveNetworkBoundsPatches();
@@ -117,6 +120,11 @@ namespace DashFallMod
             // every client, which is the goal collider mismatch.
             ScaleLevelDefaultRoot(levelRoot, width, height, length, offsetX, offsetY, offsetZ);
 
+            // (1b) Collision for the end-zone glass ramp. Also not a rendering step, and
+            // after the resize on purpose: it traces the barrier where it now stands.
+            ArenaEndGlass.SyncCollider(
+                levelRoot, new Vector3(width, height, length), new Vector3(offsetX, offsetY, offsetZ));
+
             // (2) Everything the resize implies. Transform work inside runs everywhere;
             // the render-only parts gate themselves on the visual mode.
             SyncProxyVisual(ResolveArenaVisualMode(), arenaRoot, width, height, length, offsetX, offsetY, offsetZ);
@@ -138,6 +146,7 @@ namespace DashFallMod
         private static void InvalidateVisualState()
         {
             ArenaProxyVisual.Clear();
+            ArenaEndGlass.ClearVisuals();
             _lastReportedBatched = -1;
         }
 
@@ -174,6 +183,7 @@ namespace DashFallMod
             float offsetX, float offsetY, float offsetZ)
         {
             _proxyWanted = false;
+            _proxyGlassOnly = false;
 
             var worldScale  = new Vector3(width, height, length);
             var worldOffset = new Vector3(offsetX, offsetY, offsetZ);
@@ -181,14 +191,24 @@ namespace DashFallMod
             // At vanilla size there is nothing to move, and proxying anyway would trade
             // the rink's baked lightmaps for a pixel-identical shape. The tolerance
             // absorbs the ~1 cm ArenaOffsetY default, which is not worth the bake.
-            if (IsVisuallyUnresized(worldScale, worldOffset))
+            //
+            // The end-zone glass ramp is the one thing that still needs the proxy on a
+            // rink of vanilla size: the glass has to be redrawn taller. That runs the
+            // proxy for the glass alone and leaves everything else exactly as the
+            // unresized case always has, baked lightmaps included.
+            bool unresized = IsVisuallyUnresized(worldScale, worldOffset);
+            bool glassOnly = unresized && ArenaEndGlass.Enabled && mode != ArenaProxyVisual.Mode.Off;
+
+            if (unresized) RestoreAllStrandedScenery();
+            if (unresized && !glassOnly)
             {
-                RestoreAllStrandedScenery();
                 ArenaProxyVisual.ClearGroup(ArenaProxyVisual.ArenaGroupKey);
+                ArenaEndGlass.ClearVisuals();
                 return true;
             }
 
             _proxyWanted = true;
+            _proxyGlassOnly = glassOnly;
             _proxyMode = mode;
             _proxyArenaRoot = arenaRoot;
             _proxyWorldScale = worldScale;
@@ -202,6 +222,9 @@ namespace DashFallMod
         // latches the bundled prefab in for the rest of the session, because RefreshAll
         // only does real work when the config hash changes.
         private static bool _proxyWanted;
+        // The rink is at vanilla size and the proxy is running for the end-zone glass
+        // alone. Nothing but the glass is redrawn, moved or relit in this state.
+        private static bool _proxyGlassOnly;
         private static ArenaProxyVisual.Mode _proxyMode;
         private static Transform _proxyArenaRoot;
         private static Vector3 _proxyWorldScale = Vector3.one;
@@ -223,7 +246,7 @@ namespace DashFallMod
             // destroys the loaded building and instantiates a new one. Waiting for the next
             // rescan would leave that new building at vanilla size around a resized rink for
             // up to two seconds, and the cost of checking is one static field read.
-            SyncSceneryLoaderArena(_proxyWorldScale, _proxyWorldOffset);
+            if (!_proxyGlassOnly) SyncSceneryLoaderArena(_proxyWorldScale, _proxyWorldOffset);
 
             if (Time.unscaledTime < _nextProxyRescan) return;
             _nextProxyRescan = Time.unscaledTime + 2f;
@@ -235,13 +258,18 @@ namespace DashFallMod
         {
             if (!_proxyWanted || _proxyArenaRoot == null) return false;
 
-            var delta = Matrix4x4.TRS(_proxyWorldOffset, Quaternion.identity, _proxyWorldScale);
+            // Glass-only draws the glass where the rest of the un-proxied rink already
+            // is, which is its baked position: an unresized rink is one whose scale and
+            // offset were too small to be worth redrawing, not necessarily zero.
+            var delta = _proxyGlassOnly
+                ? Matrix4x4.identity
+                : Matrix4x4.TRS(_proxyWorldOffset, Quaternion.identity, _proxyWorldScale);
 
             // Before the scan, not after. This parents loaded scenery under a scaler, and
             // the scan skips everything under that scaler. Run it second and a scenery
             // prefab that carries baked static batching spends the gap between two rescans
             // scaled twice, once by the scaler and once by the proxy.
-            SyncSceneryLoaderArena(_proxyWorldScale, _proxyWorldOffset);
+            if (!_proxyGlassOnly) SyncSceneryLoaderArena(_proxyWorldScale, _proxyWorldOffset);
 
             var targets = CollectArenaProxyTargets(delta, out var stranded);
 
@@ -255,7 +283,14 @@ namespace DashFallMod
             // for a lost bake, and answering that from the PREVIOUS build's numbers means
             // it is always one config change behind.
             bool proxied = ArenaProxyVisual.SyncGroup(
-                ArenaProxyVisual.ArenaGroupKey, _proxyMode, targets, "arena");
+                ArenaProxyVisual.ArenaGroupKey, _proxyMode, targets, _proxyGlassOnly ? "end glass" : "arena");
+
+            // Glass that is not batched never reaches the proxy; it gets its taller mesh
+            // here instead. Called even with nothing to do, so a ramp that was just
+            // switched off hands the original meshes back.
+            ArenaEndGlass.CommitVisualPass();
+
+            if (_proxyGlassOnly) return true;
 
             // Scenery the proxy cannot reach because it is not batched and not parented to
             // the scaled level root. A crowd of SkinnedMeshRenderers is the case in point:
@@ -312,6 +347,14 @@ namespace DashFallMod
             // draws it at the goal's: two frames, same width, different heights.
             var goalRendererIds = CollectGoalRendererIds();
 
+            // End-zone glass ramp. Picked out during this scan rather than in one of its
+            // own, since every renderer in the scene is already passing through here.
+            // Null when the ramp is off, and then none of this costs anything.
+            ArenaEndGlass.Ramp glassRamp = _proxyMode != ArenaProxyVisual.Mode.Off
+                ? ArenaEndGlass.BeginVisualPass(levelRoot, _proxyWorldScale, _proxyWorldOffset)
+                : null;
+            bool glassOnly = _proxyGlassOnly;
+
             for (int i = 0; i < all.Length; i++)
             {
                 var mr = all[i];
@@ -338,6 +381,17 @@ namespace DashFallMod
                     // another scene root stays at vanilla size and position, which is what
                     // a crowd left sitting inside a widened rink looks like.
                     if (levelRoot == null) continue;
+
+                    // On a rink of vanilla size the only unbatched thing of interest is
+                    // glass. The stranded and orphan bookkeeping below is about a resize
+                    // that is not happening.
+                    if (glassOnly)
+                    {
+                        if (glassRamp != null && meshRenderer != null
+                            && mr.transform.IsChildOf(levelRoot) && IsMovableUnderLevelRoot(mr, levelRoot))
+                            ArenaEndGlass.Consider(meshRenderer, false);
+                        continue;
+                    }
 
                     if (!mr.transform.IsChildOf(levelRoot))
                     {
@@ -377,12 +431,37 @@ namespace DashFallMod
                     }
 
                     // Under the scaled root, so the parent transform already carries the
-                    // full resize on all three axes. Nothing to do.
-                    if (IsMovableUnderLevelRoot(mr, levelRoot)) underRoot++;
+                    // full resize on all three axes. Nothing to do, unless it is glass
+                    // the end-zone ramp wants taller.
+                    if (IsMovableUnderLevelRoot(mr, levelRoot))
+                    {
+                        underRoot++;
+                        if (glassRamp != null && meshRenderer != null) ArenaEndGlass.Consider(meshRenderer, false);
+                    }
                     continue;
                 }
 
-                targets.Add(new ArenaProxyVisual.Target { Renderer = meshRenderer, WorldDelta = delta });
+                bool glass = glassRamp != null && ArenaEndGlass.Consider(meshRenderer, true);
+                if (glassOnly && !glass) continue;
+
+                targets.Add(new ArenaProxyVisual.Target
+                {
+                    Renderer = meshRenderer,
+                    WorldDelta = delta,
+                    Deform = glass ? glassRamp : null,
+                });
+            }
+
+            // Fills in the ramp the glass targets above are already pointing at. Its
+            // vertical range is only known now that every piece has been seen.
+            ArenaEndGlass.EndVisualPass();
+
+            if (glassOnly)
+            {
+                // No usable ramp means nothing to redraw: hand the glass back to the game
+                // rather than proxy it at the size it already is.
+                if (glassRamp == null || !glassRamp.Valid) targets.Clear();
+                return targets;
             }
 
             ReportStrandedRenderersOnce(all.Length, targets.Count, underRoot,
@@ -779,6 +858,7 @@ namespace DashFallMod
             _levelRootBaseScale = Vector3.one;
             _levelRootBasePos = Vector3.zero;
             _proxyWanted = false;
+            _proxyGlassOnly = false;
             _proxyArenaRoot = null;
             _loggedArenaRootMissing = false;
         }

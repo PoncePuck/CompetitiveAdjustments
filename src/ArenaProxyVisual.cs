@@ -60,6 +60,14 @@ namespace DashFallMod
         {
             public MeshRenderer Renderer;
             public Matrix4x4 WorldDelta;
+
+            /// <summary>
+            /// Set on rink glass when the end-zone glass ramp is on. The slice is then
+            /// drawn from a deformed copy of its vertices instead of from the combined
+            /// mesh, because the ramp is not something a matrix can express. See
+            /// ArenaEndGlass. Null for everything else.
+            /// </summary>
+            public ArenaEndGlass.Ramp Deform;
         }
 
         /// <summary>Group key for the rink surfaces. Goal groups use their goal root's instance id.</summary>
@@ -88,6 +96,8 @@ namespace DashFallMod
             public readonly List<Renderer> Hidden = new List<Renderer>();
             public readonly List<Rerooted> Rerooted = new List<Rerooted>();
             public Draw[] Draws = Array.Empty<Draw>();
+            // Deformed glass copies this group created and has to destroy.
+            public readonly List<Mesh> OwnedMeshes = new List<Mesh>();
             public int LightmapDraws;
             public GameObject BatchRootObject;
 
@@ -268,6 +278,10 @@ namespace DashFallMod
             group.Draws = Array.Empty<Draw>();
             group.RendererCount = 0;
 
+            for (int i = 0; i < group.OwnedMeshes.Count; i++)
+                if (group.OwnedMeshes[i] != null) UnityEngine.Object.Destroy(group.OwnedMeshes[i]);
+            group.OwnedMeshes.Clear();
+
             if (group.BatchRootObject != null)
             {
                 UnityEngine.Object.Destroy(group.BatchRootObject);
@@ -283,6 +297,7 @@ namespace DashFallMod
             int skippedRange = 0;
             int identityST = 0;
             int batchedST = 0;
+            int deformedSlices = 0;
             string sampleST = null;
 
             for (int i = 0; i < targets.Count; i++)
@@ -315,6 +330,37 @@ namespace DashFallMod
 
                 Matrix4x4 matrix = ResolveDrawMatrix(mr, targets[i].WorldDelta);
                 Bounds worldBounds = ResolveWorldBounds(mr, matrix);
+
+                // End-zone glass ramp: swap the slice for a deformed copy. The copy holds
+                // only this renderer's sub-meshes, so they start at 0, and it is still in
+                // baked space, so the draw matrix does not change. A null result means
+                // the mesh could not be read, and the glass is drawn as it always was.
+                Mesh drawMesh = mesh;
+                int drawFirst = first;
+                ArenaEndGlass.Ramp ramp = targets[i].Deform;
+                if (ramp != null && ramp.Valid)
+                {
+                    Mesh deformed = ArenaEndGlass.BuildDeformedCopy(mesh, first, count, BakedToWorld(mr), ramp);
+
+                    // Nothing to move and nothing to reshape: this is the glass-only case
+                    // on a rink of vanilla size, and taking the renderer over anyway
+                    // would cost it its baked lighting for no change at all.
+                    if (deformed == null && targets[i].WorldDelta.isIdentity) continue;
+
+                    if (deformed != null)
+                    {
+                        group.OwnedMeshes.Add(deformed);
+                        drawMesh = deformed;
+                        drawFirst = 0;
+                        deformedSlices++;
+
+                        // The culling box has to cover the taller glass, or it pops out
+                        // of view while its top edge is still on screen.
+                        Vector3 max = worldBounds.max;
+                        max.y += ramp.Extra * Mathf.Abs(matrix.m11);
+                        worldBounds.Encapsulate(max);
+                    }
+                }
 
                 int added = 0;
                 for (int k = 0; k < count; k++)
@@ -350,8 +396,8 @@ namespace DashFallMod
 
                     draws.Add(new Draw
                     {
-                        Mesh = mesh,
-                        SubMesh = first + k,
+                        Mesh = drawMesh,
+                        SubMesh = drawFirst + k,
                         Matrix = matrix,
                         Params = new RenderParams(drawMaterial)
                         {
@@ -385,6 +431,12 @@ namespace DashFallMod
                 Debug.LogWarning($"[COMPADJUST] Proxy visual skipped {skippedRange} renderer(s) whose " +
                                  "sub-mesh slice fell outside the combined mesh.");
 
+            // The whole-mesh readbacks behind those copies are only worth keeping for the
+            // length of one build.
+            ArenaEndGlass.ReleaseReadCache();
+            if (deformedSlices > 0)
+                Debug.Log($"[COMPADJUST] Proxy visual: {deformedSlices} glass slice(s) drawn with the end-zone ramp applied.");
+
             if (renderers == 0 || draws.Count == 0) return false;
 
             int keptLightmap = 0;
@@ -410,8 +462,17 @@ namespace DashFallMod
         /// </summary>
         private static Matrix4x4 ResolveDrawMatrix(MeshRenderer mr, Matrix4x4 delta)
         {
+            return delta * BakedToWorld(mr);
+        }
+
+        /// <summary>
+        /// Takes a batched renderer's baked vertices to the world position vanilla draws
+        /// them at: identity, unless the build has given the renderer a batch root.
+        /// </summary>
+        internal static Matrix4x4 BakedToWorld(MeshRenderer mr)
+        {
             Transform batchRoot = GetBatchRoot(mr);
-            return batchRoot == null ? delta : delta * batchRoot.localToWorldMatrix;
+            return batchRoot == null ? Matrix4x4.identity : batchRoot.localToWorldMatrix;
         }
 
         // ── Lightmaps ────────────────────────────────────────────────────────────
@@ -569,8 +630,13 @@ namespace DashFallMod
         // ── BatchRoot mode ───────────────────────────────────────────────────────
         private static bool AllTargetsShareMatrix(List<Target> targets)
         {
-            for (int i = 1; i < targets.Count; i++)
+            for (int i = 0; i < targets.Count; i++)
+            {
                 if (targets[i].WorldDelta != targets[0].WorldDelta) return false;
+                // A deformed slice is not the combined mesh under a different matrix, it
+                // is different vertices, which a batch root cannot provide.
+                if (targets[i].Deform != null && targets[i].Deform.Valid) return false;
+            }
             return true;
         }
 
@@ -735,7 +801,7 @@ namespace DashFallMod
         private static readonly Dictionary<int, int[]> _batchStarts = new Dictionary<int, int[]>();
         private static int _batchStartsFrame = -1;
 
-        private static int ResolveSliceCount(Mesh mesh, int first, int materialCount)
+        internal static int ResolveSliceCount(Mesh mesh, int first, int materialCount)
         {
             int limit = mesh.subMeshCount;
 
@@ -792,6 +858,9 @@ namespace DashFallMod
                     MeshRenderer mr = targets[i].Renderer;
                     hash = hash * 397 ^ (mr != null ? mr.GetInstanceID() : 0);
                     hash = hash * 397 ^ targets[i].WorldDelta.GetHashCode();
+                    // The ramp is part of what gets drawn, so a change to it has to
+                    // rebuild the group even though no renderer or matrix moved.
+                    if (targets[i].Deform != null) hash = hash * 397 ^ targets[i].Deform.Hash();
                 }
                 return hash;
             }

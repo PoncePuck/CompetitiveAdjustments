@@ -447,6 +447,28 @@ namespace PoncePuck.Keybinds
                 reader.ReadValueSafe(out arenaOffsetY);
                 reader.ReadValueSafe(out arenaOffsetZ);
 
+                // End-zone glass ramp: an OPTIONAL tail, which is why adding it did not
+                // bump ArenaSyncWireVersion. The version guards against two builds
+                // reading the same bytes and meaning different things by them, and
+                // nothing before this point has moved or changed meaning. A server that
+                // predates the ramp sends no tail and reads here as "ramp off"; a client
+                // that predates it stops reading before the tail and draws normal glass.
+                // Bumping instead would have cost every not-yet-updated client the whole
+                // arena resize for the sake of a feature it can simply not show.
+                float endGlassExtraHeight = 0f;
+                float endGlassRampStartZ = 0f;
+                float endGlassRampEndZ = 0f;
+                if (reader.Length - reader.Position >= 3 * sizeof(float))
+                {
+                    reader.ReadValueSafe(out endGlassExtraHeight);
+                    reader.ReadValueSafe(out endGlassRampStartZ);
+                    reader.ReadValueSafe(out endGlassRampEndZ);
+                }
+
+                // Before SetSyncedTweaks, which applies the lot in one refresh.
+                DashFallMod.GoalNetTweaks.SetSyncedEndGlass(
+                    endGlassExtraHeight, endGlassRampStartZ, endGlassRampEndZ);
+
                 DashFallMod.GoalNetTweaks.SetSyncedTweaks(
                     enabled,
                     thicknessScale,
@@ -600,6 +622,11 @@ namespace PoncePuck.Keybinds
                     writer.WriteValueSafe(cfg.ArenaOffsetX);
                     writer.WriteValueSafe(cfg.ArenaOffsetY);
                     writer.WriteValueSafe(cfg.ArenaOffsetZ);
+                    // Optional tail, see OnGoalTweaksMsg. Anything added after this must
+                    // stay optional too, or bump ArenaSyncWireVersion.
+                    writer.WriteValueSafe(cfg.EndGlassExtraHeight);
+                    writer.WriteValueSafe(cfg.EndGlassRampStartZ);
+                    writer.WriteValueSafe(cfg.EndGlassRampEndZ);
                     _cmm.SendNamedMessage("PPKB/GoalTweaks", clientId, writer);
                 }
             }

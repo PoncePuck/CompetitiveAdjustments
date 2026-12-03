@@ -17,6 +17,7 @@ Built as a BepInEx-style plugin DLL loaded from `Puck/Plugins/CompetitiveAdjustm
 
 ### Visuals
 - Arena rescale, offset, and rotation, with a custom arena prefab and collider clone.
+- End-zone glass ramp: taller glass behind the nets, rising in a straight line from the end-zone faceoff dots to the end boards. Glass only, visuals and collision. See [End-zone glass ramp](#end-zone-glass-ramp).
 - Goal net resize (per axis), thickness scale, back offset.
 - Audio reverb zone follows the resized arena.
 - Custom skater torso mesh and collider, with a client-side visibility toggle.
@@ -166,6 +167,20 @@ Path: `Puck/Plugins/CompetitiveAdjustments/CompetitiveAdjustments.json`. Single 
 - `CompetitiveSkating`. Lateral skating and carve ([CompetitiveSkatingConfig](src/CompetitiveSkating.Config.cs)). Off unless `EnableCompetitiveSkating` is true.
 
 JSON line comments (`// ...`) are stripped on load.
+
+#### End-zone glass ramp
+
+`ArenaScaleY` makes the whole rink taller: boards, glass, goals and ceiling together, by one factor everywhere. The glass ramp is the other thing a real rink does, which is taller glass behind the nets only. Three `CompAdjust` fields, all needing `EnableArenaTweaks`:
+
+- `EndGlassExtraHeight`. How much taller the glass is at the end boards, in world units, applied on top of `ArenaScaleY`. `0` (the default) turns the ramp off. The rink is not built to real-world scale, so pick the value against the glass height the log reports rather than converting 2 ft.
+- `EndGlassRampStartZ`. Distance from centre ice, along the length of a vanilla rink, where the glass starts to rise. `0` means 69% of the way to the end boards, which is where the end-zone faceoff dots are on an NHL sheet. Set it to the real dot position if that guess is off.
+- `EndGlassRampEndZ`. Distance from centre ice where the full height is reached. `0` means the end boards.
+
+Both positions are vanilla-rink numbers and follow `ArenaScaleZ` on their own. The rise is linear in distance along the rink, so it carries round the corners and is at full height along the whole end wall. The boards do not move: the glass is stretched from its bottom edge.
+
+Clients see it because the glass is redrawn from a deformed copy of its mesh ([ArenaEndGlass.cs](src/ArenaEndGlass.cs)). Servers enforce it with a wedge collider parented on top of the game's `Barrier Collider`, so it follows that object when the Ruleset mod lowers it; while the barrier is still at full height the wedge is up at the ceiling and changes nothing. The values travel as an optional tail on `PPKB/GoalTweaks`, so a client that predates the feature keeps its arena resize and simply draws normal glass.
+
+Look for the `End glass:` lines in `Logs\Puck.log`. They state which renderers were treated as glass, the glass height and ramp positions that were used, and whether the collider was built. If no glass is found the log lists what is under the level root instead. With the ramp on, `ArenaVisualMode` `batchroot` draws the arena through the `drawmesh` path, because a batch root can move vertices but not reshape them.
 
 ### Client config
 

@@ -105,6 +105,27 @@ namespace CompetitiveAdjustments {
         public float ArenaOffsetY = 0.0108f;
         public float ArenaOffsetZ = 0f;
 
+        // --- End-zone glass ramp ---
+        // Taller glass behind the nets, as in an NHL rink. Stretches the glass ONLY:
+        // the boards, goals and ceiling stay where ArenaScaleY put them. The glass keeps
+        // its normal height from centre ice out to the ramp start, rises in a straight
+        // line from there, and is EndGlassExtraHeight taller at the ramp end. Both ends
+        // of the rink get it. Needs EnableArenaTweaks. See src/ArenaEndGlass.cs.
+        //
+        // How much taller the glass is at the end boards, in world units (the same units
+        // as ArenaOffsetY, applied after ArenaScaleY). 0 turns the ramp off. The rink is
+        // not built to real-world scale, so 2 ft is not simply 0.61: judge it against
+        // the glass height the log prints ("End glass: ... glass y a..b").
+        public float EndGlassExtraHeight = 0f;
+        // Where the rise begins and where it is complete, as distances from centre ice
+        // along the length of a VANILLA rink. They scale with ArenaScaleZ on their own,
+        // so use the same numbers you would for an unscaled rink (the Ruleset mod's
+        // faceoff dot Z, for instance). 0 means work it out: the end is the end boards,
+        // and the start is 69% of the way there, which is where the end-zone faceoff
+        // dots sit on an NHL sheet.
+        public float EndGlassRampStartZ = 0f;
+        public float EndGlassRampEndZ = 0f;
+
         // --- Free Blade ---
         public bool FreeBladeEnabled = false;
 
@@ -490,7 +511,7 @@ namespace CompetitiveAdjustments {
         // Single source of truth for the config schema version.  Bump this
         // whenever fields are added or removed so existing files are migrated
         // (merged onto the current defaults) on the next load.
-        public const int CURRENT_VERSION = 21;
+        public const int CURRENT_VERSION = 22;
         public int ConfigVersion = CURRENT_VERSION;
         // Top-level section enables.  Each gates a whole feature category so
         // a user who only wants one category can disable the others without
@@ -1121,7 +1142,9 @@ namespace CompetitiveAdjustments {
                 || !clean.Contains("\"EnableCompetitiveSkating\"")
                 || !clean.Contains("\"CompetitiveSkating\"")
                 // v21: Slash.
-                || !clean.Contains("\"SlashDisabled\"");
+                || !clean.Contains("\"SlashDisabled\"")
+                // v22: end-zone glass ramp.
+                || !clean.Contains("\"EndGlassExtraHeight\"");
         }
 
         // Read the integer ConfigVersion, or -1 if absent/unparseable.  Parsing
