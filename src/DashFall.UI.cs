@@ -1520,7 +1520,6 @@ namespace DashFallMod.Client
 
             _skater.dashleftkey = new List<string>();
             _skater.dashrightkey = new List<string>();
-            _skater.powercarvekey = new List<string>();
             _skater.twistleftkey = new List<string>();
             _skater.twistrightkey = new List<string>();
             _skater.slideinfluenceleftkey = new List<string>();
@@ -1535,7 +1534,6 @@ namespace DashFallMod.Client
             _skater.divekeytype = "PRESS";
             _skater.dashleftkeytype = "PRESS";
             _skater.dashrightkeytype = "PRESS";
-            _skater.powercarvekeytype = "HOLD";
             _skater.twistleftkeytype = "DOUBLE PRESS";
             _skater.twistrightkeytype = "DOUBLE PRESS";
             _skater.slideinfluenceleftkeytype = "CONTINUOUS";

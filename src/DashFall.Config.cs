@@ -176,7 +176,6 @@ namespace DashFallMod.Client
         public List<string> divekey = new List<string>();
         public List<string> dashleftkey = new List<string>();
         public List<string> dashrightkey = new List<string>();
-        public List<string> powercarvekey = new List<string>();
         public List<string> twistleftkey = new List<string>();
         public List<string> twistrightkey = new List<string>();
         public List<string> slideinfluenceleftkey = new List<string>();
@@ -196,7 +195,6 @@ namespace DashFallMod.Client
         public string divekeytype = "PRESS";
         public string dashleftkeytype = "PRESS";
         public string dashrightkeytype = "PRESS";
-        public string powercarvekeytype = "HOLD";
         public string twistleftkeytype = "DOUBLE PRESS";
         public string twistrightkeytype = "DOUBLE PRESS";
         

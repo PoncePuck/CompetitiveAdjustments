@@ -68,25 +68,9 @@ namespace CompetitiveAdjustments {
         public float GoalSizeScaleY = 1f;
         public float GoalSizeScaleZ = 1f;
         public float GoalBackOffset = 0f;
-        // Custom goal-frame alignment. The bundled frame prefab's mesh orientation
-        // does not match the b1117 goal, so expose live-tunable local rotation (Euler
-        // degrees), position offset, and uniform scale to line the frame up with the
-        // net. Applied on every goal refresh (host path), so /reload updates it live.
-        // RotY defaults to 180: the b1117 goal frame faces opposite the prefab mesh
-        // (confirmed in-game). Scale defaults to the historical 100x Blender-unit
-        // correction; the b1117 goal is slightly larger, so bump it if the frame reads
-        // small against the net.
-        public float GoalFrameRotX = 0f;
-        public float GoalFrameRotY = 180f;
-        public float GoalFrameRotZ = 0f;
-        public float GoalFrameOffsetX = 0f;
-        public float GoalFrameOffsetY = 0f;
-        public float GoalFrameOffsetZ = 0f;
-        public float GoalFrameScale = 100f;
-        // Inset applied to faceoff/spawn positions when the arena is scaled. 1.0 keeps
-        // spawns at the exact proportional spot (correct now that ArenaScale 1.0 == the
-        // base rink); <1 pulls them toward centre ice.
-        public float SpawnFitInset = 1.0f;
+        // GoalFrameRot/Offset/Scale (aligned the removed bundled frame prefab) and
+        // SpawnFitInset (retired with the bundled arena prefab) were dropped in
+        // ConfigVersion 23. JsonUtility ignores those keys in older files.
         public bool EnableArenaTweaks = false;
         // Arena scale axes are WORLD axes, and have been since ConfigVersion 16.
         // Before that Y and Z were swapped: ArenaScaleY drove world Z and ArenaScaleZ
@@ -471,7 +455,6 @@ namespace CompetitiveAdjustments {
         public bool EnableSoftBoards = false;
         public float BoardBounciness = 0.19f;
         public float BoardFriction = 0.1f;
-        public float BoardSoftness = 0.5f;
 
         // --- Physics ---
         public float FixedDeltaTime = 0.01f;
@@ -511,7 +494,7 @@ namespace CompetitiveAdjustments {
         // Single source of truth for the config schema version.  Bump this
         // whenever fields are added or removed so existing files are migrated
         // (merged onto the current defaults) on the next load.
-        public const int CURRENT_VERSION = 22;
+        public const int CURRENT_VERSION = 23;
         public int ConfigVersion = CURRENT_VERSION;
         // Top-level section enables.  Each gates a whole feature category so
         // a user who only wants one category can disable the others without

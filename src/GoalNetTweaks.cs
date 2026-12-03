@@ -349,7 +349,7 @@ namespace DashFallMod
         // the bundled arena prefab with the base rink it stood in for, and both are gone
         // with it: the hybrid resize scales the REAL base geometry, so 1.0 is base size by
         // construction and there is nothing left to correct. The ServerConfig
-        // SpawnFitInset field is kept so existing config files still load.
+        // SpawnFitInset field was removed in ConfigVersion 23.
 
         /// <summary>
         /// Kept as a stable no-op. The faceoff PlayerPosition and puck PuckPosition
