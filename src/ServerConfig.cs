@@ -107,8 +107,8 @@ namespace CompetitiveAdjustments {
         // faceoff dot Z, for instance). 0 means work it out: the end is the end boards,
         // and the start is 69% of the way there, which is where the end-zone faceoff
         // dots sit on an NHL sheet.
-        public float EndGlassRampStartZ = 0f;
-        public float EndGlassRampEndZ = 0f;
+        public float EndGlassRampStartZ = 29.1f;
+        public float EndGlassRampEndZ = 30.4f;
 
         // --- Free Blade ---
         public bool FreeBladeEnabled = false;
