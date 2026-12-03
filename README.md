@@ -10,6 +10,7 @@ Built as a BepInEx-style plugin DLL loaded from `Puck/Plugins/CompetitiveAdjustm
 - Skater dive, twist while sliding, slide influence.
 - Goalie dive, standing dash, dash extend (speed curve), twist while sliding, stances.
 - Goalie sliding reach reduction with configurable scale.
+- Goalie leg pad scale: `GoaliePadScale` (uniform) times `GoaliePadScaleX/Y/Z` (the pad model's local axes), server driven. The pad's underside stays at its vanilla height above the ice, so pads grow up and out instead of into it. Each final axis is clamped to 0.1..4.
 
 ### Stamina
 - Separate skater and goalie regeneration and drain curves.
@@ -171,11 +172,11 @@ Notable client-side options:
 
 The minimap is always rescaled to match the arena and has no toggle: the map normalises dots against `UIMinimap.Bounds`, which follows the arena scale, so a vanilla minimap on a resized rink simply puts the dots in the wrong place. It is a no-op on a vanilla rink and on a vanilla server.
 
-Puck scale and the goalie leg pad offset are server state. They live in the client config as sync slots only, are not persisted, and have no settings rows.
+Puck scale, the goalie leg pad offset and the goalie leg pad scale are server state. They live in the client config as sync slots only, are not persisted, and have no settings rows.
 
 ### Server to client sync
 
-When a client connects, `DashFall.ServerBridge` sends `PPKB/GoalTweaks` (arena and goal config) and `Tweaks.PluginCore` sends `CPT_sync_config` (physics plus companion-visible flags) via Netcode `CustomMessagingManager`. Receipt of `PPKB/GoalTweaks` flips `_hasSyncedTweaks=true` on the client. This is the single gate that authorises the client to apply server-side state. Clients without this gate stay fully vanilla.
+When a client connects, `DashFall.ServerBridge` sends `PPKB/GoalTweaks` (arena and goal config) and `Tweaks.PluginCore` sends `CPT_sync_padscale` (goalie leg pad scale, three floats) followed by `CPT_sync_config` (physics plus companion-visible flags) via Netcode `CustomMessagingManager`. Receipt of `PPKB/GoalTweaks` flips `_hasSyncedTweaks=true` on the client. This is the single gate that authorises the client to apply server-side state. Clients without this gate stay fully vanilla.
 
 ## Vanilla server safety
 

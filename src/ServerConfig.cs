@@ -242,6 +242,16 @@ namespace CompetitiveAdjustments {
         public bool ThinSkaterBodies = false;
         public float SkaterThinningFactor = 1f;
         public float ButterflyPadOffset = 0f;
+        // Goalie leg pad size. Final scale = GoaliePadScale * (GoaliePadScaleX,
+        // GoaliePadScaleY, GoaliePadScaleZ), multiplied onto the pad's own prefab
+        // scale, so the axes are the pad model's local axes and all four at 1 is
+        // vanilla. Each final axis is clamped to 0.1..4. The pad's underside is
+        // held at its vanilla height above the ice, so a bigger pad grows up and
+        // out rather than into the ice. See GoaliePadScale.cs.
+        public float GoaliePadScale = 1f;
+        public float GoaliePadScaleX = 1f;
+        public float GoaliePadScaleY = 1f;
+        public float GoaliePadScaleZ = 1f;
 
         // --- Puck ---
         public float PuckMaxSpeed = 30f;
@@ -469,7 +479,7 @@ namespace CompetitiveAdjustments {
         // Single source of truth for the config schema version.  Bump this
         // whenever fields are added or removed so existing files are migrated
         // (merged onto the current defaults) on the next load.
-        public const int CURRENT_VERSION = 19;
+        public const int CURRENT_VERSION = 20;
         public int ConfigVersion = CURRENT_VERSION;
         // Top-level section enables.  Each gates a whole feature category so
         // a user who only wants one category can disable the others without

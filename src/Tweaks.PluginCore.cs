@@ -255,6 +255,11 @@ namespace CompetitivePuckTweaks.src {
                 return;
             }
 
+            // Ahead of the main package, on the same reliable ordered channel: the client
+            // stops re-requesting once CPT_sync_config lands, so anything that should be
+            // in place by then has to be sent first.
+            DashFallMod.GoaliePadScale.ServerSend(customMessagingManager, targetId);
+
             ConfigSyncPackage messageContent = new ConfigSyncPackage(config, CompetitiveAdjustments.ConfigManager.CompAdjustEffective);
             using (var writer = new FastBufferWriter(1024, Unity.Collections.Allocator.Temp)) {
                 writer.WriteValueSafe(messageContent);
@@ -385,6 +390,7 @@ namespace CompetitivePuckTweaks.src {
             // Keep runtime pucks aligned with current config (e.g. /reload or config edits).
             RescaleAllExistingPucks();
             CompetitiveAdjustments.BallModeHelper.RefreshAllPucks();
+            DashFallMod.GoaliePadScale.ReapplyAll();
             DashFallMod.ThinSkaterBodiesPatch.RefreshAllPlayers();
 
             // Pick up DisableGoalieStickBodyCollision (or StickBodyCollision) edits on /reload.

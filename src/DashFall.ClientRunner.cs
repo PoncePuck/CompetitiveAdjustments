@@ -173,6 +173,9 @@ namespace DashFallMod.Client
             // settings, and without this the retry loop would consider the job already done
             // and the client would carry the last server's FreeBlade/ball mode/wrap status.
             CompetitiveCompanion.PluginCore.ResetConfigSyncState();
+            // The next server may be vanilla or predate the pad scale message, and either
+            // way sends nothing to undo this one's pads.
+            try { GoaliePadScale.ResetSynced(); } catch (Exception e) { ConfigManager.Dbg("GoaliePadScale.ResetSynced failed: " + e.Message); }
             // Drop per-body InstanceID-keyed state. PlayerBodyV2.OnNetworkDespawn
             // normally clears these per-player on disconnect, but a hard session
             // teardown skips OnNetworkDespawn and these IDs are never reused

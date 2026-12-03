@@ -123,6 +123,9 @@ namespace CompetitiveCompanion
                     return;
                 }
                 
+                // Before the main handler: the server sends the pad scale first, and both
+                // must be listening by the time the request below is answered.
+                DashFallMod.GoaliePadScale.ClientRegister(NetworkManager.Singleton.CustomMessagingManager);
                 NetworkManager.Singleton.CustomMessagingManager.RegisterNamedMessageHandler(CMM_SYNC_CONFIG, ReceiveMessage);
                 Debug.Log($"[{CompetitiveAdjustments.SharedConstants.MOD_NAME}] Registered config sync message handler");
                 RequestConfigSyncFromServer("LoadSyncHandler");
@@ -165,6 +168,7 @@ namespace CompetitiveCompanion
             var cmm = NetworkManager.Singleton?.CustomMessagingManager;
             if (cmm != null)
             {
+                DashFallMod.GoaliePadScale.ClientUnregister(cmm);
                 try { cmm.UnregisterNamedMessageHandler(CMM_SYNC_CONFIG); }
                 catch (Exception e) { Debug.LogWarning($"[{CompetitiveAdjustments.SharedConstants.MOD_NAME}] UnloadSyncHandler unregister failed: {e.Message}"); }
             }
@@ -173,6 +177,7 @@ namespace CompetitiveCompanion
             // act on one, and the retry loop is what makes sure it asks for it.
             HasReceivedConfigSync = false;
             ResetPuckScale();
+            DashFallMod.GoaliePadScale.ResetSynced();
         }
 
         public static void ResetPuckScale()
