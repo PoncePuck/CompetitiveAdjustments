@@ -167,10 +167,19 @@ namespace DashFallMod
         public static void Update_Postfix(PlayerLegPad __instance)
         {
             if (!_scaled) return;
-            if (!_entries.TryGetValue(__instance.GetInstanceID(), out Entry e) || !e.HasBox) return;
+            if (!_entries.TryGetValue(__instance.GetInstanceID(), out Entry e)) return;
 
             Transform pad = e.Pad;
             if (pad == null) return;
+
+            // Hold the scale, not just set it once. Nothing in the game or this mod is
+            // known to write a pad's scale, but a pad that silently went back to prefab
+            // size on one peer is a collider that no longer matches what the other draws,
+            // and that costs one comparison a frame to rule out.
+            Vector3 target = Vector3.Scale(e.BaseScale, _current);
+            if (pad.localScale != target) pad.localScale = target;
+
+            if (!e.HasBox) return;
 
             // The parent's up axis, seen from inside the pad. The game measures the ice
             // along the parent's up, so that is the axis "lowest point" is taken on.

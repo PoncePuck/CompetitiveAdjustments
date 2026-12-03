@@ -114,7 +114,13 @@ namespace DashFallMod
     }
 
     /// <summary>
-    /// Widens the goalie butterfly leg pad by ButterflyPadOffset.
+    /// Widens the goalie's dropped leg pads by ButterflyPadOffset.
+    ///
+    /// The offset goes onto BOTH dropped poses, Butterfly and ButterflyExtended. It used
+    /// to go onto Butterfly alone, so anything that moved the pad toward the extended
+    /// pose (the extend keys, and the velocity extend a side dash drives, which blends
+    /// between the two) slid it back to a marker that had never been widened, and the
+    /// offset visibly disappeared for the length of the move.
     ///
     /// Deliberately lives in DashFallMod rather than CompetitiveCompanion.  The
     /// companion is only constructed when the process is not headless, so a patch
@@ -127,10 +133,10 @@ namespace DashFallMod
     [HarmonyPatch(typeof(PlayerLegPad), "Awake")]
     public class PlayerLegPadPatch
     {
-        // Vanilla localPosition of every Butterfly marker we have touched, kept
-        // alongside the marker so the offset always applies to an untouched
-        // baseline.  The previous version did `localPosition += offset`, which
-        // compounds the moment it runs twice on the same marker.
+        // Vanilla localPosition of every marker we have touched, kept alongside
+        // the marker so the offset always applies to an untouched baseline.  The
+        // previous version did `localPosition += offset`, which compounds the
+        // moment it runs twice on the same marker.
         private static readonly System.Collections.Generic.List<Entry> _entries =
             new System.Collections.Generic.List<Entry>();
 
@@ -138,6 +144,7 @@ namespace DashFallMod
         {
             public Transform Marker;
             public Vector3 BasePos;
+            public float Dir;   // +1 or -1: which way is outward for this pad
         }
 
         private static bool _loggedButterflyNotFound;
@@ -168,19 +175,33 @@ namespace DashFallMod
                 return;
             }
 
-            Transform marker = ___positions[PlayerLegPadState.Butterfly];
-            if (marker == null) return;
+            Transform butterfly = ___positions[PlayerLegPadState.Butterfly];
+            if (butterfly == null) return;
 
-            Vector3 basePos = Track(marker);
-            Apply(marker, basePos, Offset);
+            float offset = Offset;
+
+            // Sign by side so both pads widen outward instead of both sliding the
+            // same way across the crease.  Taken from the Butterfly marker and
+            // shared with the extended one, so the two can never disagree about
+            // which way is out.
+            Entry b = Track(butterfly, butterfly.localPosition.x > 0f ? 1f : -1f);
+            Apply(b, offset);
+
+            if (___positions.TryGetValue(PlayerLegPadState.ButterflyExtended, out Transform extended)
+                && extended != null && !ReferenceEquals(extended, butterfly))
+            {
+                Apply(Track(extended, b.Dir), offset);
+            }
         }
 
-        private static Vector3 Track(Transform marker)
+        private static Entry Track(Transform marker, float dir)
         {
             // Prune as we scan.  The list otherwise only shrinks inside ReapplyAll, which
             // fires on a config sync and nothing else, while every replay spawns two fresh
             // pads per recorded goalie.  A match with many goal replays would accumulate
             // dead Transform wrappers and make every Track call walk all of them.
+            Entry found = default;
+            bool have = false;
             for (int i = _entries.Count - 1; i >= 0; i--)
             {
                 if (_entries[i].Marker == null)   // Unity null: the pad was destroyed
@@ -190,42 +211,50 @@ namespace DashFallMod
                 }
                 // Keep ReferenceEquals for the identity match.  A plain == would let two
                 // destroyed wrappers compare equal and hand a fresh pad a stale baseline.
-                if (ReferenceEquals(_entries[i].Marker, marker)) return _entries[i].BasePos;
+                if (!have && ReferenceEquals(_entries[i].Marker, marker))
+                {
+                    found = _entries[i];
+                    have = true;
+                }
             }
+            if (have) return found;
 
-            var entry = new Entry { Marker = marker, BasePos = marker.localPosition };
+            var entry = new Entry { Marker = marker, BasePos = marker.localPosition, Dir = dir };
             _entries.Add(entry);
-            return entry.BasePos;
+            return entry;
         }
 
-        private static void Apply(Transform marker, Vector3 basePos, float offset)
+        private static void Apply(Entry e, float offset)
         {
-            // Sign by side so both pads widen outward instead of both sliding
-            // the same way across the crease.
-            float dir = basePos.x > 0f ? 1f : -1f;
-            marker.localPosition = new Vector3(basePos.x + dir * offset, basePos.y, basePos.z);
+            e.Marker.localPosition = new Vector3(e.BasePos.x + e.Dir * offset, e.BasePos.y, e.BasePos.z);
         }
 
         /// <summary>
-        /// Re-applies the current offset to every live marker.  A server knows its
-        /// value at load, but a client only learns it when the config sync lands,
-        /// which is normally after the pads have already run Awake.  Without this
-        /// the client would sit at offset 0 against a server that is not, which is
-        /// the same collider/visual divergence in the other direction.
+        /// Re-applies the current offset to every live marker.  A client only learns
+        /// the value when the config sync lands, which is normally after the pads have
+        /// already run Awake, and a server changes it under live pads on /reload or an
+        /// admin edit.  Either side skipping this leaves its pads at the old offset
+        /// against a peer that has moved on, which is a collider the puck hits in a
+        /// place the player does not see it.
         /// </summary>
         public static void ReapplyAll()
         {
             float offset = Offset;
             for (int i = _entries.Count - 1; i >= 0; i--)
             {
-                Transform marker = _entries[i].Marker;
-                if (marker == null)   // Unity null: the pad was destroyed
+                if (_entries[i].Marker == null)   // Unity null: the pad was destroyed
                 {
                     _entries.RemoveAt(i);
                     continue;
                 }
-                Apply(marker, _entries[i].BasePos, offset);
+                Apply(_entries[i], offset);
             }
+
+            // Both keep a per-pad copy of the marker positions and blend between them
+            // by hand.  A copy taken before the markers moved would keep steering the
+            // pad to the old spots until the goalie respawned.
+            GoalieDashExtend.InvalidateLegPositions();
+            Stances.InvalidateLegPositions();
         }
     }
 }

@@ -391,6 +391,10 @@ namespace CompetitivePuckTweaks.src {
             // Keep runtime pucks aligned with current config (e.g. /reload or config edits).
             RescaleAllExistingPucks();
             CompetitiveAdjustments.BallModeHelper.RefreshAllPucks();
+            // The pad offset used to be applied to live pads on clients only (from the
+            // sync), so an edit here moved every client's pads and left the server's own
+            // colliders where they were until each goalie respawned.
+            DashFallMod.PlayerLegPadPatch.ReapplyAll();
             DashFallMod.GoaliePadScale.ReapplyAll();
             DashFallMod.ThinSkaterBodiesPatch.RefreshAllPlayers();
 

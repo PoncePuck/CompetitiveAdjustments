@@ -962,6 +962,12 @@ namespace DashFallMod
             }
         }
         
+        /// <summary>
+        /// Drop the cached marker positions so the next use re-reads them. Called when
+        /// the pad offset moves the markers under live pads; see PlayerLegPadPatch.
+        /// </summary>
+        public static void InvalidateLegPositions() => _legPositions.Clear();
+
         public static void ClearAll()
         {
             _currentExtension.Clear();
