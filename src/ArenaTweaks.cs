@@ -273,6 +273,14 @@ namespace DashFallMod
 
             var targets = CollectArenaProxyTargets(delta, out var stranded);
 
+            // The end-zone glass ramp recognises the dividers between panes by where
+            // they end relative to the glass, which it only knows once a scan is over.
+            // Go round again when it has just worked some out, so they grow with the
+            // glass in the same frame instead of two seconds behind it. Happens once per
+            // config change; after that the verdicts are remembered.
+            if (ArenaEndGlass.ConsumeRescanRequest())
+                targets = CollectArenaProxyTargets(delta, out stranded);
+
             // ── Rendering: clients only ──────────────────────────────────────────
             // A dedicated server draws nothing, so the proxy draws, the crowd and the
             // lights have no work to do there.

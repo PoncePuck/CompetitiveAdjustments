@@ -227,6 +227,41 @@ namespace DashFallMod
         private static readonly List<MeshRenderer> _passLoose = new List<MeshRenderer>();
         private static readonly List<string> _passNames = new List<string>();
 
+        // Fittings: whatever stands in the glass without being glass. The dividers
+        // between panes are the case that showed it: a renderer of their own, with no
+        // 'glass' in any name, left at their old height under panes that had grown.
+        // Nothing in a name identifies them, but their shape does, because a fitting
+        // ends where the pane ends: its top edge is the glass's top edge.
+        //
+        // That test needs the glass height, which is only known once a scan has seen
+        // all of the glass, so it cannot be answered while the scan is still running.
+        // Candidates are noted during the scan, judged at the end of it, and the
+        // verdict is remembered; a second scan then takes the accepted ones up like any
+        // other piece of glass.
+        private struct Candidate
+        {
+            public int Id;
+            public string Name;
+            public Bounds Bounds;
+        }
+
+        private static readonly Dictionary<int, bool> _fittingCache = new Dictionary<int, bool>();
+        private static readonly List<Candidate> _passCandidates = new List<Candidate>();
+        private static readonly List<string> _passFittingNames = new List<string>();
+        private static int _passFittings;
+        private static bool _rescanRequested;
+
+        /// <summary>
+        /// True, once, when the scan that just ended found fittings it could not hand
+        /// back because they were only recognised at the end. The caller scans again.
+        /// </summary>
+        internal static bool ConsumeRescanRequest()
+        {
+            bool requested = _rescanRequested;
+            _rescanRequested = false;
+            return requested;
+        }
+
         private static int _reportedRampHash;
         private static bool _reportedNoGlass;
 
@@ -241,6 +276,9 @@ namespace DashFallMod
             _passPieces.Clear();
             _passLoose.Clear();
             _passNames.Clear();
+            _passCandidates.Clear();
+            _passFittingNames.Clear();
+            _passFittings = 0;
             _passBatched = 0;
             _passHasFootprint = false;
 
@@ -261,16 +299,17 @@ namespace DashFallMod
         }
 
         /// <summary>
-        /// True when this renderer is rink glass. Batched glass is then the caller's to
-        /// hand to the proxy with the ramp attached; unbatched glass is remembered here
-        /// and dealt with in <see cref="CommitVisualPass"/>.
+        /// True when this renderer is rink glass, or a fitting already known to stand in
+        /// it. Batched ones are then the caller's to hand to the proxy with the ramp
+        /// attached; unbatched ones are remembered here and dealt with in
+        /// <see cref="CommitVisualPass"/>.
         /// </summary>
         internal static bool Consider(MeshRenderer mr, bool batched)
         {
             if (_passRamp == null || mr == null) return false;
 
             GlassInfo info = Classify(mr);
-            if (info == null) return false;
+            if (info == null) return ConsiderFitting(mr, batched);
 
             // A material called glass is weak evidence on its own: hangar windows and
             // the scoreboard qualify too. It only counts for something standing inside
@@ -321,6 +360,85 @@ namespace DashFallMod
             if (batched) _passBatched++;
             else _passLoose.Add(mr);
             return true;
+        }
+
+        private static bool ConsiderFitting(MeshRenderer mr, bool batched)
+        {
+            // "Inside the rink" is half of what makes something a fitting, so there are
+            // none until the rink can be measured.
+            if (!_passHasFootprint) return false;
+
+            int id = mr.GetInstanceID();
+            if (_fittingCache.TryGetValue(id, out bool fits))
+            {
+                if (!fits) return false;
+
+                _passFittings++;
+                if (_passFittingNames.Count < 8) _passFittingNames.Add(mr.name);
+                if (!batched) _passLoose.Add(mr);
+                return true;
+            }
+
+            if (_passLevelRoot == null || !mr.transform.IsChildOf(_passLevelRoot))
+            {
+                RememberFitting(id, false);
+                return false;
+            }
+
+            // Renderer.bounds is safe here where it was not for the glass: an undecided
+            // renderer is one this file has never touched, so its bounds are still the
+            // game's own. A batched renderer's are in baked space, which is vanilla.
+            Bounds bounds = batched ? mr.bounds : TransformBounds(_passWorldToVanilla, mr.bounds);
+            _passCandidates.Add(new Candidate { Id = id, Name = mr.name, Bounds = bounds });
+            return false;
+        }
+
+        /// <summary>
+        /// Judges the scan's candidates against the glass it found. A fitting is inside
+        /// the rink, reaches into the ramped part of it, and tops out where the pane
+        /// does. How far DOWN it goes is deliberately not asked: a divider that runs
+        /// through the boards to the ice is still a divider, and the part of it below
+        /// the pane does not move anyway.
+        /// </summary>
+        private static void JudgeCandidates(Ramp ramp)
+        {
+            float tolerance = Mathf.Max(0.05f, (ramp.TopY - ramp.BaseY) * 0.15f);
+
+            for (int i = 0; i < _passCandidates.Count; i++)
+            {
+                Bounds b = _passCandidates[i].Bounds;
+                float reach = Mathf.Max(Mathf.Abs(b.min.z - ramp.CentreZ), Mathf.Abs(b.max.z - ramp.CentreZ));
+
+                bool fits = reach > ramp.StartZ
+                    && Mathf.Abs(b.max.y - ramp.TopY) <= tolerance
+                    && InsideFootprint(b);
+
+                RememberFitting(_passCandidates[i].Id, fits);
+                if (fits) _rescanRequested = true;
+            }
+
+            _passCandidates.Clear();
+        }
+
+        /// <summary>
+        /// Keyed by instance id, and pooled scenery mints new ids all session long, so
+        /// the cache is trimmed. Only the refusals go: an accepted fitting may already be
+        /// wearing its taller mesh, and judging it again from those bounds would find
+        /// its top above the glass, refuse it, shrink it, and accept it again next scan.
+        /// </summary>
+        private static void RememberFitting(int id, bool fits)
+        {
+            if (_fittingCache.Count > 8192)
+            {
+                var accepted = new List<int>();
+                foreach (var kv in _fittingCache)
+                    if (kv.Value) accepted.Add(kv.Key);
+
+                _fittingCache.Clear();
+                for (int i = 0; i < accepted.Count; i++) _fittingCache[accepted[i]] = true;
+            }
+
+            _fittingCache[id] = fits;
         }
 
         private static bool InsideFootprint(Bounds piece)
@@ -422,7 +540,12 @@ namespace DashFallMod
                 && ramp.EndZ - ramp.StartZ > 0.01f
                 && ramp.TopY - ramp.BaseY > 0.01f;
 
-            int hash = ramp.Hash() * 397 ^ _passPieces.Count;
+            if (ramp.Valid && _passHasFootprint) JudgeCandidates(ramp);
+
+            // About to be scanned again with the fittings included; report that one.
+            if (_rescanRequested) return;
+
+            int hash = (ramp.Hash() * 397 ^ _passPieces.Count) * 397 ^ _passFittings;
             if (hash == _reportedRampHash) return;
             _reportedRampHash = hash;
 
@@ -436,7 +559,11 @@ namespace DashFallMod
 
             CompetitiveAdjustments.ConfigManager.Log(
                 $"End glass: {_passPieces.Count} glass renderer(s) ({_passBatched} batched, {_passLoose.Count} unbatched; " +
-                $"e.g. {string.Join(", ", _passNames)}). Vanilla-rink numbers: glass y {ramp.BaseY:F2}..{ramp.TopY:F2}, " +
+                $"e.g. {string.Join(", ", _passNames)})" +
+                (_passFittings > 0
+                    ? $" plus {_passFittings} fitting(s) standing in it ({string.Join(", ", _passFittingNames)})"
+                    : string.Empty) +
+                $". Vanilla-rink numbers: glass y {ramp.BaseY:F2}..{ramp.TopY:F2}, " +
                 $"rising from z=+/-{ramp.StartZ:F2} to +/-{ramp.EndZ:F2} about centre z={ramp.CentreZ:F2}, " +
                 $"by {_extraHeight:F2} world units at the end boards" +
                 (_passHasFootprint ? "." : " (no Barrier Collider to measure, so the rink length was taken from the glass itself)."));
@@ -587,6 +714,9 @@ namespace DashFallMod
             _unreadable.Clear();
             _warnedReadback = false;
             _glassCache.Clear();
+            _fittingCache.Clear();
+            _passCandidates.Clear();
+            _rescanRequested = false;
             _passRamp = null;
             _passLoose.Clear();
             _passPieces.Clear();

@@ -178,6 +178,8 @@ JSON line comments (`// ...`) are stripped on load.
 
 Both positions are vanilla-rink numbers and follow `ArenaScaleZ` on their own. The rise is linear in distance along the rink, so it carries round the corners and is at full height along the whole end wall. The boards do not move: the glass is stretched from its bottom edge.
 
+The dividers between panes grow with the glass. They are not named after it, so they are recognised by shape instead: anything inside the rink that reaches into the ramped part and whose top edge sits at the top of the glass is treated as a fitting and stretched the same way. The log names what was picked up.
+
 Clients see it because the glass is redrawn from a deformed copy of its mesh ([ArenaEndGlass.cs](src/ArenaEndGlass.cs)). Servers enforce it with a wedge collider parented on top of the game's `Barrier Collider`, so it follows that object when the Ruleset mod lowers it; while the barrier is still at full height the wedge is up at the ceiling and changes nothing. The values travel as an optional tail on `PPKB/GoalTweaks`, so a client that predates the feature keeps its arena resize and simply draws normal glass.
 
 Look for the `End glass:` lines in `Logs\Puck.log`. They state which renderers were treated as glass, the glass height and ramp positions that were used, and whether the collider was built. If no glass is found the log lists what is under the level root instead. With the ramp on, `ArenaVisualMode` `batchroot` draws the arena through the `drawmesh` path, because a batch root can move vertices but not reshape them.
