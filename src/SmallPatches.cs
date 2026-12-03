@@ -22,7 +22,7 @@ namespace CompetitiveAdjustments
         /// has to remember to append to, and a version that never made the list reads as
         /// current. A number only has to be bigger.
         /// </summary>
-        public const int MOD_BUILD = 5;
+        public const int MOD_BUILD = 6;
 
         /// <summary>
         /// The oldest client build this server will not complain about.
