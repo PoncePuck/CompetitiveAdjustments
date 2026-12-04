@@ -1,5 +1,4 @@
 using System;
-using System.Linq;
 using Unity.Collections;
 using UnityEngine;
 
@@ -21,13 +20,20 @@ namespace CompetitivePuckTweaks.src {
 
         public void ModificationEvent(PhysicsScene scene, NativeArray<ModifiableContactPair> pairs) {
             try {
-                for (int j = 0; j < pairs.Count(); j++) {
+                // Length, not the LINQ Count(): on a NativeArray that walks the whole array
+                // and allocates an enumerator, and as the loop condition it did so once per
+                // pair. The two collider IDs are read once each for the same reason: every
+                // read is a call into the engine.
+                int pairCount = pairs.Length;
+                for (int j = 0; j < pairCount; j++) {
                     ModifiableContactPair pair = pairs[j];
+                    int colId = pair.colliderInstanceID;
+                    int otherColId = pair.otherColliderInstanceID;
 
-                    bool colIsPuck = PluginCore.PuckIDs.Contains(pair.colliderInstanceID);
-                    bool otherColIsPuck = PluginCore.PuckIDs.Contains(pair.otherColliderInstanceID);
-                    bool colIsStick = PluginCore.StickMeshes.Keys.Contains(pair.colliderInstanceID);
-                    bool otherColIsStick = PluginCore.StickMeshes.Keys.Contains(pair.otherColliderInstanceID);
+                    bool colIsPuck = PluginCore.PuckIDs.Contains(colId);
+                    bool otherColIsPuck = PluginCore.PuckIDs.Contains(otherColId);
+                    bool colIsStick = PluginCore.StickMeshes.ContainsKey(colId);
+                    bool otherColIsStick = PluginCore.StickMeshes.ContainsKey(otherColId);
 
                     if ((colIsPuck && otherColIsStick) || (colIsStick && otherColIsPuck)) {
                         ModifiableMassProperties newMass = pair.massProperties;
@@ -45,8 +51,8 @@ namespace CompetitivePuckTweaks.src {
                     }
                     else if (colIsStick && otherColIsStick) {
                         for (int i = 0; i < pair.contactCount; i++) {
-                            Stick stick = PluginCore.StickMeshes[pair.colliderInstanceID];
-                            Stick otherStick = PluginCore.StickMeshes[pair.otherColliderInstanceID];
+                            Stick stick = PluginCore.StickMeshes[colId];
+                            Stick otherStick = PluginCore.StickMeshes[otherColId];
 
                             ModifiableMassProperties newMass = pair.massProperties;
 
