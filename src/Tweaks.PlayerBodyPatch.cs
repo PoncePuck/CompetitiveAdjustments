@@ -107,9 +107,12 @@ namespace CompetitivePuckTweaks.src
             // paired with would only shift a vanilla mesh out of place on its own. Both
             // config flags are kept so existing config files still load.
 
-            ___playerMesh.PlayerTorso.GetComponentInChildren<MeshCollider>().material.bounciness = PluginCore.config.PlayerColliderBounciness;
-            ___playerMesh.PlayerGroin.GetComponentInChildren<MeshCollider>().material.bounciness = PluginCore.config.PlayerColliderBounciness;
-            ___playerMesh.PlayerHead.GetComponentInChildren<SphereCollider>().material.bounciness = PluginCore.config.PlayerColliderBounciness;
+            // Through OwnedPhysicsMaterials rather than .material directly: it is the same
+            // per-collider copy, but one that is destroyed with its collider instead of being
+            // left behind every time a body respawns.
+            OwnedPhysicsMaterials.Of(___playerMesh.PlayerTorso.GetComponentInChildren<MeshCollider>()).bounciness = PluginCore.config.PlayerColliderBounciness;
+            OwnedPhysicsMaterials.Of(___playerMesh.PlayerGroin.GetComponentInChildren<MeshCollider>()).bounciness = PluginCore.config.PlayerColliderBounciness;
+            OwnedPhysicsMaterials.Of(___playerMesh.PlayerHead.GetComponentInChildren<SphereCollider>()).bounciness = PluginCore.config.PlayerColliderBounciness;
 
             if (isGoalie) return;
 

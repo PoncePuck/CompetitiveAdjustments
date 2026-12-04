@@ -91,6 +91,11 @@ namespace DashFallMod {
                         groinMc.material.staticFriction = capsule.material.staticFriction;
                         groinMc.material.frictionCombine = capsule.material.frictionCombine;
                         groinMc.material.bounceCombine = capsule.material.bounceCombine;
+
+                        // The copies the lines above made, given an owner so they go with
+                        // their colliders. See OwnedPhysicsMaterials.
+                        CompetitivePuckTweaks.src.OwnedPhysicsMaterials.Of(capsule);
+                        CompetitivePuckTweaks.src.OwnedPhysicsMaterials.Of(groinMc);
                     }
                 }
             }
@@ -135,6 +140,9 @@ namespace DashFallMod {
                         torsoMc.material.staticFriction = capsule.material.staticFriction;
                         torsoMc.material.frictionCombine = capsule.material.frictionCombine;
                         torsoMc.material.bounceCombine = capsule.material.bounceCombine;
+
+                        CompetitivePuckTweaks.src.OwnedPhysicsMaterials.Of(capsule);
+                        CompetitivePuckTweaks.src.OwnedPhysicsMaterials.Of(torsoMc);
                     }
                 }
             }
