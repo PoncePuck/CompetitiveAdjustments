@@ -30,6 +30,7 @@ Built as a BepInEx-style plugin DLL loaded from `Puck/Plugins/CompetitiveAdjustm
 - Higher stick (activate angle plus max angle).
 - Slash: a stick hit near its knob cannot be moved by another stick; the effect ramps up linearly to vanilla at the middle of the stick (`SlashDisabled`, `SlashImmovableUntil`, `SlashVanillaFrom`, as fractions of stick length from the knob).
 - Stick-body collision.
+- Anti-slingshot: a stick that was caught on another player's stick or body returns to its target at a bounded speed instead of snapping back and hitting the puck (`EnableStickAntiSlingshot`, `StickAntiSlingshotMaxSpeed` in m/s, `StickAntiSlingshotContactTime` in seconds of contact before it arms). Sticks that were never held are untouched. Off by default.
 - Mid-stick collider, disable shaft/stick collision, alter stick positioner output, stick speed decay.
 - Client-side blade spin clamp (Free Blade Spin Lock) with configurable min/max.
 
@@ -102,6 +103,7 @@ src/                            all source
   Slash.cs                      how far a stick can be moved by another, by where it is hit
   StickSpinFatigue.cs           blade speed limit earned by spinning, client and server halves
   StickOnBodyCollisions.cs      stick-body collision rules
+  StickAntiSlingshot.cs         bounded return speed for a stick that was caught on another stick or body
   StickPositionerPatch.cs       stick positioner output alteration
   MovementPatch.cs              turn / accel / max-speed
   DashMod.cs / DiveMod.cs       dash and dive
