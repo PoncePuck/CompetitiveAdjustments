@@ -1149,7 +1149,14 @@ namespace CompetitiveAdjustments {
                 // v18: PuckModifier integration fields — one representative
                 // field is enough to detect a pre-v18 file, same pattern as
                 // every check above.
-                || !clean.Contains("\"PuckCatchGenerosity\"")
+                //
+                // It has to be a field that EXISTS. This named PuckCatchGenerosity,
+                // which no config class declares, so the writer never emits it and
+                // this method returned true for every file ever loaded: a hand-edited
+                // config was backed up and rewritten, its comments stripped, on every
+                // launch and every /reload, and an untouched one logged the "upgrade
+                // wanted but the result is byte-identical" warning instead.
+                || !clean.Contains("\"PuckGravityMultiplier\"")
                 // v20: the CompetitiveSkating section and its master flag.
                 || !clean.Contains("\"EnableCompetitiveSkating\"")
                 || !clean.Contains("\"CompetitiveSkating\"")
