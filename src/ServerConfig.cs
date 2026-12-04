@@ -188,9 +188,15 @@ namespace CompetitiveAdjustments {
         // a wall. See src/StickOnBodyImmovable.cs. One switch each for a skater's body,
         // a goalie's body (leg pads excluded) and a goalie's leg pads. They do not
         // overlap, so turn on both goalie switches for the whole goalie. False is
-        // vanilla, where a stick moves whatever it touches by their mass ratio. Sticks
-        // only touch bodies at all while StickBodyCollision is on, so that is when
-        // these matter.  Server-side physics only, not synced to clients.
+        // vanilla, where a stick moves whatever it touches by their mass ratio.
+        //
+        // A player covered by one of these is also no longer turned when another
+        // player's stick knocks THEIR stick: the game turns a body with its own stick's
+        // spin, whoever caused it, and that is paused briefly after such a hit (the
+        // skater switch for a skater, either goalie switch for a goalie).
+        //
+        // Sticks only touch bodies at all while StickBodyCollision is on; the stick
+        // knock part applies either way.  Server-side physics only, not synced.
         public bool StickImmovableSkaters = false;
         public bool StickImmovableGoalies = false;
         public bool StickImmovableGoaliePads = false;

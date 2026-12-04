@@ -14,7 +14,15 @@
 // inverse mass and inverse inertia are scaled to zero, for that contact only. To the
 // stick the body is a wall. It cannot be pushed or turned, wherever on it (torso, head,
 // pad) the stick lands. The body keeps its vanilla mass, so everything else that moves
-// it (skating, checks, the puck, the player's own stick feedback) is untouched.
+// it (skating, checks, the puck) is untouched.
+//
+// A stick reaches a body a second way, with no contact between the two at all. The game
+// turns a player's body against the spin of their own stick (Stick.
+// Server_ApplyFeedbackForces), which is how swinging your stick turns you. It does not
+// ask why the stick is spinning, so knocking someone's stick turns their body too. A
+// goalie holds the stick right in front of the pads, so a swing at the pads usually
+// lands on it. That feedback is therefore dropped for a moment after a stick has been
+// struck by another player's stick.
 //
 // Three switches, one per thing a stick can land on, all off by default:
 //   StickImmovableSkaters     a skater's body
@@ -22,7 +30,9 @@
 //   StickImmovableGoaliePads  a goalie's leg pads
 // They do not overlap, so any mix works: pads alone stops a pad hit turning the goalie
 // while a stick in the chest still moves them. A contact whose switch is off is left
-// alone, which is vanilla: the stick moves the body by their mass ratio.
+// alone, which is vanilla: the stick moves the body by their mass ratio. The stick
+// feedback rule follows the role of the stick's owner: the skater switch for a skater,
+// either goalie switch for a goalie.
 //
 // Server only, like Slash: body and stick physics are simulated on the server.
 
@@ -36,32 +46,50 @@ namespace CompetitivePuckTweaks.src
 {
     public static class StickOnBodyImmovable
     {
+        // How long a stick's feedback to its owner stays off after another stick struck
+        // it. It has to outlast the knock AND the stick swinging back to where its owner
+        // holds it: feedback follows the stick's spin, so cutting only the knock would
+        // leave the return swing turning the body the other way.
+        private const float ClashFeedbackPause = 0.25f;
+
+        private sealed class StickInfo
+        {
+            public int RigidbodyId;
+            public volatile float LastClashTime = -10f;
+        }
+
         /// <summary>One body, reduced to what the contact callback needs.</summary>
         private sealed class BodyInfo
         {
-            public int[] ColliderIds;
+            public int RigidbodyId;
+            public int[] PadColliderIds;
 
             // Refreshed every physics tick: a body can be registered before its player
             // (and so its role) is known.
             public volatile bool IsGoalie;
         }
 
-        // The contact callback is handed collider IDs and may not run on the main
-        // thread, so it never touches a Unity object. It only reads these maps, which
-        // are written from spawn hooks and FixedUpdate, never during a simulation step.
-        private static readonly HashSet<int> _stickColliders = new HashSet<int>();
-        private static readonly Dictionary<int, BodyInfo> _bodyColliders = new Dictionary<int, BodyInfo>();
+        // The contact callback may not run on the main thread, so it never touches a
+        // Unity object. It only reads these maps, which are written from spawn hooks
+        // and FixedUpdate, never during a simulation step.
+        //
+        // Sticks and bodies are told apart by RIGIDBODY, not by collider, so a collider
+        // that was added late or sits somewhere unexpected in the prefab cannot slip
+        // through. Only the pads need collider IDs, to tell them from the rest of the
+        // goalie they are part of.
+        private static readonly Dictionary<int, StickInfo> _stickBodies = new Dictionary<int, StickInfo>();
+        private static readonly Dictionary<int, BodyInfo> _playerBodies = new Dictionary<int, BodyInfo>();
         private static readonly HashSet<int> _padColliders = new HashSet<int>();
 
-        // What each stick / body registered, so it can be removed again without asking
-        // a possibly destroyed object for its colliders.
-        private static readonly Dictionary<int, int[]> _bySticks = new Dictionary<int, int[]>();
+        // Keyed by the Stick / PlayerBody component, for the hooks.
+        private static readonly Dictionary<int, StickInfo> _bySticks = new Dictionary<int, StickInfo>();
         private static readonly Dictionary<int, BodyInfo> _byBodies = new Dictionary<int, BodyInfo>();
 
         // Copied out of the config each tick, for the callback.
         private static volatile bool _skaters;
         private static volatile bool _goalies;
         private static volatile bool _pads;
+        private static volatile float _now;
 
         private static bool _subscribed;
 
@@ -71,10 +99,9 @@ namespace CompetitivePuckTweaks.src
 
         internal static void RegisterStick(Stick stick)
         {
-            if (stick == null || !IsServer) return;
+            if (stick == null || stick.Rigidbody == null || !IsServer) return;
             UnregisterStick(stick);
 
-            var ids = new List<int>();
             foreach (Collider c in stick.GetComponentsInChildren<Collider>(true))
             {
                 if (c == null || c.isTrigger) continue;
@@ -82,11 +109,11 @@ namespace CompetitivePuckTweaks.src
                 // set on the stick side only: flagging the body colliders would route
                 // every body contact (ice, boards, puck) through the callback as well.
                 c.hasModifiableContacts = true;
-                ids.Add(c.GetInstanceID());
             }
 
-            _bySticks[stick.GetInstanceID()] = ids.ToArray();
-            foreach (int id in ids) _stickColliders.Add(id);
+            var info = new StickInfo { RigidbodyId = stick.Rigidbody.GetInstanceID() };
+            _bySticks[stick.GetInstanceID()] = info;
+            _stickBodies[info.RigidbodyId] = info;
 
             Subscribe();
         }
@@ -94,46 +121,45 @@ namespace CompetitivePuckTweaks.src
         internal static void UnregisterStick(Stick stick)
         {
             if (stick == null) return;
-            if (!_bySticks.TryGetValue(stick.GetInstanceID(), out int[] ids)) return;
+            if (!_bySticks.TryGetValue(stick.GetInstanceID(), out StickInfo info)) return;
             _bySticks.Remove(stick.GetInstanceID());
-            foreach (int id in ids) _stickColliders.Remove(id);
+            if (_stickBodies.TryGetValue(info.RigidbodyId, out StickInfo owner) && owner == info)
+                _stickBodies.Remove(info.RigidbodyId);
         }
 
-        private static bool IsGoalie(PlayerBody body) =>
-            body.Player != null && body.Player.Role == PlayerRole.Goalie;
+        private static bool IsGoalie(Player player) =>
+            player != null && player.Role == PlayerRole.Goalie;
 
         internal static void RegisterBody(PlayerBody body)
         {
-            if (body == null || !IsServer) return;
+            if (body == null || body.Rigidbody == null || !IsServer) return;
             UnregisterBody(body);
 
             // A pad collider is one that sits under a PlayerLegPad. Skaters carry the
             // same two pad objects switched off, which never touch anything.
-            PlayerLegPad[] pads = body.PlayerMesh != null
-                ? body.PlayerMesh.GetComponentsInChildren<PlayerLegPad>(true)
-                : new PlayerLegPad[0];
-
-            // Everything under the body and its mesh, of any collider type and active or
-            // not: torso, groin, head and both leg pads.
-            var info = new BodyInfo { IsGoalie = IsGoalie(body) };
-            var ids = new List<int>();
-            foreach (Collider c in StickPatch.CollectBodyColliders(body))
+            var padIds = new List<int>();
+            if (body.PlayerMesh != null)
             {
-                if (c == null || c.isTrigger) continue;
-                int id = c.GetInstanceID();
-                ids.Add(id);
-                _bodyColliders[id] = info;
-
-                foreach (PlayerLegPad pad in pads)
+                foreach (PlayerLegPad pad in body.PlayerMesh.GetComponentsInChildren<PlayerLegPad>(true))
                 {
-                    if (pad == null || !c.transform.IsChildOf(pad.transform)) continue;
-                    _padColliders.Add(id);
-                    break;
+                    if (pad == null) continue;
+                    foreach (Collider c in pad.GetComponentsInChildren<Collider>(true))
+                    {
+                        if (c == null || c.isTrigger) continue;
+                        padIds.Add(c.GetInstanceID());
+                    }
                 }
             }
 
-            info.ColliderIds = ids.ToArray();
+            var info = new BodyInfo
+            {
+                RigidbodyId = body.Rigidbody.GetInstanceID(),
+                PadColliderIds = padIds.ToArray(),
+                IsGoalie = IsGoalie(body.Player),
+            };
+            foreach (int id in info.PadColliderIds) _padColliders.Add(id);
             _byBodies[body.GetInstanceID()] = info;
+            _playerBodies[info.RigidbodyId] = info;
         }
 
         internal static void UnregisterBody(PlayerBody body)
@@ -141,11 +167,9 @@ namespace CompetitivePuckTweaks.src
             if (body == null) return;
             if (!_byBodies.TryGetValue(body.GetInstanceID(), out BodyInfo info)) return;
             _byBodies.Remove(body.GetInstanceID());
-            foreach (int id in info.ColliderIds)
-            {
-                _bodyColliders.Remove(id);
-                _padColliders.Remove(id);
-            }
+            foreach (int id in info.PadColliderIds) _padColliders.Remove(id);
+            if (_playerBodies.TryGetValue(info.RigidbodyId, out BodyInfo owner) && owner == info)
+                _playerBodies.Remove(info.RigidbodyId);
         }
 
         // ── per tick ────────────────────────────────────────────────────────
@@ -160,6 +184,8 @@ namespace CompetitivePuckTweaks.src
             _pads = server && cfg.StickImmovableGoaliePads;
             if (!_skaters && !_goalies && !_pads) return;
 
+            _now = Time.fixedTime;
+
             // Safety net for anything that spawned before the server role was known or
             // before the plugin was enabled. Two dictionary lookups once registered.
             if (!_bySticks.ContainsKey(stick.GetInstanceID())) RegisterStick(stick);
@@ -171,7 +197,22 @@ namespace CompetitivePuckTweaks.src
                 RegisterBody(body);
                 if (!_byBodies.TryGetValue(body.GetInstanceID(), out info)) return;
             }
-            info.IsGoalie = IsGoalie(body);
+            info.IsGoalie = IsGoalie(body.Player);
+        }
+
+        /// <summary>
+        /// True while this stick's feedback to its owner's body should be dropped: it
+        /// was struck by another player's stick a moment ago, and the owner's role is
+        /// one a stick is not allowed to move.
+        /// </summary>
+        internal static bool DropFeedback(Stick stick)
+        {
+            bool skaters = _skaters, goalies = _goalies, pads = _pads;
+            if (!skaters && !goalies && !pads) return false;
+            if (!_bySticks.TryGetValue(stick.GetInstanceID(), out StickInfo info)) return false;
+            if (Time.fixedTime - info.LastClashTime > ClashFeedbackPause) return false;
+
+            return IsGoalie(stick.Player) ? (goalies || pads) : skaters;
         }
 
         // ── contact modification ────────────────────────────────────────────
@@ -193,8 +234,8 @@ namespace CompetitivePuckTweaks.src
                 _subscribed = false;
             }
             _skaters = _goalies = _pads = false;
-            _stickColliders.Clear();
-            _bodyColliders.Clear();
+            _stickBodies.Clear();
+            _playerBodies.Clear();
             _padColliders.Clear();
             _bySticks.Clear();
             _byBodies.Clear();
@@ -207,26 +248,33 @@ namespace CompetitivePuckTweaks.src
 
             try
             {
+                float now = _now;
+
                 for (int i = 0; i < pairs.Length; i++)
                 {
                     ModifiableContactPair pair = pairs[i];
                     if (pair.contactCount == 0) continue;
 
-                    bool firstIsBody;
-                    int bodyCollider;
-                    BodyInfo body;
-                    if (_bodyColliders.TryGetValue(pair.colliderInstanceID, out body) && _stickColliders.Contains(pair.otherColliderInstanceID))
+                    int first = pair.bodyInstanceID, second = pair.otherBodyInstanceID;
+                    bool firstIsStick = _stickBodies.TryGetValue(first, out StickInfo firstStick);
+                    bool secondIsStick = _stickBodies.TryGetValue(second, out StickInfo secondStick);
+
+                    if (firstIsStick && secondIsStick)
                     {
-                        firstIsBody = true;
-                        bodyCollider = pair.colliderInstanceID;
-                    }
-                    else if (_bodyColliders.TryGetValue(pair.otherColliderInstanceID, out body) && _stickColliders.Contains(pair.colliderInstanceID))
-                    {
-                        firstIsBody = false;
-                        bodyCollider = pair.otherColliderInstanceID;
-                    }
-                    else
+                        // Stick on stick. The contact itself is left alone (that is
+                        // Slash's business); it is only noted, for DropFeedback.
+                        if (firstStick != secondStick)
+                        {
+                            firstStick.LastClashTime = now;
+                            secondStick.LastClashTime = now;
+                        }
                         continue;
+                    }
+                    if (firstIsStick == secondIsStick) continue;   // no stick involved
+
+                    bool firstIsBody = secondIsStick;
+                    if (!_playerBodies.TryGetValue(firstIsBody ? first : second, out BodyInfo body)) continue;
+                    int bodyCollider = firstIsBody ? pair.colliderInstanceID : pair.otherColliderInstanceID;
 
                     // Which switch this contact answers to: the pad one for a pad, else
                     // the one for the role of the body that was touched.
@@ -255,6 +303,19 @@ namespace CompetitivePuckTweaks.src
             {
                 // A physics callback must never throw into the solver.
             }
+        }
+    }
+
+    // The game's "your stick's spin turns your body" feedback. Skipped while the spin is
+    // somebody else's doing; see DropFeedback.
+    [HarmonyPatch(typeof(Stick), "Server_ApplyFeedbackForces")]
+    public static class StickOnBodyImmovableFeedbackPatch
+    {
+        [HarmonyPrefix]
+        public static bool Prefix(Stick __instance)
+        {
+            try { return __instance == null || !StickOnBodyImmovable.DropFeedback(__instance); }
+            catch { return true; }
         }
     }
 
