@@ -92,10 +92,14 @@ namespace CompetitivePuckTweaks.src
         {
             // Note: reach is handled entirely in Prefix (Prefix runs before the ShootRaycast call).
 
+            if (!PluginCore.config.AlterStickPositionerOutput) return;
+            // The prefix checks this too. Without it a positioner whose player is not
+            // assigned yet threw on the next line, feature on or off.
+            if (__instance.Player == null) return;
+
             float defaultValue = __instance.Player.Role == PlayerRole.Goalie ? PluginCore.config.GoaliePositionerOutputMax : PluginCore.config.StickPositionerOutputMax;
 
-            if (!PluginCore.config.AlterStickPositionerOutput) return;
-            else if (!PluginCore.config.EnableStickSpeedDecay)
+            if (!PluginCore.config.EnableStickSpeedDecay)
             {
                 ___outputMin = -defaultValue;
                 ___outputMax = defaultValue;
@@ -109,16 +113,33 @@ namespace CompetitivePuckTweaks.src
             FloatComponent runningAvg = __instance.gameObject.GetComponent<FloatComponent>()
                 ?? __instance.gameObject.AddComponent<FloatComponent>();
 
-            runningAvg.value += ((__instance.Stick.Rigidbody.GetPointVelocity(__instance.Stick.BladeHandlePosition) - __instance.PlayerBody.Rigidbody.linearVelocity).magnitude - runningAvg.value) / PluginCore.config.StickSpeedDecaySpan;
+            if (__instance.Stick == null || __instance.Stick.Rigidbody == null
+                || __instance.PlayerBody == null || __instance.PlayerBody.Rigidbody == null) return;
 
-            if (runningAvg.value > PluginCore.config.StickSpeedDecayLimit && ___outputMax > PluginCore.config.StickSpeedDecayMin)
+            // A span of 0 divided by zero here, and the average stayed infinite or NaN
+            // from then on.
+            int span = Mathf.Max(1, PluginCore.config.StickSpeedDecaySpan);
+            runningAvg.value += ((__instance.Stick.Rigidbody.GetPointVelocity(__instance.Stick.BladeHandlePosition) - __instance.PlayerBody.Rigidbody.linearVelocity).magnitude - runningAvg.value) / span;
+
+            // outputMin is the NEGATIVE end of the clamp and outputMax its mirror, so decay
+            // moves outputMin up toward zero and recovery moves it back down.
+            float decayFloor = PluginCore.config.StickSpeedDecayMin;
+
+            if (runningAvg.value > PluginCore.config.StickSpeedDecayLimit && ___outputMax > decayFloor)
             {
-                ___outputMin += PluginCore.config.StickSpeedDecayRate * (runningAvg.value - PluginCore.config.StickSpeedDecayLimit);
+                // Stops at the floor. The step is proportional to how far over the limit the
+                // average is and had no bound of its own, so one tick of a fast enough stick
+                // carried outputMin past the floor and past zero, leaving min above max.
+                float decayed = ___outputMin + PluginCore.config.StickSpeedDecayRate * (runningAvg.value - PluginCore.config.StickSpeedDecayLimit);
+                ___outputMin = Mathf.Min(decayed, -decayFloor);
                 ___outputMax = -___outputMin;
             }
             else if (___outputMax < defaultValue)
             {
-                ___outputMin = Mathf.Min(___outputMin - 20f, defaultValue);
+                // Stops at the default. This was Mathf.Min(outputMin - 20, +defaultValue),
+                // which compares a negative number with a positive one and so never
+                // clamped: recovery always ended up to 20 past the default.
+                ___outputMin = Mathf.Max(___outputMin - 20f, -defaultValue);
                 ___outputMax = -___outputMin;
             }
         }

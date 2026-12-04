@@ -619,7 +619,18 @@ namespace DashFallMod
                         // Animation complete
                         progress = 1f;
                         _inDropAnimation.Remove(padId);
+                        _dropAnimProgress.Remove(padId);
                         _dropStartPosition.Remove(padId);
+                    }
+                    else
+                    {
+                        // Carried to the next tick. It never was: the only writes to this
+                        // table set it to 0, so every tick started from 0, advanced by one
+                        // step and stopped there. The animation could not finish, and the
+                        // SERVER's pad (and its collider) sat one step into the move until
+                        // the slide ended, while clients, which do not run this branch,
+                        // drew the pad at its target.
+                        _dropAnimProgress[padId] = progress;
                     }
                     if (!_legPositions.TryGetValue(padId, out var dropPositions))
                         continue;

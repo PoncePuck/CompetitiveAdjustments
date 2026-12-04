@@ -36,6 +36,16 @@ namespace CompetitivePuckTweaks.src
         internal static CompetitiveAdjustments.CompAdjustConfig Cfg =>
             CompetitiveAdjustments.ConfigManager.CompAdjustEffective;
 
+        // What HighSticking writes back as the lower limit on the stick's vertical angle
+        // while the stick is not raised.
+        internal const float VanillaMinStickAngleX = -25f;
+
+        // The limit each player actually had before HighSticking touched it, captured
+        // alongside the blade limits below. Restoring goes through this rather than the
+        // constant above, so switching the feature off can only ever put back a value the
+        // game itself supplied.
+        private static readonly Dictionary<int, float> _savedMinStickAngleX = new Dictionary<int, float>();
+
         // Saved vanilla blade angle limits per player (captured before first modification)
         private static readonly Dictionary<int, (int min, int max)> _savedBladeAngles =
             new Dictionary<int, (int min, int max)>();
@@ -53,6 +63,7 @@ namespace CompetitivePuckTweaks.src
                 minBladeRef(player.PlayerInput),
                 maxBladeRef(player.PlayerInput)
             );
+            _savedMinStickAngleX[id] = minStickAngleRef(player.PlayerInput).x;
         }
 
         /// <summary>
@@ -71,7 +82,10 @@ namespace CompetitivePuckTweaks.src
 
                     // Save originals on first encounter (for players who spawned before mod loaded)
                     if (!_savedBladeAngles.ContainsKey(id))
+                    {
                         _savedBladeAngles[id] = (minBladeRef(player.PlayerInput), maxBladeRef(player.PlayerInput));
+                        _savedMinStickAngleX[id] = minStickAngleRef(player.PlayerInput).x;
+                    }
 
                     if (cfg.FreeBladeEnabled)
                     {
@@ -89,6 +103,19 @@ namespace CompetitivePuckTweaks.src
                         Vector2 min = minStickAngleRef(player.PlayerInput);
                         min.x = cfg.HighStickingMaxAngle;
                         minStickAngleRef(player.PlayerInput) = min;
+                    }
+                    else if (_savedMinStickAngleX.TryGetValue(id, out float origMinX))
+                    {
+                        // Switched off under live players. The per-tick prefix that moves
+                        // this limit stops running the moment the flag goes false, so
+                        // whatever it last wrote stayed: a stick that was raised at that
+                        // instant kept the raised limit until its player respawned.
+                        Vector2 min = minStickAngleRef(player.PlayerInput);
+                        if (!Mathf.Approximately(min.x, origMinX))
+                        {
+                            min.x = origMinX;
+                            minStickAngleRef(player.PlayerInput) = min;
+                        }
                     }
                 }
             }
@@ -173,7 +200,7 @@ namespace CompetitivePuckTweaks.src
             if (currentAngle <= cfg.HighStickingActivateAngle)
                 min.x = cfg.HighStickingMaxAngle;
             else
-                min.x = -25f; // vanilla default
+                min.x = StickAngleRefs.VanillaMinStickAngleX;
             StickAngleRefs.minStickAngleRef(input) = min;
         }
     }
