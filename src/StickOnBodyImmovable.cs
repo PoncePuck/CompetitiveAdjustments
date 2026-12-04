@@ -61,13 +61,23 @@ namespace CompetitivePuckTweaks.src
         // How often the debug line may be written for one player.
         private const float DebugLogInterval = 10f;
 
+        // How often a body's known colliders are checked for the contact flag, and how
+        // often its hierarchy is read again for colliders that were not there before.
+        private const float FlagInterval = 1f;
+        private const float RescanInterval = 10f;
+
         /// <summary>One body, reduced to what the contact callback needs.</summary>
         private sealed class BodyInfo
         {
             public int RigidbodyId;
             public int[] PadColliderIds;
             public PlayerBody Body;
+
+            // Every collider of the body as of the last hierarchy read, see
+            // FlagBodyColliders. Null until the first one.
+            public Collider[] Colliders;
             public float NextFlagTime;
+            public float NextRescanTime;
 
             // Refreshed every physics tick: a body can be registered before its player
             // (and so its role) is known.
@@ -215,7 +225,7 @@ namespace CompetitivePuckTweaks.src
                 if (!_byBodies.TryGetValue(body.GetInstanceID(), out info)) return;
             }
             info.IsGoalie = IsGoalie(body.Player);
-            if (Time.fixedTime >= info.NextFlagTime) FlagBodyColliders(body, info);
+            if (info.Colliders == null || Time.fixedTime >= info.NextFlagTime) FlagBodyColliders(body, info);
 
             LogSummary(body, info);
         }
@@ -224,14 +234,35 @@ namespace CompetitivePuckTweaks.src
         /// Routes every contact of this body through the contact callback, so the
         /// after-step check knows about anything else that touched it. The check relies
         /// on seeing ALL of them (a board it did not see would be undone along with the
-        /// stick), so this is repeated once a second to catch a collider added later.
+        /// stick), so the flag is checked again once a second.
+        ///
+        /// That check runs over colliders that were found once and kept: a few property
+        /// reads per collider and nothing allocated. It used to read the body's whole
+        /// hierarchy again every second, for every body. The hierarchy is now read on
+        /// the first pass and then every ten seconds, as a safety net only: nothing in
+        /// the game or in this mod adds a collider to a body after it has spawned, and
+        /// the kept list already holds the switched-off ones (a skater's pads).
+        ///
         /// Only done while a switch is on; with all three off a body is never flagged.
         /// </summary>
         private static void FlagBodyColliders(PlayerBody body, BodyInfo info)
         {
-            info.NextFlagTime = Time.fixedTime + 1f;
-            foreach (Collider c in StickPatch.CollectBodyColliders(body))
+            float now = Time.fixedTime;
+            info.NextFlagTime = now + FlagInterval;
+
+            if (info.Colliders == null || now >= info.NextRescanTime)
             {
+                info.NextRescanTime = now + RescanInterval;
+                HashSet<Collider> found = StickPatch.CollectBodyColliders(body);
+                var colliders = new Collider[found.Count];
+                found.CopyTo(colliders);
+                info.Colliders = colliders;
+            }
+
+            Collider[] known = info.Colliders;
+            for (int i = 0; i < known.Length; i++)
+            {
+                Collider c = known[i];
                 if (c == null || c.isTrigger || c.hasModifiableContacts) continue;
                 c.hasModifiableContacts = true;
             }
@@ -338,6 +369,10 @@ namespace CompetitivePuckTweaks.src
             {
                 // The engine does this itself right after; done here so a pad or body a
                 // script moved this tick is already where the step will have it.
+                // Not a second cost: once done here the engine's own pass finds nothing
+                // left to move. Taking it out would have the prediction below read last
+                // tick's centre of mass whenever a goalie's pads moved, an error close
+                // to the position tolerance, and trust would be lost for that goalie.
                 Physics.SyncTransforms();
 
                 float dt = Time.fixedDeltaTime;
