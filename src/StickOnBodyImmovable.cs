@@ -42,6 +42,7 @@
 // Server only, like Slash: body and stick physics are simulated on the server.
 
 using System.Collections.Generic;
+using System.Threading;
 using HarmonyLib;
 using Unity.Collections;
 using Unity.Netcode;
@@ -67,6 +68,10 @@ namespace CompetitivePuckTweaks.src
             public volatile int OwnerBodyId;
 
             public volatile float LastClashTime = -10f;
+
+            // Debug counters, see LogCounters.
+            public int DbgOnStick, DbgOnBody, DbgFeedbackDropped;
+            public float DbgNextLog;
         }
 
         /// <summary>One body, reduced to what the contact callback needs.</summary>
@@ -78,6 +83,9 @@ namespace CompetitivePuckTweaks.src
             // Refreshed every physics tick: a body can be registered before its player
             // (and so its role) is known.
             public volatile bool IsGoalie;
+
+            // Debug counters, see LogCounters.
+            public int DbgImmovable, DbgVanilla;
         }
 
         // The contact callback may not run on the main thread, so it never touches a
@@ -103,11 +111,6 @@ namespace CompetitivePuckTweaks.src
         private static volatile float _now;
 
         private static bool _subscribed;
-
-        // Debug only (EnableDebugLogs): what the rule did over the last second, so a
-        // body that still moves can be told apart from a rule that never fired.
-        private static int _dbgZeroed, _dbgLeft, _dbgStickOnStick, _dbgStickOnOther, _dbgFeedbackDropped;
-        private static float _dbgNextLog;
 
         private static bool IsServer => NetworkManager.Singleton != null && NetworkManager.Singleton.IsServer;
 
@@ -222,23 +225,33 @@ namespace CompetitivePuckTweaks.src
             info.IsGoalie = IsGoalie(body.Player);
             stickInfo.OwnerBodyId = info.RigidbodyId;
 
-            LogCounters();
+            LogCounters(stick, stickInfo, body, info);
         }
 
-        private static void LogCounters()
+        /// <summary>
+        /// Debug only (EnableDebugLogs). One line a second per player who was involved
+        /// in anything, so a body that still moves can be traced: whether the hits it
+        /// took were made immovable, and whether its own stick was the route.
+        /// </summary>
+        private static void LogCounters(Stick stick, StickInfo stickInfo, PlayerBody body, BodyInfo bodyInfo)
         {
-            if (_now < _dbgNextLog) return;
-            _dbgNextLog = _now + 1f;
+            if (_now < stickInfo.DbgNextLog) return;
+            stickInfo.DbgNextLog = _now + 1f;
 
-            int zeroed = System.Threading.Interlocked.Exchange(ref _dbgZeroed, 0);
-            int left = System.Threading.Interlocked.Exchange(ref _dbgLeft, 0);
-            int stickOnStick = System.Threading.Interlocked.Exchange(ref _dbgStickOnStick, 0);
-            int stickOnOther = System.Threading.Interlocked.Exchange(ref _dbgStickOnOther, 0);
-            int dropped = System.Threading.Interlocked.Exchange(ref _dbgFeedbackDropped, 0);
-            if (zeroed + left + stickOnStick + stickOnOther + dropped == 0) return;
+            int immovable = Interlocked.Exchange(ref bodyInfo.DbgImmovable, 0);
+            int vanilla = Interlocked.Exchange(ref bodyInfo.DbgVanilla, 0);
+            int onStick = Interlocked.Exchange(ref stickInfo.DbgOnStick, 0);
+            int onBody = Interlocked.Exchange(ref stickInfo.DbgOnBody, 0);
+            int dropped = Interlocked.Exchange(ref stickInfo.DbgFeedbackDropped, 0);
+            if (immovable + vanilla + onStick + onBody + dropped == 0) return;
+            if (!CompetitiveAdjustments.ConfigManager.Config.Dashfall.EnableDebugLogs) return;
 
-            PluginCore.Dbg($"[StickImmovable] last 1s: stick-on-body contacts made immovable={zeroed}, left vanilla (switch off)={left}, " +
-                           $"stick-on-stick={stickOnStick}, stick on another player's body={stickOnOther}, feedback ticks dropped={dropped}");
+            string name = stick.Player != null ? stick.Player.Username.Value.ToString() : "?";
+            Vector3 spin = body.Rigidbody.angularVelocity * Mathf.Rad2Deg;
+            PluginCore.Log($"[StickImmovable] {name} ({(bodyInfo.IsGoalie ? "goalie" : "skater")}), last 1s. " +
+                           $"Stick contacts on their body: made immovable={immovable}, left vanilla={vanilla}. " +
+                           $"Their own stick: on another stick={onStick}, on another player's body={onBody}, feedback ticks dropped={dropped}. " +
+                           $"Body spin now (deg/s) x={spin.x:F0} y={spin.y:F0} z={spin.z:F0}.");
         }
 
         /// <summary>
@@ -254,7 +267,7 @@ namespace CompetitivePuckTweaks.src
             if (Time.fixedTime - info.LastClashTime > ClashFeedbackPause) return false;
 
             bool drop = IsGoalie(stick.Player) ? (goalies || pads) : skaters;
-            if (drop) _dbgFeedbackDropped++;
+            if (drop) Interlocked.Increment(ref info.DbgFeedbackDropped);
             return drop;
         }
 
@@ -310,7 +323,8 @@ namespace CompetitivePuckTweaks.src
                         {
                             firstStick.LastClashTime = now;
                             secondStick.LastClashTime = now;
-                            System.Threading.Interlocked.Increment(ref _dbgStickOnStick);
+                            Interlocked.Increment(ref firstStick.DbgOnStick);
+                            Interlocked.Increment(ref secondStick.DbgOnStick);
                         }
                         continue;
                     }
@@ -327,7 +341,7 @@ namespace CompetitivePuckTweaks.src
                     if (stick.OwnerBodyId != body.RigidbodyId)
                     {
                         stick.LastClashTime = now;
-                        System.Threading.Interlocked.Increment(ref _dbgStickOnOther);
+                        Interlocked.Increment(ref stick.DbgOnBody);
                     }
 
                     // Which switch this contact answers to: the pad one for a pad, else
@@ -337,10 +351,10 @@ namespace CompetitivePuckTweaks.src
                                    : skaters;
                     if (!immovable)
                     {
-                        System.Threading.Interlocked.Increment(ref _dbgLeft);
+                        Interlocked.Increment(ref body.DbgVanilla);
                         continue;
                     }
-                    System.Threading.Interlocked.Increment(ref _dbgZeroed);
+                    Interlocked.Increment(ref body.DbgImmovable);
 
                     // Zero on the body's side only. The stick keeps its own mass, so it
                     // is still stopped and deflected by the body exactly as before.
