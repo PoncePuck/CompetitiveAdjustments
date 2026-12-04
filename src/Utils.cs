@@ -1,5 +1,4 @@
 using System;
-using System.Linq;
 using Unity.Collections;
 using UnityEngine;
 
@@ -21,33 +20,43 @@ namespace CompetitivePuckTweaks.src {
 
         public void ModificationEvent(PhysicsScene scene, NativeArray<ModifiableContactPair> pairs) {
             try {
-                for (int j = 0; j < pairs.Count(); j++) {
+                var puckIds = PluginCore.PuckIDs;
+                var stickMeshes = PluginCore.StickMeshes;
+                float stickOnPuck = PluginCore.config.StickOnPuckInverseMass;
+
+                // Length, not Count(). NativeArray has no Count of its own, so that was
+                // LINQ's: it boxes the array and walks every element, and it sat in the loop
+                // condition, so a batch of n pairs cost n allocations and n*n steps before
+                // any pair was looked at. Every pair with a modifiable collider is in here.
+                int pairCount = pairs.Length;
+                for (int j = 0; j < pairCount; j++) {
                     ModifiableContactPair pair = pairs[j];
 
-                    bool colIsPuck = PluginCore.PuckIDs.Contains(pair.colliderInstanceID);
-                    bool otherColIsPuck = PluginCore.PuckIDs.Contains(pair.otherColliderInstanceID);
-                    bool colIsStick = PluginCore.StickMeshes.Keys.Contains(pair.colliderInstanceID);
-                    bool otherColIsStick = PluginCore.StickMeshes.Keys.Contains(pair.otherColliderInstanceID);
+                    int colId = pair.colliderInstanceID;
+                    int otherColId = pair.otherColliderInstanceID;
+
+                    bool colIsPuck = puckIds.Contains(colId);
+                    bool otherColIsPuck = puckIds.Contains(otherColId);
+                    bool colIsStick = stickMeshes.TryGetValue(colId, out Stick stick);
+                    bool otherColIsStick = stickMeshes.TryGetValue(otherColId, out Stick otherStick);
 
                     if ((colIsPuck && otherColIsStick) || (colIsStick && otherColIsPuck)) {
                         ModifiableMassProperties newMass = pair.massProperties;
 
                         if (colIsStick) {
-                            newMass.inverseMassScale = PluginCore.config.StickOnPuckInverseMass;
-                            newMass.inverseInertiaScale = PluginCore.config.StickOnPuckInverseMass;
+                            newMass.inverseMassScale = stickOnPuck;
+                            newMass.inverseInertiaScale = stickOnPuck;
 
                         }
                         if (otherColIsStick) {
-                            newMass.otherInverseMassScale = PluginCore.config.StickOnPuckInverseMass;
-                            newMass.otherInverseInertiaScale = PluginCore.config.StickOnPuckInverseMass;
+                            newMass.otherInverseMassScale = stickOnPuck;
+                            newMass.otherInverseInertiaScale = stickOnPuck;
                         }
                         pair.massProperties = newMass;
                     }
                     else if (colIsStick && otherColIsStick) {
-                        for (int i = 0; i < pair.contactCount; i++) {
-                            Stick stick = PluginCore.StickMeshes[pair.colliderInstanceID];
-                            Stick otherStick = PluginCore.StickMeshes[pair.otherColliderInstanceID];
-
+                        int contactCount = pair.contactCount;
+                        for (int i = 0; i < contactCount; i++) {
                             ModifiableMassProperties newMass = pair.massProperties;
 
                             float colZ = stick.transform.InverseTransformPoint(pair.GetPoint(i)).z;

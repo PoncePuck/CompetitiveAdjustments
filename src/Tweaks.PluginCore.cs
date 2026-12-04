@@ -25,7 +25,9 @@ namespace CompetitivePuckTweaks.src {
         // intent regardless of the master flag.
         public static CompetitiveAdjustments.CompTweaksConfig configRaw => CompetitiveAdjustments.ConfigManager.Config.CompTweaks;
         public static Dictionary<int, Stick> StickMeshes = new Dictionary<int, Stick>();
-        public static List<int> PuckIDs = new List<int>();
+        // A set, not a list: the contact callback asks "is this collider a puck" twice for
+        // every contact pair of every physics step.
+        public static HashSet<int> PuckIDs = new HashSet<int>();
         public static UtilObj utilObj = new UtilObj();
         private bool EventListenersPresent = false;
         private bool _enabled;
