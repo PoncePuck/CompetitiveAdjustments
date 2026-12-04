@@ -288,7 +288,10 @@ namespace CompetitiveCompanion
 
             // Client timing guard: if spawn happened before receiving CPT_sync_config,
             // ask the server for a fresh sync and let ReceiveMessage re-apply to all pucks.
-            if (NetworkManager.Singleton != null && NetworkManager.Singleton.IsClient)
+            // Only then. This used to ask on every puck spawn, so every faceoff had each
+            // client request, receive and fully re-apply a config it already held.
+            if (!PluginCore.HasReceivedConfigSync
+                && NetworkManager.Singleton != null && NetworkManager.Singleton.IsClient)
                 PluginCore.RequestConfigSyncFromServer("Companion.Puck.OnNetworkPostSpawn");
         }
     }

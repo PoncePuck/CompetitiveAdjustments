@@ -156,9 +156,11 @@ namespace DashFallMod.Client
 
         private void OnClientStopped(bool isHost)
         {
-            // Unsubscribe immediately so any in-flight OnTweaksSynced calls
-            // (fired before Object.Destroy runs OnDestroy) can't re-apply patches.
-            DashFallMod.GoalNetTweaks.OnTweaksSynced -= OnTweaksSynced;
+            // OnTweaksSynced stays subscribed. It used to be dropped here, on the idea that
+            // this runner was about to be destroyed, but the runner is DontDestroyOnLoad
+            // and outlives the session, and the only subscribe is in Awake. From the second
+            // connection on, an arena sync that arrived before the minimap existed never
+            // got its retry. OnDestroy is where the handler comes off.
             ResetMinimapScale();
             GoalNetTweaks.RemoveNetworkBoundsPatches();
             // The session is over, so per-connection chunk state is finally safe to drop.
@@ -175,6 +177,17 @@ namespace DashFallMod.Client
             // settings, and without this the retry loop would consider the job already done
             // and the client would carry the last server's FreeBlade/ball mode/wrap status.
             CompetitiveCompanion.PluginCore.ResetConfigSyncState();
+            // What the last server said, for the same reason. The features, the mirrored
+            // full config and the editor unlock were only ever cleared when the mod was
+            // disabled, so the next server (vanilla or not) was shown with the previous
+            // one's feature flags, its config in the SERVER tab and the editor unlocked.
+            PoncePuck.Keybinds.ServerBridge.ResetClientFeatures();
+            // The puck the last server asked for, which every puck spawn applies.
+            CompetitiveCompanion.PluginCore.ResetPuckScale();
+            // On a client the CompTweaks section is only a mirror of the server's, and the
+            // pad offset and body flags in it are drawn from. A host's is its real config
+            // and is left alone.
+            if (!isHost) CompetitiveCompanion.PluginCore.ResetCompTweaksMirror();
             // The next server may be vanilla or predate the pad scale message, and either
             // way sends nothing to undo this one's pads.
             try { GoaliePadScale.ResetSynced(); } catch (Exception e) { ConfigManager.Dbg("GoaliePadScale.ResetSynced failed: " + e.Message); }
@@ -235,9 +248,9 @@ namespace DashFallMod.Client
 
         private static void WarnMinimapReflectionOnce(string detail)
         {
-            CompetitiveAdjustments.ConfigManager.Log("Minimap rescaling unavailable: " + detail);
             if (_warnedMinimapReflectionFailed) return;
             _warnedMinimapReflectionFailed = true;
+            CompetitiveAdjustments.ConfigManager.Log("Minimap rescaling unavailable: " + detail);
             Debug.LogWarning($"[COMPADJUST] Minimap rescaling disabled ({detail}) -- a game update likely changed UIMinimap. Using the vanilla minimap.");
         }
 
@@ -255,8 +268,18 @@ namespace DashFallMod.Client
             // turned off mid-session, or joined a vanilla server after a modded one).
             var level = UnityEngine.Object.FindObjectsByType<Level>(FindObjectsSortMode.None).FirstOrDefault();
             if (level != null) uiMinimap.Bounds = level.Bounds;
-            CompetitiveAdjustments.ConfigManager.Log("Minimap scale reset to default.");
+            if (_lastMinimapLogKey != MinimapLogKeyReset)
+            {
+                _lastMinimapLogKey = MinimapLogKeyReset;
+                CompetitiveAdjustments.ConfigManager.Log("Minimap scale reset to default.");
+            }
         }
+
+        // What the minimap was last logged as being set to. Both minimap messages are
+        // written when this changes rather than on every apply: the apply runs on every
+        // arena re-apply, which a body spawn is enough to trigger.
+        private const int MinimapLogKeyReset = 1;
+        private int _lastMinimapLogKey;
 
         // Synchronous: applies or resets minimap scale right now, no yield.
         // Used by RefreshMinimap, which GoalNetTweaks calls after an arena resize, so the
@@ -316,7 +339,20 @@ namespace DashFallMod.Client
                 uiMinimap.Bounds = new UnityEngine.Bounds(
                     new UnityEngine.Vector3(vb.center.x * scaleX, vb.center.y, vb.center.z * scaleZ),
                     new UnityEngine.Vector3(vb.size.x * scaleX, vb.size.y, vb.size.z * scaleZ));
-                Debug.Log($"[COMPADJUST] Minimap bounds scaled to size {uiMinimap.Bounds.size} (arena {scaleX:F2}x{scaleZ:F2}); map element stays at user size {baseScale:F2}.");
+                int logKey;
+                unchecked
+                {
+                    logKey = uiMinimap.Bounds.size.GetHashCode();
+                    logKey = logKey * 397 ^ scaleX.GetHashCode();
+                    logKey = logKey * 397 ^ scaleZ.GetHashCode();
+                    logKey = logKey * 397 ^ baseScale.GetHashCode();
+                    if (logKey == 0 || logKey == MinimapLogKeyReset) logKey = 2;
+                }
+                if (logKey != _lastMinimapLogKey)
+                {
+                    _lastMinimapLogKey = logKey;
+                    Debug.Log($"[COMPADJUST] Minimap bounds scaled to size {uiMinimap.Bounds.size} (arena {scaleX:F2}x{scaleZ:F2}); map element stays at user size {baseScale:F2}.");
+                }
             }
             return true;
         }

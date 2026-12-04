@@ -229,7 +229,7 @@ namespace PoncePuck.Keybinds
         // client is always >= 1, while the host's own loopback send is 0 and must
         // keep working (the admin editor unlock depends on it).  Gating on IsServer
         // instead would break that loopback, which is why this checks the sender.
-        private static bool FromServer(ulong senderId, string msgName)
+        internal static bool FromServer(ulong senderId, string msgName)
         {
             if (senderId == NetworkManager.ServerClientId) return true;
             Debug.LogWarning($"[COMPADJUST] Rejected {msgName} from client {senderId}: server->client message, clients may not send it.");

@@ -136,8 +136,17 @@ namespace CompetitivePuckTweaks.src
             // Server wrapping status. Deliberately NOT stored on the config object: it is
             // replicated state, and a config field would also travel in the ConfigFull JSON
             // carrying the server's stale on-disk value, clobbering this one.
-            DashFallMod.Net.WrapSync.SetServerWrapping((pkg.BoolFlags & (1u << 23)) != 0);
+            ApplyWrapStatus(pkg);
             df.StickSpinFatigueEnabled      = (pkg.BoolFlags & (1u << 22)) != 0;
+        }
+
+        /// <summary>
+        /// The wrapping status alone, for a receiver that must not take the config fields:
+        /// a listen host reading its own broadcast.
+        /// </summary>
+        public static void ApplyWrapStatus(ConfigSyncPackage pkg)
+        {
+            DashFallMod.Net.WrapSync.SetServerWrapping((pkg.BoolFlags & (1u << 23)) != 0);
         }
     }
 }
