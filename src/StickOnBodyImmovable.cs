@@ -16,8 +16,13 @@
 // pad) the stick lands. The body keeps its vanilla mass, so everything else that moves
 // it (skating, checks, the puck, the player's own stick feedback) is untouched.
 //
-// Off by default (StickBodyImmovable). Off is vanilla: the contact is left alone and a
-// stick moves the body it touches by their mass ratio.
+// Three switches, one per thing a stick can land on, all off by default:
+//   StickImmovableSkaters     a skater's body
+//   StickImmovableGoalies     a goalie's body, leg pads excluded
+//   StickImmovableGoaliePads  a goalie's leg pads
+// They do not overlap, so any mix works: pads alone stops a pad hit turning the goalie
+// while a stick in the chest still moves them. A contact whose switch is off is left
+// alone, which is vanilla: the stick moves the body by their mass ratio.
 //
 // Server only, like Slash: body and stick physics are simulated on the server.
 
@@ -31,18 +36,33 @@ namespace CompetitivePuckTweaks.src
 {
     public static class StickOnBodyImmovable
     {
+        /// <summary>One body, reduced to what the contact callback needs.</summary>
+        private sealed class BodyInfo
+        {
+            public int[] ColliderIds;
+
+            // Refreshed every physics tick: a body can be registered before its player
+            // (and so its role) is known.
+            public volatile bool IsGoalie;
+        }
+
         // The contact callback is handed collider IDs and may not run on the main
-        // thread, so it never touches a Unity object. It only reads these sets, which
+        // thread, so it never touches a Unity object. It only reads these maps, which
         // are written from spawn hooks and FixedUpdate, never during a simulation step.
         private static readonly HashSet<int> _stickColliders = new HashSet<int>();
-        private static readonly HashSet<int> _bodyColliders = new HashSet<int>();
+        private static readonly Dictionary<int, BodyInfo> _bodyColliders = new Dictionary<int, BodyInfo>();
+        private static readonly HashSet<int> _padColliders = new HashSet<int>();
 
         // What each stick / body registered, so it can be removed again without asking
         // a possibly destroyed object for its colliders.
         private static readonly Dictionary<int, int[]> _bySticks = new Dictionary<int, int[]>();
-        private static readonly Dictionary<int, int[]> _byBodies = new Dictionary<int, int[]>();
+        private static readonly Dictionary<int, BodyInfo> _byBodies = new Dictionary<int, BodyInfo>();
 
-        private static volatile bool _active;
+        // Copied out of the config each tick, for the callback.
+        private static volatile bool _skaters;
+        private static volatile bool _goalies;
+        private static volatile bool _pads;
+
         private static bool _subscribed;
 
         private static bool IsServer => NetworkManager.Singleton != null && NetworkManager.Singleton.IsServer;
@@ -74,56 +94,84 @@ namespace CompetitivePuckTweaks.src
         internal static void UnregisterStick(Stick stick)
         {
             if (stick == null) return;
-            Remove(_bySticks, _stickColliders, stick.GetInstanceID());
+            if (!_bySticks.TryGetValue(stick.GetInstanceID(), out int[] ids)) return;
+            _bySticks.Remove(stick.GetInstanceID());
+            foreach (int id in ids) _stickColliders.Remove(id);
         }
+
+        private static bool IsGoalie(PlayerBody body) =>
+            body.Player != null && body.Player.Role == PlayerRole.Goalie;
 
         internal static void RegisterBody(PlayerBody body)
         {
             if (body == null || !IsServer) return;
             UnregisterBody(body);
 
+            // A pad collider is one that sits under a PlayerLegPad. Skaters carry the
+            // same two pad objects switched off, which never touch anything.
+            PlayerLegPad[] pads = body.PlayerMesh != null
+                ? body.PlayerMesh.GetComponentsInChildren<PlayerLegPad>(true)
+                : new PlayerLegPad[0];
+
             // Everything under the body and its mesh, of any collider type and active or
             // not: torso, groin, head and both leg pads.
+            var info = new BodyInfo { IsGoalie = IsGoalie(body) };
             var ids = new List<int>();
             foreach (Collider c in StickPatch.CollectBodyColliders(body))
             {
                 if (c == null || c.isTrigger) continue;
-                ids.Add(c.GetInstanceID());
+                int id = c.GetInstanceID();
+                ids.Add(id);
+                _bodyColliders[id] = info;
+
+                foreach (PlayerLegPad pad in pads)
+                {
+                    if (pad == null || !c.transform.IsChildOf(pad.transform)) continue;
+                    _padColliders.Add(id);
+                    break;
+                }
             }
 
-            _byBodies[body.GetInstanceID()] = ids.ToArray();
-            foreach (int id in ids) _bodyColliders.Add(id);
+            info.ColliderIds = ids.ToArray();
+            _byBodies[body.GetInstanceID()] = info;
         }
 
         internal static void UnregisterBody(PlayerBody body)
         {
             if (body == null) return;
-            Remove(_byBodies, _bodyColliders, body.GetInstanceID());
-        }
-
-        private static void Remove(Dictionary<int, int[]> owners, HashSet<int> colliders, int ownerId)
-        {
-            if (!owners.TryGetValue(ownerId, out int[] ids)) return;
-            owners.Remove(ownerId);
-            foreach (int id in ids) colliders.Remove(id);
+            if (!_byBodies.TryGetValue(body.GetInstanceID(), out BodyInfo info)) return;
+            _byBodies.Remove(body.GetInstanceID());
+            foreach (int id in info.ColliderIds)
+            {
+                _bodyColliders.Remove(id);
+                _padColliders.Remove(id);
+            }
         }
 
         // ── per tick ────────────────────────────────────────────────────────
 
         internal static void Tick(Stick stick)
         {
-            // Read on the main thread, so a live StickBodyImmovable edit applies on the
-            // next tick.
-            bool active = IsServer && CompetitiveAdjustments.ConfigManager.CompAdjustEffective?.StickBodyImmovable == true;
-            _active = active;
-            if (!active) return;
+            // Read on the main thread, so a live config edit applies on the next tick.
+            var cfg = CompetitiveAdjustments.ConfigManager.CompAdjustEffective;
+            bool server = cfg != null && IsServer;
+            _skaters = server && cfg.StickImmovableSkaters;
+            _goalies = server && cfg.StickImmovableGoalies;
+            _pads = server && cfg.StickImmovableGoaliePads;
+            if (!_skaters && !_goalies && !_pads) return;
 
             // Safety net for anything that spawned before the server role was known or
             // before the plugin was enabled. Two dictionary lookups once registered.
             if (!_bySticks.ContainsKey(stick.GetInstanceID())) RegisterStick(stick);
 
             PlayerBody body = stick.PlayerBody;
-            if (body != null && !_byBodies.ContainsKey(body.GetInstanceID())) RegisterBody(body);
+            if (body == null) return;
+            if (!_byBodies.TryGetValue(body.GetInstanceID(), out BodyInfo info))
+            {
+                RegisterBody(body);
+                if (!_byBodies.TryGetValue(body.GetInstanceID(), out info)) return;
+            }
+            info.IsGoalie = IsGoalie(body);
         }
 
         // ── contact modification ────────────────────────────────────────────
@@ -144,16 +192,18 @@ namespace CompetitivePuckTweaks.src
                 Physics.ContactModifyEventCCD -= OnContactModify;
                 _subscribed = false;
             }
-            _active = false;
+            _skaters = _goalies = _pads = false;
             _stickColliders.Clear();
             _bodyColliders.Clear();
+            _padColliders.Clear();
             _bySticks.Clear();
             _byBodies.Clear();
         }
 
         private static void OnContactModify(PhysicsScene scene, NativeArray<ModifiableContactPair> pairs)
         {
-            if (!_active) return;
+            bool skaters = _skaters, goalies = _goalies, pads = _pads;
+            if (!skaters && !goalies && !pads) return;
 
             try
             {
@@ -163,12 +213,27 @@ namespace CompetitivePuckTweaks.src
                     if (pair.contactCount == 0) continue;
 
                     bool firstIsBody;
-                    if (_bodyColliders.Contains(pair.colliderInstanceID) && _stickColliders.Contains(pair.otherColliderInstanceID))
+                    int bodyCollider;
+                    BodyInfo body;
+                    if (_bodyColliders.TryGetValue(pair.colliderInstanceID, out body) && _stickColliders.Contains(pair.otherColliderInstanceID))
+                    {
                         firstIsBody = true;
-                    else if (_stickColliders.Contains(pair.colliderInstanceID) && _bodyColliders.Contains(pair.otherColliderInstanceID))
+                        bodyCollider = pair.colliderInstanceID;
+                    }
+                    else if (_bodyColliders.TryGetValue(pair.otherColliderInstanceID, out body) && _stickColliders.Contains(pair.colliderInstanceID))
+                    {
                         firstIsBody = false;
+                        bodyCollider = pair.otherColliderInstanceID;
+                    }
                     else
                         continue;
+
+                    // Which switch this contact answers to: the pad one for a pad, else
+                    // the one for the role of the body that was touched.
+                    bool immovable = _padColliders.Contains(bodyCollider) ? pads
+                                   : body.IsGoalie ? goalies
+                                   : skaters;
+                    if (!immovable) continue;
 
                     // Zero on the body's side only. The stick keeps its own mass, so it
                     // is still stopped and deflected by the body exactly as before.

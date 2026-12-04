@@ -184,12 +184,16 @@ namespace CompetitiveAdjustments {
         // skater sticks still collide with the goalie's body.  Server-side physics only,
         // so it is not part of the client sync package.
         public bool DisableGoalieStickBodyCollision = true;
-        // When true, a stick cannot push or turn another player's body, goalie leg pads
-        // included: to the stick the body is a wall. See src/StickOnBodyImmovable.cs.
-        // False is vanilla, where a stick moves whatever body it touches by their mass
-        // ratio. Sticks only touch bodies at all while StickBodyCollision is on, so
-        // that is when this matters.  Server-side physics only, not synced to clients.
-        public bool StickBodyImmovable = false;
+        // What a stick cannot push or turn: to the stick, that part of another player is
+        // a wall. See src/StickOnBodyImmovable.cs. One switch each for a skater's body,
+        // a goalie's body (leg pads excluded) and a goalie's leg pads. They do not
+        // overlap, so turn on both goalie switches for the whole goalie. False is
+        // vanilla, where a stick moves whatever it touches by their mass ratio. Sticks
+        // only touch bodies at all while StickBodyCollision is on, so that is when
+        // these matter.  Server-side physics only, not synced to clients.
+        public bool StickImmovableSkaters = false;
+        public bool StickImmovableGoalies = false;
+        public bool StickImmovableGoaliePads = false;
 
         // --- Ball Mode ---
         public bool BallMode = false;
@@ -597,7 +601,9 @@ namespace CompetitiveAdjustments {
             HighStickingEnabled = false,
             SlashDisabled = false,
             StickBodyCollision = false,
-            StickBodyImmovable = false,
+            StickImmovableSkaters = false,
+            StickImmovableGoalies = false,
+            StickImmovableGoaliePads = false,
             BallMode = false,
         };
 
@@ -1151,7 +1157,7 @@ namespace CompetitiveAdjustments {
                 // v22: end-zone glass ramp.
                 || !clean.Contains("\"EndGlassExtraHeight\"")
                 // v25: sticks cannot move bodies.
-                || !clean.Contains("\"StickBodyImmovable\"");
+                || !clean.Contains("\"StickImmovableGoaliePads\"");
         }
 
         // Read the integer ConfigVersion, or -1 if absent/unparseable.  Parsing
