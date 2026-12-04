@@ -182,12 +182,17 @@ namespace DashFallMod.Client
             // disabled, so the next server (vanilla or not) was shown with the previous
             // one's feature flags, its config in the SERVER tab and the editor unlocked.
             PoncePuck.Keybinds.ServerBridge.ResetClientFeatures();
-            // The puck the last server asked for, which every puck spawn applies.
-            CompetitiveCompanion.PluginCore.ResetPuckScale();
-            // On a client the CompTweaks section is only a mirror of the server's, and the
-            // pad offset and body flags in it are drawn from. A host's is its real config
-            // and is left alone.
-            if (!isHost) CompetitiveCompanion.PluginCore.ResetCompTweaksMirror();
+            // The rest is for a client that was NOT the host. A host's own next session
+            // starts from the same config, and its server half reads these same values
+            // when it spawns pucks, before the first sync of that session has come round.
+            if (!isHost)
+            {
+                // The puck the last server asked for, which every puck spawn applies.
+                CompetitiveCompanion.PluginCore.ResetPuckScale();
+                // On a client the CompTweaks section is only a mirror of the server's, and
+                // the pad offset and body flags in it are drawn from.
+                CompetitiveCompanion.PluginCore.ResetCompTweaksMirror();
+            }
             // The next server may be vanilla or predate the pad scale message, and either
             // way sends nothing to undo this one's pads.
             try { GoaliePadScale.ResetSynced(); } catch (Exception e) { ConfigManager.Dbg("GoaliePadScale.ResetSynced failed: " + e.Message); }
