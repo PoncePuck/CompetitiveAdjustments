@@ -1,21 +1,20 @@
 // File: StickOnBodyImmovable.cs
 // A stick cannot move another player's body, leg pads included.
 //
-// With StickBodyCollision on, sticks collide with bodies. The body mass is raised to
-// float.MaxValue for that (StickOnBodyCollisions), which stops a stick PUSHING a body
-// but does not reliably stop it TURNING one. Rotation is resisted by the inertia
-// tensor, not by the mass, and the automatic tensor Unity derives from a mass that
-// large overflows, so what the solver ends up with is not "infinite". A hit that lands
-// close to the body's spin axis has almost no lever arm, so skaters looked fixed. A
-// goalie's leg pads are colliders on the goalie's own rigidbody that sit far out to
-// the side, so the same hit on a pad is a long lever and the goalie turns.
+// With StickBodyCollision on, sticks collide with bodies, and a body must not be moved
+// by one. Raising the body's mass does not do it: that was tried (float.MaxValue), and
+// it stops a stick PUSHING a body but not TURNING one. Rotation is resisted by the
+// inertia tensor, not by the mass, and the automatic tensor Unity derives from a mass
+// that large overflows. A hit close to the body's spin axis has almost no lever arm, so
+// skaters looked fixed, but a goalie's leg pads are colliders on the goalie's own
+// rigidbody that sit far out to the side, and a hit there turned the goalie. A huge
+// mass also changes every other collision the body is in.
 //
-// This closes it at the contact instead: for every stick-on-body contact the body's
+// So it is done at the contact instead: for every stick-on-body contact the body's
 // inverse mass and inverse inertia are scaled to zero, for that contact only. To the
-// stick the body is a wall. It cannot be pushed or turned, whatever its mass and
-// inertia are and wherever on it (torso, head, pad) the stick lands. Everything else
-// that moves the body (skating, checks, the puck, the player's own stick feedback) is
-// untouched.
+// stick the body is a wall. It cannot be pushed or turned, wherever on it (torso, head,
+// pad) the stick lands. The body keeps its vanilla mass, so everything else that moves
+// it (skating, checks, the puck, the player's own stick feedback) is untouched.
 //
 // Server only, like Slash: body and stick physics are simulated on the server.
 
