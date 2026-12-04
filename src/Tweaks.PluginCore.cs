@@ -141,6 +141,7 @@ namespace CompetitivePuckTweaks.src {
             try {
                 _harmony.UnpatchSelf();
                 Slash.Unsubscribe();
+                StickOnBodyImmovable.Unsubscribe();
                 if (_physicsListenersLoaded) {
                     utilObj.UnloadListeners();
                     _physicsListenersLoaded = false;

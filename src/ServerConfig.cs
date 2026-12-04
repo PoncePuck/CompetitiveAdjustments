@@ -184,6 +184,17 @@ namespace CompetitiveAdjustments {
         // skater sticks still collide with the goalie's body.  Server-side physics only,
         // so it is not part of the client sync package.
         public bool DisableGoalieStickBodyCollision = true;
+        // What a stick cannot push or turn: to the stick, that part of another player is
+        // a wall. See src/StickOnBodyImmovable.cs. One switch each for a skater's body,
+        // a goalie's body (leg pads excluded) and a goalie's leg pads. They do not
+        // overlap, so turn on both goalie switches for the whole goalie. False is
+        // vanilla, where a stick moves whatever it touches by their mass ratio.
+        //
+        // Sticks only touch bodies at all while StickBodyCollision is on, so these do
+        // nothing without it.  Server-side physics only, not synced.
+        public bool StickImmovableSkaters = false;
+        public bool StickImmovableGoalies = false;
+        public bool StickImmovableGoaliePads = false;
 
         // --- Ball Mode ---
         public bool BallMode = false;
@@ -509,7 +520,7 @@ namespace CompetitiveAdjustments {
         // Single source of truth for the config schema version.  Bump this
         // whenever fields are added or removed so existing files are migrated
         // (merged onto the current defaults) on the next load.
-        public const int CURRENT_VERSION = 24;
+        public const int CURRENT_VERSION = 25;
         public int ConfigVersion = CURRENT_VERSION;
         // Top-level section enables.  Each gates a whole feature category so
         // a user who only wants one category can disable the others without
@@ -591,6 +602,9 @@ namespace CompetitiveAdjustments {
             HighStickingEnabled = false,
             SlashDisabled = false,
             StickBodyCollision = false,
+            StickImmovableSkaters = false,
+            StickImmovableGoalies = false,
+            StickImmovableGoaliePads = false,
             BallMode = false,
         };
 
@@ -1142,7 +1156,9 @@ namespace CompetitiveAdjustments {
                 // v21: Slash.
                 || !clean.Contains("\"SlashDisabled\"")
                 // v22: end-zone glass ramp.
-                || !clean.Contains("\"EndGlassExtraHeight\"");
+                || !clean.Contains("\"EndGlassExtraHeight\"")
+                // v25: sticks cannot move bodies.
+                || !clean.Contains("\"StickImmovableGoaliePads\"");
         }
 
         // Read the integer ConfigVersion, or -1 if absent/unparseable.  Parsing

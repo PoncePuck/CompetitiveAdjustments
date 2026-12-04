@@ -232,17 +232,6 @@ namespace CompetitivePuckTweaks.src {
             }
         }
 
-        [HarmonyPatch(typeof(PlayerBodyV2), "OnNetworkPostSpawn")]
-        public class PlayerBodyV2_OnNetworkPostSpawn_Patch {
-            [HarmonyPostfix]
-            public static void Postfix(PlayerBodyV2 __instance) {
-                if (_disablePatch)
-                    return;
-
-                __instance.Rigidbody.mass = float.MaxValue;
-            }
-        }
-
         [HarmonyPatch(typeof(PlayerBodyV2), "Server_OnCollisionDeferred")]
         public class PlayerBodyV2_Server_OnCollisionDeferred_Patch {
             [HarmonyPrefix]
