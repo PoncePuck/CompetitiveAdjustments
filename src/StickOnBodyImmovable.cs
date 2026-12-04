@@ -19,10 +19,15 @@
 // A stick reaches a body a second way, with no contact between the two at all. The game
 // turns a player's body against the spin of their own stick (Stick.
 // Server_ApplyFeedbackForces), which is how swinging your stick turns you. It does not
-// ask why the stick is spinning, so knocking someone's stick turns their body too. A
-// goalie holds the stick right in front of the pads, so a swing at the pads usually
-// lands on it. That feedback is therefore dropped for a moment after a stick has been
-// struck by another player's stick.
+// ask why the stick is spinning, so anything another player does to someone's stick
+// turns their body too, and it is a pure turn with no push in it:
+//   - knocking it with a stick. A goalie holds the stick right in front of the pads, so
+//     a swing at the pads usually lands on it.
+//   - skating into it. At the range where one player's stick reaches another's body,
+//     the other player's stick is usually jammed against the first one's body, and
+//     with that body now a wall the stick is bent all the way round.
+// That feedback is therefore dropped for a moment after a stick has touched another
+// player's stick or body.
 //
 // Three switches, one per thing a stick can land on, all off by default:
 //   StickImmovableSkaters     a skater's body
@@ -46,15 +51,21 @@ namespace CompetitivePuckTweaks.src
 {
     public static class StickOnBodyImmovable
     {
-        // How long a stick's feedback to its owner stays off after another stick struck
-        // it. It has to outlast the knock AND the stick swinging back to where its owner
-        // holds it: feedback follows the stick's spin, so cutting only the knock would
-        // leave the return swing turning the body the other way.
+        // How long a stick's feedback to its owner stays off after it touched another
+        // player's stick or body. It has to outlast the knock AND the stick swinging
+        // back to where its owner holds it: feedback follows the stick's spin, so
+        // cutting only the knock would leave the return swing turning the body the
+        // other way.
         private const float ClashFeedbackPause = 0.25f;
 
         private sealed class StickInfo
         {
             public int RigidbodyId;
+
+            // Rigidbody of the body this stick belongs to, refreshed every tick. A
+            // stick against its owner's own body is not another player's doing.
+            public volatile int OwnerBodyId;
+
             public volatile float LastClashTime = -10f;
         }
 
@@ -92,6 +103,11 @@ namespace CompetitivePuckTweaks.src
         private static volatile float _now;
 
         private static bool _subscribed;
+
+        // Debug only (EnableDebugLogs): what the rule did over the last second, so a
+        // body that still moves can be told apart from a rule that never fired.
+        private static int _dbgZeroed, _dbgLeft, _dbgStickOnStick, _dbgStickOnOther, _dbgFeedbackDropped;
+        private static float _dbgNextLog;
 
         private static bool IsServer => NetworkManager.Singleton != null && NetworkManager.Singleton.IsServer;
 
@@ -190,19 +206,44 @@ namespace CompetitivePuckTweaks.src
             // before the plugin was enabled. Two dictionary lookups once registered.
             if (!_bySticks.ContainsKey(stick.GetInstanceID())) RegisterStick(stick);
 
+            if (!_bySticks.TryGetValue(stick.GetInstanceID(), out StickInfo stickInfo)) return;
+
             PlayerBody body = stick.PlayerBody;
-            if (body == null) return;
+            if (body == null)
+            {
+                stickInfo.OwnerBodyId = 0;
+                return;
+            }
             if (!_byBodies.TryGetValue(body.GetInstanceID(), out BodyInfo info))
             {
                 RegisterBody(body);
                 if (!_byBodies.TryGetValue(body.GetInstanceID(), out info)) return;
             }
             info.IsGoalie = IsGoalie(body.Player);
+            stickInfo.OwnerBodyId = info.RigidbodyId;
+
+            LogCounters();
+        }
+
+        private static void LogCounters()
+        {
+            if (_now < _dbgNextLog) return;
+            _dbgNextLog = _now + 1f;
+
+            int zeroed = System.Threading.Interlocked.Exchange(ref _dbgZeroed, 0);
+            int left = System.Threading.Interlocked.Exchange(ref _dbgLeft, 0);
+            int stickOnStick = System.Threading.Interlocked.Exchange(ref _dbgStickOnStick, 0);
+            int stickOnOther = System.Threading.Interlocked.Exchange(ref _dbgStickOnOther, 0);
+            int dropped = System.Threading.Interlocked.Exchange(ref _dbgFeedbackDropped, 0);
+            if (zeroed + left + stickOnStick + stickOnOther + dropped == 0) return;
+
+            PluginCore.Dbg($"[StickImmovable] last 1s: stick-on-body contacts made immovable={zeroed}, left vanilla (switch off)={left}, " +
+                           $"stick-on-stick={stickOnStick}, stick on another player's body={stickOnOther}, feedback ticks dropped={dropped}");
         }
 
         /// <summary>
         /// True while this stick's feedback to its owner's body should be dropped: it
-        /// was struck by another player's stick a moment ago, and the owner's role is
+        /// touched another player's stick or body a moment ago, and the owner's role is
         /// one a stick is not allowed to move.
         /// </summary>
         internal static bool DropFeedback(Stick stick)
@@ -212,7 +253,9 @@ namespace CompetitivePuckTweaks.src
             if (!_bySticks.TryGetValue(stick.GetInstanceID(), out StickInfo info)) return false;
             if (Time.fixedTime - info.LastClashTime > ClashFeedbackPause) return false;
 
-            return IsGoalie(stick.Player) ? (goalies || pads) : skaters;
+            bool drop = IsGoalie(stick.Player) ? (goalies || pads) : skaters;
+            if (drop) _dbgFeedbackDropped++;
+            return drop;
         }
 
         // ── contact modification ────────────────────────────────────────────
@@ -267,6 +310,7 @@ namespace CompetitivePuckTweaks.src
                         {
                             firstStick.LastClashTime = now;
                             secondStick.LastClashTime = now;
+                            System.Threading.Interlocked.Increment(ref _dbgStickOnStick);
                         }
                         continue;
                     }
@@ -276,12 +320,27 @@ namespace CompetitivePuckTweaks.src
                     if (!_playerBodies.TryGetValue(firstIsBody ? first : second, out BodyInfo body)) continue;
                     int bodyCollider = firstIsBody ? pair.colliderInstanceID : pair.otherColliderInstanceID;
 
+                    // The stick is against somebody else's body: whatever that does to
+                    // the stick must not turn the stick's owner. Noted whichever way the
+                    // touched body's own switch is set; DropFeedback checks the owner's.
+                    StickInfo stick = firstIsBody ? secondStick : firstStick;
+                    if (stick.OwnerBodyId != body.RigidbodyId)
+                    {
+                        stick.LastClashTime = now;
+                        System.Threading.Interlocked.Increment(ref _dbgStickOnOther);
+                    }
+
                     // Which switch this contact answers to: the pad one for a pad, else
                     // the one for the role of the body that was touched.
                     bool immovable = _padColliders.Contains(bodyCollider) ? pads
                                    : body.IsGoalie ? goalies
                                    : skaters;
-                    if (!immovable) continue;
+                    if (!immovable)
+                    {
+                        System.Threading.Interlocked.Increment(ref _dbgLeft);
+                        continue;
+                    }
+                    System.Threading.Interlocked.Increment(ref _dbgZeroed);
 
                     // Zero on the body's side only. The stick keeps its own mass, so it
                     // is still stopped and deflected by the body exactly as before.
