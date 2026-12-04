@@ -140,7 +140,17 @@ namespace DashFallMod.Client
             if (root == null) return;
 
             _dfBackdrop = DashFallTheme.MakeBackdrop();
-            _dfBackdrop.RegisterCallback<UITK.PointerUpEvent>(_ => CloseDashFallPanel());
+            // Commits first, like every other way of closing the panel. A click outside it
+            // used to only hide it: a key rebound in that session was neither written nor
+            // put into the dispatch tables, so it did not work, and the next reload of the
+            // keybind files replaced it with what was still on disk. While a rebind is
+            // listening the click cancels that instead (CloseDashFallPanel does), and
+            // nothing is closed, so nothing is saved.
+            _dfBackdrop.RegisterCallback<UITK.PointerUpEvent>(_ =>
+            {
+                if (!_isCapturing && IsDashFallPanelOpen) SavePanelEdits();
+                CloseDashFallPanel();
+            });
 
             // MakePanelRoot registers the inside-click StopPropagation itself, so a click on a row
             // cannot reach the backdrop's close handler.
@@ -257,10 +267,7 @@ namespace DashFallMod.Client
 
             var closeBtn = new UITK.Button(() =>
             {
-                DashFallConfigLoader.SaveSkaterConfig(_skater);
-                DashFallConfigLoader.SaveGoalieConfig(_goalie);
-                RebuildLookups();
-                ResetInputActions();
+                SavePanelEdits();
                 CloseDashFallPanel();
             }) { text = "Close" };
             DashFallTheme.StyleFooterButton(closeBtn);
@@ -320,7 +327,7 @@ namespace DashFallMod.Client
             {
                 if (goalie) clientConfig.FreeBladeSpinLockEnabledGoalie = val;
                 else        clientConfig.FreeBladeSpinLockEnabledSkater = val;
-                DashFallConfigLoader.SaveClientConfig(clientConfig);
+                DashFallConfigLoader.SaveClientConfigSoon(clientConfig);
             }));
 
             // One row, two draggers. Two independent float rows let the user push MIN above
@@ -335,7 +342,7 @@ namespace DashFallMod.Client
                 {
                     if (goalie) { clientConfig.FreeBladeSpinMinGoalie = lo; clientConfig.FreeBladeSpinMaxGoalie = hi; }
                     else        { clientConfig.FreeBladeSpinMinSkater = lo; clientConfig.FreeBladeSpinMaxSkater = hi; }
-                    DashFallConfigLoader.SaveClientConfig(clientConfig);
+                    DashFallConfigLoader.SaveClientConfigSoon(clientConfig);
                 }));
         }
 
@@ -859,19 +866,19 @@ namespace DashFallMod.Client
             trail.Add(MakeToggleRow("SPRINT SHOULDER TRAIL", "Show white shoulder trails while sprinting", clientConfig.EnableSprintShoulderTrail, (val) =>
             {
                 clientConfig.EnableSprintShoulderTrail = val;
-                DashFallConfigLoader.SaveClientConfig(clientConfig);
+                DashFallConfigLoader.SaveClientConfigSoon(clientConfig);
             }));
 
             trail.Add(MakeFloatRow("TRAIL TIME", "Seconds the trail persists", clientConfig.SprintShoulderTrailTime, 0.05f, 3f, (val) =>
             {
                 clientConfig.SprintShoulderTrailTime = val;
-                DashFallConfigLoader.SaveClientConfig(clientConfig);
+                DashFallConfigLoader.SaveClientConfigSoon(clientConfig);
             }));
 
             trail.Add(MakeFloatRow("TRAIL WIDTH", "Trail width in meters", clientConfig.SprintShoulderTrailWidth, 0.01f, 0.5f, (val) =>
             {
                 clientConfig.SprintShoulderTrailWidth = val;
-                DashFallConfigLoader.SaveClientConfig(clientConfig);
+                DashFallConfigLoader.SaveClientConfigSoon(clientConfig);
             }));
 
             // Colour and opacity are one choice, so they are one control: the swatch shows
@@ -884,7 +891,7 @@ namespace DashFallMod.Client
                 {
                     clientConfig.SprintShoulderTrailStartColorHex = hex;
                     clientConfig.SprintShoulderTrailStartAlpha = alpha;
-                    DashFallConfigLoader.SaveClientConfig(clientConfig);
+                    DashFallConfigLoader.SaveClientConfigSoon(clientConfig);
                 }));
 
             trail.Add(MakeColorPickerRow(
@@ -894,7 +901,7 @@ namespace DashFallMod.Client
                 {
                     clientConfig.SprintShoulderTrailEndColorHex = hex;
                     clientConfig.SprintShoulderTrailEndAlpha = alpha;
-                    DashFallConfigLoader.SaveClientConfig(clientConfig);
+                    DashFallConfigLoader.SaveClientConfigSoon(clientConfig);
                 }));
 
             // Debug block at the bottom. CLIENT DEBUG LOG is the gate and is always visible;
@@ -918,7 +925,7 @@ namespace DashFallMod.Client
                     CompetitivePuckTweaks.src.ClientClipBrushes.ApplyPlayer(false);
                 }
 
-                DashFallConfigLoader.SaveClientConfig(clientConfig);
+                DashFallConfigLoader.SaveClientConfigSoon(clientConfig);
                 // MakeToggleRow already calls RefreshActionsUI, which rebuilds this list
                 // against the new flag, so the rows below appear or disappear immediately.
             }));
@@ -928,14 +935,14 @@ namespace DashFallMod.Client
                 debug.Add(MakeToggleRow("SHOW ARENA CLIP BRUSHES", "Visualise arena/board collider geometry (debug)", clientConfig.ShowArenaClipBrushes, (val) =>
                 {
                     clientConfig.ShowArenaClipBrushes = val;
-                    DashFallConfigLoader.SaveClientConfig(clientConfig);
+                    DashFallConfigLoader.SaveClientConfigSoon(clientConfig);
                     CompetitivePuckTweaks.src.ClientClipBrushes.ApplyArena(val);
                 }));
 
                 debug.Add(MakeToggleRow("SHOW PLAYER CLIP BRUSHES", "Visualise player body collider geometry (debug)", clientConfig.ShowPlayerClipBrushes, (val) =>
                 {
                     clientConfig.ShowPlayerClipBrushes = val;
-                    DashFallConfigLoader.SaveClientConfig(clientConfig);
+                    DashFallConfigLoader.SaveClientConfigSoon(clientConfig);
                     CompetitivePuckTweaks.src.ClientClipBrushes.ApplyPlayer(val);
                 }));
 
@@ -1589,12 +1596,12 @@ namespace DashFallMod.Client
 
             if (_panelVisible)
             {
-                // Same commit sequence the CLOSE button and the ESC path use, so a panel closed
-                // with F4 cannot silently drop edited keybinds.
-                DashFallConfigLoader.SaveSkaterConfig(_skater);
-                DashFallConfigLoader.SaveGoalieConfig(_goalie);
-                RebuildLookups();
-                ResetInputActions();
+                // The same commit the CLOSE button, the ESC path and a click outside the panel
+                // use, so a panel closed with F4 cannot silently drop edited keybinds. It is
+                // the one method now rather than a copy of its first four lines: the copies
+                // left out RememberKeybindFileTimes, so the file watcher took this mod's own
+                // save for an outside edit and reloaded the files it had just written.
+                SavePanelEdits();
                 FullCloseDashFallPanel();
             }
             else
@@ -1668,6 +1675,10 @@ namespace DashFallMod.Client
             // that the first one already consumed.
             if (!_panelVisible) return;
             _panelVisible = false;
+
+            // A setting changed in the last moments before the close is still waiting to
+            // be written; see DashFallConfigLoader.SaveClientConfigSoon.
+            DashFallConfigLoader.FlushClientConfig(force: true);
 
             // Hand the mouse-required flag back to the game and let it drive the cursor. When the
             // recompute lands, SetMouseVisibility has already set the cursor to match whatever the

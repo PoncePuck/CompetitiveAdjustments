@@ -399,10 +399,19 @@ namespace DashFallMod.Client
                 }
             }
             catch (Exception e) { ConfigManager.Dbg("OnDisable failed: " + e.Message); }
+
+            // Update stops with the component, and it is what writes a deferred save.
+            DashFallConfigLoader.FlushClientConfig(force: true);
+        }
+
+        void OnApplicationQuit()
+        {
+            DashFallConfigLoader.FlushClientConfig(force: true);
         }
 
         void OnDestroy()
         {
+            DashFallConfigLoader.FlushClientConfig(force: true);
             StopKeybindWatcher();
             try
             {
@@ -454,6 +463,9 @@ namespace DashFallMod.Client
                 TryBindClientStopped(nm);
 
                 ApplyWatchedKeybindWrite();
+
+                // Writes a settings change once the panel has stopped changing it.
+                DashFallConfigLoader.FlushClientConfig();
 
                 // Re-apply the minimap if the vanilla minimap-size slider changed while arena
                 // tweaks are active. No vanilla settings-changed event exists to hook, so we
@@ -707,7 +719,7 @@ namespace DashFallMod.Client
 
             // One save is several events, and the first arrives before the writer is done.
             // Wait until they have stopped for half a second: a half-written file fails to
-            // parse, and the loader replaces a file it cannot parse with defaults.
+            // parse, and the binds would drop to the defaults until the next write.
             if (System.Diagnostics.Stopwatch.GetTimestamp() - writeAt < KeybindSettleTicks) return;
 
             // The panel holds unsaved edits and writes both files when it closes.
