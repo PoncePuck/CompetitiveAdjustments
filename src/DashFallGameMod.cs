@@ -368,9 +368,11 @@ public sealed class DashFallGameMod
     
     private static Player FindPlayerByClientId(ulong clientId)
     {
-        foreach (var pi in UnityEngine.Object.FindObjectsByType<PlayerInput>(UnityEngine.FindObjectsSortMode.None))
-            if (pi != null && pi.Player != null && pi.Player.OwnerClientId == clientId) return pi.Player;
-        return null;
+        // The game's own lookup, over its list of non-replay players. This was a scan of
+        // every PlayerInput in the scene, replay players' included, on the server, for
+        // every key a client pressed.
+        var pm = PlayerManager.Instance;
+        return pm != null ? pm.GetPlayerByClientId(clientId) : null;
     }
 }
 // ServerBridge is now in DashFall.ServerBridge.cs

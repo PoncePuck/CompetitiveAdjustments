@@ -1,11 +1,29 @@
 ﻿using HarmonyLib;
 using System;
+using System.Collections.Generic;
 using System.Reflection;
 using UnityEngine;
 
 namespace CompetitivePuckTweaks.src {
     public class StaminaPatch {
-        private static readonly LockDictionary<ulong, int> _frames = new LockDictionary<ulong, int>();
+        /// <summary>What the per-tick patch keeps for one body.</summary>
+        private sealed class SprintState {
+            public int Frame;
+            // Which prefab the body is. Asked once per body: the answer is in the object's
+            // name, and reading a Unity object's name allocates a string every time.
+            public bool IsGoalie;
+        }
+
+        // Keyed by the body's instance id, not its NetworkObjectId: Netcode hands those out
+        // again after a despawn, and the record now says which prefab the body is. Entries
+        // are removed when the body despawns (and all of them at GameOver, as before), so
+        // this no longer grows across faceoffs on a server that never reaches GameOver.
+        // A plain dictionary: every caller is on the main thread.
+        private static readonly Dictionary<int, SprintState> _states = new Dictionary<int, SprintState>();
+
+        // Goalie and attacker ship as separate prefabs, told apart by name.
+        private static bool IsGoaliePrefab(PlayerBody body) =>
+            body.name.IndexOf("goalie", StringComparison.OrdinalIgnoreCase) >= 0;
 
         [HarmonyPatch(typeof(PlayerBody), nameof(PlayerBody.OnNetworkSpawn))]
         public static class PlayerBody_OnNetworkSpawn_Patch {
@@ -25,7 +43,7 @@ namespace CompetitivePuckTweaks.src {
                 // Goalie and attacker ship as separate prefabs with their own [SerializeField]
                 // stamina values. Overwriting them on goalies forces them to skater values
                 // (notably dashStaminaDrain), which makes goalie dashes cost less than base game.
-                if (__instance.name.ToLower().Contains("goalie")) {
+                if (IsGoaliePrefab(__instance)) {
                     staminaRegenerationRateField?.SetValue(__instance, CompetitiveAdjustments.ConfigManager.CompTweaksEffective.GoalieStaminaRegenerationRate);
                     sprintStaminaDrainRateField?.SetValue(__instance, CompetitiveAdjustments.ConfigManager.CompTweaksEffective.GoalieSprintStaminaDrainRate);
                     jumpStaminaDrainField?.SetValue(__instance, CompetitiveAdjustments.ConfigManager.CompTweaksEffective.GoalieJumpStaminaDrain);
@@ -53,26 +71,32 @@ namespace CompetitivePuckTweaks.src {
                 if (CompetitiveAdjustments.ConfigManager.Config == null)
                     return true;
 
-                if (!_frames.TryGetValue(__instance.NetworkObjectId, out int frame)) {
-                    frame = 0;
-                    _frames.Add(__instance.NetworkObjectId, frame);
+                int id = __instance.GetInstanceID();
+                if (!_states.TryGetValue(id, out SprintState state)) {
+                    state = new SprintState { IsGoalie = IsGoaliePrefab(__instance) };
+                    _states.Add(id, state);
                 }
 
                 if (__instance.IsSprinting.Value) {
-                    frame++;
-                    if (frame % 2 == 0) {
-                        if (__instance.name.ToLower().Contains("goalie"))
-                            __instance.Stamina.Value += Time.fixedDeltaTime * CompetitiveAdjustments.ConfigManager.CompTweaksEffective.GoalieSprintStaminaDrainRateOffset * 2;
-                        else
-                            __instance.Stamina.Value += Time.fixedDeltaTime * CompetitiveAdjustments.ConfigManager.CompTweaksEffective.SprintStaminaDrainRateOffset * 2;
+                    state.Frame++;
+                    if (state.Frame % 2 == 0) {
+                        var tweaks = CompetitiveAdjustments.ConfigManager.CompTweaksEffective;
+                        float offset = state.IsGoalie ? tweaks.GoalieSprintStaminaDrainRateOffset : tweaks.SprintStaminaDrainRateOffset;
+                        __instance.Stamina.Value += Time.fixedDeltaTime * offset * 2;
                     }
                 }
                 else
-                    frame = 0;
-
-                _frames[__instance.NetworkObjectId] = frame;
+                    state.Frame = 0;
 
                 return true;
+            }
+        }
+
+        [HarmonyPatch(typeof(PlayerBody), nameof(PlayerBody.OnNetworkDespawn))]
+        public static class PlayerBody_OnNetworkDespawn_Patch {
+            [HarmonyPrefix]
+            public static void Prefix(PlayerBody __instance) {
+                if (__instance != null) _states.Remove(__instance.GetInstanceID());
             }
         }
 
@@ -83,7 +107,7 @@ namespace CompetitivePuckTweaks.src {
             [HarmonyPostfix]
             public static void Postfix(GamePhase? phase, int? tick, int? period, int? blueScore, int? redScore, bool? isOvertime) {
                 if (phase == GamePhase.GameOver)
-                    _frames.Clear();
+                    _states.Clear();
             }
         }
     }

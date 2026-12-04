@@ -43,11 +43,13 @@ namespace CompetitivePuckTweaks.src
 
             if (body.IsSliding.Value) return true;
 
-            var mesh = body.PlayerMesh;
-            if (mesh == null) return false;
-
-            foreach (var pad in mesh.GetComponentsInChildren<PlayerLegPad>())
+            // The pad list GoalieDashExtend already keeps per body. This used to be a
+            // GetComponentsInChildren, so a fresh array, on every physics tick for every
+            // goalie who was not sliding.
+            var pads = DashFallMod.GoalieDashExtend.GetLegPads(body);
+            for (int i = 0; i < pads.Count; i++)
             {
+                PlayerLegPad pad = pads[i].pad;
                 if (pad == null) continue;
                 if (pad.State == PlayerLegPadState.Butterfly || pad.State == PlayerLegPadState.ButterflyExtended)
                     return true;
@@ -135,6 +137,21 @@ namespace CompetitivePuckTweaks.src
     {
         // Enable debug logging for adjustments (may be chatty)
         public static bool DebugLogging = false;
+
+        // StickPositioner's private fields, resolved once. They were looked up by name
+        // (GetField, then GetValue with a box) three times on every call, and this
+        // postfix runs every tick a stick is against the boards.
+        private static readonly AccessTools.FieldRef<StickPositioner, float> _maximumReachRef = TryFieldRef<float>("maximumReach");
+        private static readonly AccessTools.FieldRef<StickPositioner, GameObject> _raycastOriginRef = TryFieldRef<GameObject>("raycastOrigin");
+        private static readonly AccessTools.FieldRef<StickPositioner, float> _softCollisionForceRef = TryFieldRef<float>("softCollisionForce");
+
+        // Null when the field is not there, which the code below already treats as
+        // "use the fallback", exactly as it did for a failed lookup.
+        private static AccessTools.FieldRef<StickPositioner, T> TryFieldRef<T>(string name)
+        {
+            try { return AccessTools.FieldRefAccess<StickPositioner, T>(name); }
+            catch { return null; }
+        }
         
         [HarmonyPostfix]
         public static void Postfix(StickPositioner __instance, RaycastHit hit, Vector3 hitPosition)
@@ -160,35 +177,9 @@ namespace CompetitivePuckTweaks.src
                 float maximumReach = 0f;
                 GameObject raycastOrigin = null;
                 float softCollisionForce = PluginCore.config.JohnBoardBounceDefaultForce;
-                try
-                {
-                    var t = __instance.GetType();
-
-                    var fi = t.GetField("maximumReach", BindingFlags.Instance | BindingFlags.NonPublic);
-                    if (fi != null) maximumReach = (float)fi.GetValue(__instance);
-                    else
-                    {
-                        var pi = t.GetProperty("maximumReach", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
-                        if (pi != null) maximumReach = (float)pi.GetValue(__instance);
-                    }
-
-                    var fi2 = t.GetField("raycastOrigin", BindingFlags.Instance | BindingFlags.NonPublic);
-                    if (fi2 != null) raycastOrigin = (GameObject)fi2.GetValue(__instance);
-                    else
-                    {
-                        var pi2 = t.GetProperty("raycastOrigin", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
-                        if (pi2 != null) raycastOrigin = (GameObject)pi2.GetValue(__instance);
-                    }
-
-                    var fi3 = t.GetField("softCollisionForce", BindingFlags.Instance | BindingFlags.NonPublic);
-                    if (fi3 != null) softCollisionForce = (float)fi3.GetValue(__instance);
-                    else
-                    {
-                        var pi3 = t.GetProperty("softCollisionForce", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
-                        if (pi3 != null) softCollisionForce = (float)pi3.GetValue(__instance);
-                    }
-                }
-                catch { }
+                if (_maximumReachRef != null) maximumReach = _maximumReachRef(__instance);
+                if (_raycastOriginRef != null) raycastOrigin = _raycastOriginRef(__instance);
+                if (_softCollisionForceRef != null) softCollisionForce = _softCollisionForceRef(__instance);
 
                 // If maximumReach wasn't found via reflection, fall back to an estimate using hit.distance
                 float d = maximumReach - hit.distance;

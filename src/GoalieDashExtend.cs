@@ -78,8 +78,10 @@ namespace DashFallMod
         private static Dictionary<int, Vector3> _lastSetPosition = new Dictionary<int, Vector3>();
         
         // Reflection to access private fields
-        private static FieldInfo _localPositionField;
-        private static FieldInfo _localPositionTweenField;
+        // Typed ref accessors rather than FieldInfo: see LegPadField. _positionsField is
+        // only read when a pad's marker positions are cached, so it stays as it was.
+        private static LegPadField<Vector3> _localPositionField;
+        private static LegPadField<Tween> _localPositionTweenField;
         private static FieldInfo _positionsField;
         
         // Flag set during DashLeft/DashRight execution to distinguish dash extend from Q/E extend
@@ -122,10 +124,8 @@ namespace DashFallMod
         static GoalieDashExtend()
         {
             // Cache reflection fields
-            _localPositionField = typeof(PlayerLegPad).GetField("localPosition", 
-                BindingFlags.NonPublic | BindingFlags.Instance);
-            _localPositionTweenField = typeof(PlayerLegPad).GetField("localPositionTween",
-                BindingFlags.NonPublic | BindingFlags.Instance);
+            _localPositionField = LegPadField<Vector3>.Find("localPosition");
+            _localPositionTweenField = LegPadField<Tween>.Find("localPositionTween");
             _positionsField = typeof(PlayerLegPad).GetField("positions",
                 BindingFlags.NonPublic | BindingFlags.Instance);
         }
@@ -308,7 +308,7 @@ namespace DashFallMod
         /// <summary>
         /// Get or cache the leg pads for a body
         /// </summary>
-        private static List<(PlayerLegPad pad, bool isLeft)> GetLegPads(PlayerBodyV2 body)
+        internal static List<(PlayerLegPad pad, bool isLeft)> GetLegPads(PlayerBodyV2 body)
         {
             int bodyId = body.GetInstanceID();
             
@@ -384,7 +384,9 @@ namespace DashFallMod
                 // Server-side: explicitly clear client extension targets on stand-up.
                 if (NetworkManager.Singleton != null && NetworkManager.Singleton.IsServer)
                 {
-                    var netObj = body.GetComponent<NetworkObject>();
+                    // The NetworkObject Netcode already holds for this body, not a
+                    // component lookup: this runs every tick for every standing goalie.
+                    var netObj = body.NetworkObject;
                     if (netObj != null)
                         NotifyClientsExtension(netObj.NetworkObjectId, 0f, 0f);
                 }
@@ -446,7 +448,7 @@ namespace DashFallMod
             // NOT raw targets, so clients get the server's already-smoothed values
             if (NetworkManager.Singleton != null && NetworkManager.Singleton.IsServer)
             {
-                var netObj = body.GetComponent<NetworkObject>();
+                var netObj = body.NetworkObject;
                 if (netObj != null)
                 {
                     var legPads = GetLegPads(body);
@@ -662,8 +664,9 @@ namespace DashFallMod
                 
                 // Kill game's DOTween every frame while we have control
                 // The game's tween continuously writes to localPosition and fights our values
-                if (_pendingTweenKill.Remove(padId))
-                    KillGameTween(pad);
+                // (Once. A pending kill used to be honoured and then the unconditional one
+                // ran straight after it, on a tween the first call had just cleared.)
+                _pendingTweenKill.Remove(padId);
                 KillGameTween(pad);
                 
                 if (!_legPositions.TryGetValue(padId, out var positions))
@@ -713,7 +716,7 @@ namespace DashFallMod
         {
             if (_localPositionField != null)
             {
-                try { return (Vector3)_localPositionField.GetValue(pad); }
+                try { return _localPositionField.GetValue(pad); }
                 catch { }
             }
             return Vector3.zero;
@@ -841,7 +844,7 @@ namespace DashFallMod
             
             try
             {
-                var tween = _localPositionTweenField.GetValue(legPad) as Tween;
+                var tween = _localPositionTweenField.GetValue(legPad);
                 if (tween != null && tween.IsActive())
                 {
                     tween.Kill(false);
@@ -1137,8 +1140,7 @@ namespace DashFallMod
         }
         
         // Cache the reflection field for the Update prefix
-        private static FieldInfo _updateLocalPositionField = typeof(PlayerLegPad).GetField("localPosition", 
-            BindingFlags.NonPublic | BindingFlags.Instance);
+        private static LegPadField<Vector3> _updateLocalPositionField = LegPadField<Vector3>.Find("localPosition");
         
         /// <summary>
         /// Prefix on PlayerLegPad.Update - re-apply our position AFTER DOTween has run.
