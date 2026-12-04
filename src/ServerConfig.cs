@@ -190,13 +190,8 @@ namespace CompetitiveAdjustments {
         // overlap, so turn on both goalie switches for the whole goalie. False is
         // vanilla, where a stick moves whatever it touches by their mass ratio.
         //
-        // A player covered by one of these is also no longer turned through THEIR OWN
-        // stick: the game turns a body with its own stick's spin, whoever caused it,
-        // and that is paused briefly after their stick touches another player's stick
-        // or body (the skater switch for a skater, either goalie switch for a goalie).
-        //
-        // Sticks only touch bodies at all while StickBodyCollision is on; the stick on
-        // stick part applies either way.  Server-side physics only, not synced.
+        // Sticks only touch bodies at all while StickBodyCollision is on, so these do
+        // nothing without it.  Server-side physics only, not synced.
         public bool StickImmovableSkaters = false;
         public bool StickImmovableGoalies = false;
         public bool StickImmovableGoaliePads = false;
