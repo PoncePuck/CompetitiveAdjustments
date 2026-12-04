@@ -340,6 +340,20 @@ namespace PoncePuck.Keybinds
                 }
                 catch { }
                 _cmm = null;
+
+                // The messaging manager belongs to one session, so this is the end of one,
+                // and everything below is keyed by a client id of that session. Client ids
+                // are handed out again in the next, and these were only ever removed one
+                // client at a time from the disconnect callback, which a server that is
+                // shutting down does not have to raise for whoever is still connected. The
+                // one that matters is _authedClients: a new client that landed on a reused
+                // id started out authorised for the config editor.
+                _declared.Clear();
+                _held.Clear();
+                _authedClients.Clear();
+                _configSetRx.ClearAll();
+                _configReqServedAt.Clear();
+                CompetitiveAdjustments.ClientVersionCheck.ForgetAll();
             }
 
             private static void OnClientLeft(ulong clientId)
@@ -348,6 +362,7 @@ namespace PoncePuck.Keybinds
                 _held.Remove(clientId);
                 _authedClients.Remove(clientId);
                 _configSetRx.Clear(clientId);
+                _configReqServedAt.Remove(clientId);
                 CompetitiveAdjustments.ClientVersionCheck.ForgetClient(clientId);
             }
         }
@@ -754,8 +769,20 @@ namespace PoncePuck.Keybinds
             var players = pm != null ? pm.GetPlayers() : null;
             if (players == null) return;
 
+            var cfg = CompetitiveAdjustments.ConfigManager.Config;
+            if (cfg == null)
+            {
+                CompetitiveAdjustments.ConfigManager.LogWarning("ConfigFull broadcast skipped: live config is null.");
+                return;
+            }
+
+            // Once for everybody. It is the same text for every client, and this used to
+            // serialize and credential-check the whole config again for each of them.
+            string json = cfg.SerializeForWire();
+            if (!CompetitiveAdjustments.AdminAuth.AssertNoCredentials(json)) return; // never leak creds (already logged)
+
             foreach (var player in players)
-                SendConfigFullToClient(player.OwnerClientId);
+                SendStringInParts("PPKB/ConfigFull", player.OwnerClientId, json);
         }
 
         // Client -> server: ask the server to (re)send the full config.  The
@@ -778,12 +805,24 @@ namespace PoncePuck.Keybinds
 
         // Server handler for a client's config request: push the (credential-free)
         // full config back to just that client.
+        // When each client was last answered. A request is one byte and the answer is the
+        // whole config: four ToJson calls and around ten reliable 1 KB messages, with
+        // nothing to stop a client asking as fast as it can send. The client's own retry
+        // is every two seconds, so one answer a second costs a well-behaved client nothing.
+        private static readonly Dictionary<ulong, float> _configReqServedAt = new Dictionary<ulong, float>();
+        private const float ConfigReqCooldownSeconds = 1f;
+
         private static void OnConfigReqMsg(ulong senderId, FastBufferReader reader)
         {
             var nm = NetworkManager.Singleton;
             if (nm == null || !nm.IsServer) return;
             try
             {
+                float now = Time.unscaledTime;
+                if (_configReqServedAt.TryGetValue(senderId, out float servedAt)
+                    && now - servedAt < ConfigReqCooldownSeconds) return;
+                _configReqServedAt[senderId] = now;
+
                 SendConfigFullToClient(senderId);
             }
             catch (Exception e) { Debug.LogError($"[COMPADJUST] OnConfigReqMsg exception: {e}"); }
@@ -869,16 +908,25 @@ namespace PoncePuck.Keybinds
                 reader.ReadValueSafe(out index);
                 reader.ReadValueSafe(out chunk);
 
-                string json = _configSetRx.Feed(senderId, total, index, chunk);
-                if (json == null) return; // awaiting more parts
-
                 // Defense in depth: re-validate authority, never trust the client UI lock.
+                // Before the chunk is kept, not after the last one has arrived: it used to
+                // be the other way round, so a client with no authority could park up to
+                // 255 chunks on the server and leave them there until it disconnected.
+                // Answered on the first chunk only, so a refused edit gets one reply, as
+                // it did, rather than one per chunk.
                 if (!_authedClients.Contains(senderId))
                 {
-                    Debug.LogWarning($"[COMPADJUST] Rejected PPKB/AdminConfigSet from un-authed client {senderId}.");
-                    SendAdminAuthResult(senderId, false, "Not authorized.");
+                    _configSetRx.Clear(senderId);
+                    if (index == 0)
+                    {
+                        Debug.LogWarning($"[COMPADJUST] Rejected PPKB/AdminConfigSet from un-authed client {senderId}.");
+                        SendAdminAuthResult(senderId, false, "Not authorized.");
+                    }
                     return;
                 }
+
+                string json = _configSetRx.Feed(senderId, total, index, chunk);
+                if (json == null) return; // awaiting more parts
 
                 CompetitiveAdjustments.ConfigApplyService.ApplyServerConfigEdit(json);
                 SendAdminAuthResult(senderId, true, "Applied.");
