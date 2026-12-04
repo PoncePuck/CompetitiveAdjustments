@@ -1967,6 +1967,10 @@ namespace DashFallMod.Client
             k == KeyCode.LeftControl || k == KeyCode.RightControl ||
             k == KeyCode.LeftAlt || k == KeyCode.RightAlt;
 
+        // Enum.GetValues builds a new array of every KeyCode, several hundred boxed values,
+        // on each call, and SnapshotChord is called every frame while a rebind is listening.
+        private static readonly KeyCode[] AllKeyCodes = (KeyCode[])Enum.GetValues(typeof(KeyCode));
+
         private KeyChord SnapshotChord()
         {
             var kb = UnityEngine.InputSystem.Keyboard.current;
@@ -1975,7 +1979,7 @@ namespace DashFallMod.Client
             bool alt = (kb?.leftAltKey?.isPressed ?? false) || (kb?.rightAltKey?.isPressed ?? false);
 
             var keys = new List<KeyCode>();
-            foreach (KeyCode k in Enum.GetValues(typeof(KeyCode)))
+            foreach (KeyCode k in AllKeyCodes)
             {
                 if (!IsAllowedKey(k) || IsModifierKey(k)) continue;
                 if (IsKeyDown(k)) keys.Add(k);
