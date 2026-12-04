@@ -184,6 +184,12 @@ namespace CompetitiveAdjustments {
         // skater sticks still collide with the goalie's body.  Server-side physics only,
         // so it is not part of the client sync package.
         public bool DisableGoalieStickBodyCollision = true;
+        // When true, a stick cannot push or turn another player's body, goalie leg pads
+        // included: to the stick the body is a wall. See src/StickOnBodyImmovable.cs.
+        // False is vanilla, where a stick moves whatever body it touches by their mass
+        // ratio. Sticks only touch bodies at all while StickBodyCollision is on, so
+        // that is when this matters.  Server-side physics only, not synced to clients.
+        public bool StickBodyImmovable = false;
 
         // --- Ball Mode ---
         public bool BallMode = false;
@@ -509,7 +515,7 @@ namespace CompetitiveAdjustments {
         // Single source of truth for the config schema version.  Bump this
         // whenever fields are added or removed so existing files are migrated
         // (merged onto the current defaults) on the next load.
-        public const int CURRENT_VERSION = 24;
+        public const int CURRENT_VERSION = 25;
         public int ConfigVersion = CURRENT_VERSION;
         // Top-level section enables.  Each gates a whole feature category so
         // a user who only wants one category can disable the others without
@@ -591,6 +597,7 @@ namespace CompetitiveAdjustments {
             HighStickingEnabled = false,
             SlashDisabled = false,
             StickBodyCollision = false,
+            StickBodyImmovable = false,
             BallMode = false,
         };
 
@@ -1142,7 +1149,9 @@ namespace CompetitiveAdjustments {
                 // v21: Slash.
                 || !clean.Contains("\"SlashDisabled\"")
                 // v22: end-zone glass ramp.
-                || !clean.Contains("\"EndGlassExtraHeight\"");
+                || !clean.Contains("\"EndGlassExtraHeight\"")
+                // v25: sticks cannot move bodies.
+                || !clean.Contains("\"StickBodyImmovable\"");
         }
 
         // Read the integer ConfigVersion, or -1 if absent/unparseable.  Parsing

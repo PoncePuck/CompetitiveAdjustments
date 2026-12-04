@@ -16,6 +16,9 @@
 // pad) the stick lands. The body keeps its vanilla mass, so everything else that moves
 // it (skating, checks, the puck, the player's own stick feedback) is untouched.
 //
+// Off by default (StickBodyImmovable). Off is vanilla: the contact is left alone and a
+// stick moves the body it touches by their mass ratio.
+//
 // Server only, like Slash: body and stick physics are simulated on the server.
 
 using System.Collections.Generic;
@@ -109,9 +112,9 @@ namespace CompetitivePuckTweaks.src
 
         internal static void Tick(Stick stick)
         {
-            // Read on the main thread, so a live StickBodyCollision edit applies on the
+            // Read on the main thread, so a live StickBodyImmovable edit applies on the
             // next tick.
-            bool active = IsServer && CompetitiveAdjustments.ConfigManager.CompAdjustEffective?.StickBodyCollision == true;
+            bool active = IsServer && CompetitiveAdjustments.ConfigManager.CompAdjustEffective?.StickBodyImmovable == true;
             _active = active;
             if (!active) return;
 
