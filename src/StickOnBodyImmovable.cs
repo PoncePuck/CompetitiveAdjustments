@@ -58,13 +58,8 @@ namespace CompetitivePuckTweaks.src
         // Untouched steps in a row the prediction has to match before it is acted on.
         private const int TrustAfterSteps = 10;
 
-        private sealed class StickInfo
-        {
-            public int RigidbodyId;
-
-            // Debug, see LogCounters.
-            public float DbgNextLog;
-        }
+        // How often the debug line may be written for one player.
+        private const float DebugLogInterval = 10f;
 
         /// <summary>One body, reduced to what the contact callback needs.</summary>
         private sealed class BodyInfo
@@ -81,20 +76,16 @@ namespace CompetitivePuckTweaks.src
             // What touched the body during the current physics step, counted by the
             // contact callback and read once the step is over.
             public int StepImmovable, StepVanilla, StepOther;
-            public volatile int LastOtherCollider;
 
             // Where the body ends the current step if nothing touches it.
             public bool Predicted;
-            public Vector3 StartAngular;
             public Vector3 PredLinear, PredAngular, PredPosition;
             public Quaternion PredRotation;
             public int MatchingSteps;
 
-            // Debug, see LogCounters.
-            public int DbgImmovable, DbgCcd, DbgVanilla;
-            public int DbgStickSteps, DbgMixedSteps, DbgUndone, DbgMisses, DbgOtherCollider;
-            public Vector3 DbgContactSpin, DbgForceSpin;
-            public float DbgContactPush;
+            // Debug, see LogSummary.
+            public int DbgStickSteps, DbgMixedSteps, DbgPutBack;
+            public float DbgNextLog;
         }
 
         // The contact callback may not run on the main thread, so it never touches a
@@ -105,12 +96,13 @@ namespace CompetitivePuckTweaks.src
         // that was added late or sits somewhere unexpected in the prefab cannot slip
         // through. Only the pads need collider IDs, to tell them from the rest of the
         // goalie they are part of.
-        private static readonly Dictionary<int, StickInfo> _stickBodies = new Dictionary<int, StickInfo>();
+        private static readonly HashSet<int> _stickBodies = new HashSet<int>();
         private static readonly Dictionary<int, BodyInfo> _playerBodies = new Dictionary<int, BodyInfo>();
         private static readonly HashSet<int> _padColliders = new HashSet<int>();
 
-        // Keyed by the Stick / PlayerBody component, for the hooks.
-        private static readonly Dictionary<int, StickInfo> _bySticks = new Dictionary<int, StickInfo>();
+        // Keyed by the Stick / PlayerBody component, for the hooks. A stick maps to
+        // its rigidbody.
+        private static readonly Dictionary<int, int> _bySticks = new Dictionary<int, int>();
         private static readonly Dictionary<int, BodyInfo> _byBodies = new Dictionary<int, BodyInfo>();
 
         // Copied out of the config each tick, for the callback.
@@ -134,15 +126,13 @@ namespace CompetitivePuckTweaks.src
             foreach (Collider c in stick.GetComponentsInChildren<Collider>(true))
             {
                 if (c == null || c.isTrigger) continue;
-                // Without this flag PhysX never offers the pair for modification. It is
-                // set on the stick side only: flagging the body colliders would route
-                // every body contact (ice, boards, puck) through the callback as well.
+                // Without this flag PhysX never offers the pair for modification.
                 c.hasModifiableContacts = true;
             }
 
-            var info = new StickInfo { RigidbodyId = stick.Rigidbody.GetInstanceID() };
-            _bySticks[stick.GetInstanceID()] = info;
-            _stickBodies[info.RigidbodyId] = info;
+            int rigidbodyId = stick.Rigidbody.GetInstanceID();
+            _bySticks[stick.GetInstanceID()] = rigidbodyId;
+            _stickBodies.Add(rigidbodyId);
 
             Subscribe();
         }
@@ -150,10 +140,9 @@ namespace CompetitivePuckTweaks.src
         internal static void UnregisterStick(Stick stick)
         {
             if (stick == null) return;
-            if (!_bySticks.TryGetValue(stick.GetInstanceID(), out StickInfo info)) return;
+            if (!_bySticks.TryGetValue(stick.GetInstanceID(), out int rigidbodyId)) return;
             _bySticks.Remove(stick.GetInstanceID());
-            if (_stickBodies.TryGetValue(info.RigidbodyId, out StickInfo owner) && owner == info)
-                _stickBodies.Remove(info.RigidbodyId);
+            _stickBodies.Remove(rigidbodyId);
         }
 
         private static bool IsGoalie(Player player) =>
@@ -218,8 +207,6 @@ namespace CompetitivePuckTweaks.src
             // before the plugin was enabled. Two dictionary lookups once registered.
             if (!_bySticks.ContainsKey(stick.GetInstanceID())) RegisterStick(stick);
 
-            if (!_bySticks.TryGetValue(stick.GetInstanceID(), out StickInfo stickInfo)) return;
-
             PlayerBody body = stick.PlayerBody;
             if (body == null) return;
             if (!_byBodies.TryGetValue(body.GetInstanceID(), out BodyInfo info))
@@ -230,7 +217,7 @@ namespace CompetitivePuckTweaks.src
             info.IsGoalie = IsGoalie(body.Player);
             if (Time.fixedTime >= info.NextFlagTime) FlagBodyColliders(body, info);
 
-            LogCounters(stick, stickInfo, body, info);
+            LogSummary(body, info);
         }
 
         /// <summary>
@@ -251,54 +238,28 @@ namespace CompetitivePuckTweaks.src
         }
 
         /// <summary>
-        /// Debug only (EnableDebugLogs). One line a second per player whose body a stick
-        /// touched, saying what the stick contacts did to the body and what was done
-        /// about it, so a body that still moves can be traced.
+        /// Debug only (EnableDebugLogs). Says, at most every few seconds per player, when
+        /// a stick got past the contact rule and what the after-step check did about it.
+        /// Silent while sticks leave the body alone.
         /// </summary>
-        private static void LogCounters(Stick stick, StickInfo stickInfo, PlayerBody body, BodyInfo b)
+        private static void LogSummary(PlayerBody body, BodyInfo b)
         {
             float now = Time.fixedTime;
-            if (now < stickInfo.DbgNextLog) return;
-            stickInfo.DbgNextLog = now + 1f;
+            if (now < b.DbgNextLog) return;
+            b.DbgNextLog = now + DebugLogInterval;
 
-            int immovable = Interlocked.Exchange(ref b.DbgImmovable, 0);
-            int ccd = Interlocked.Exchange(ref b.DbgCcd, 0);
-            int vanilla = Interlocked.Exchange(ref b.DbgVanilla, 0);
-            int stickSteps = b.DbgStickSteps, mixedSteps = b.DbgMixedSteps, undone = b.DbgUndone, misses = b.DbgMisses;
-            Vector3 contactSpin = b.DbgContactSpin * Mathf.Rad2Deg, forceSpin = b.DbgForceSpin * Mathf.Rad2Deg;
-            float contactPush = b.DbgContactPush;
-            b.DbgStickSteps = b.DbgMixedSteps = b.DbgUndone = b.DbgMisses = 0;
-            b.DbgContactSpin = b.DbgForceSpin = Vector3.zero;
-            b.DbgContactPush = 0f;
+            int stickSteps = b.DbgStickSteps, mixedSteps = b.DbgMixedSteps, putBack = b.DbgPutBack;
+            b.DbgStickSteps = b.DbgMixedSteps = b.DbgPutBack = 0;
 
-            if (immovable + vanilla + stickSteps == 0) return;
+            bool trusted = b.MatchingSteps >= TrustAfterSteps;
+            if (stickSteps == 0 || (putBack == 0 && trusted)) return;
             if (!CompetitiveAdjustments.ConfigManager.Config.Dashfall.EnableDebugLogs) return;
 
-            string name = stick.Player != null ? stick.Player.Username.Value.ToString() : "?";
-            string other = mixedSteps > 0 ? ColliderName(b.DbgOtherCollider) : "nothing";
-            Vector3 spin = body.Rigidbody.angularVelocity * Mathf.Rad2Deg;
-            PluginCore.Log($"[StickImmovable] {name} ({(b.IsGoalie ? "goalie" : "skater")}), last 1s. " +
-                           $"Stick contacts on their body: made immovable={immovable} (of which CCD pass={ccd}), left vanilla={vanilla}. " +
-                           $"Physics steps with a stick on them={stickSteps}, of which something else touched them too={mixedSteps} ({other}). " +
-                           $"In those steps the contacts changed their spin by x={contactSpin.x:F0} y={contactSpin.y:F0} z={contactSpin.z:F0} deg/s " +
-                           $"and their speed by {contactPush:F2} m/s; their own forces changed their spin by y={forceSpin.y:F0} deg/s. " +
-                           $"Put back in {undone} steps. Prediction {(b.MatchingSteps >= TrustAfterSteps ? "trusted" : "NOT trusted")}, misses={misses}. " +
-                           $"Collision modes: body={body.Rigidbody.collisionDetectionMode}, stick={stick.Rigidbody.collisionDetectionMode}. " +
-                           $"Body spin now (deg/s) x={spin.x:F0} y={spin.y:F0} z={spin.z:F0}.");
-        }
-
-        private static string ColliderName(int colliderId)
-        {
-            try
-            {
-                // Debug only; the replacement takes an EntityId the contact pair does not give.
-#pragma warning disable CS0618
-                var c = Resources.InstanceIDToObject(colliderId) as Collider;
-#pragma warning restore CS0618
-                if (c == null) return "?";
-                return $"{c.name} of {c.transform.root.name}, layer {LayerMask.LayerToName(c.gameObject.layer)}";
-            }
-            catch { return "?"; }
+            string name = body.Player != null ? body.Player.Username.Value.ToString() : "?";
+            PluginCore.Log($"[StickImmovable] {name} ({(b.IsGoalie ? "goalie" : "skater")}), last {DebugLogInterval:F0}s: " +
+                           $"a stick was on them in {stickSteps} physics steps. Put back in {putBack}, " +
+                           $"left alone in {mixedSteps} because something else touched them too. " +
+                           $"Prediction {(trusted ? "trusted" : "NOT trusted, so nothing is put back")}.");
         }
 
         // ── after-step check ────────────────────────────────────────────────
@@ -403,9 +364,8 @@ namespace CompetitivePuckTweaks.src
                     Vector3 torque = Quaternion.Inverse(inertiaFrame) * rb.GetAccumulatedTorque(dt);
                     Vector3 angularGain = inertiaFrame * new Vector3(torque.x / inertia.x, torque.y / inertia.y, torque.z / inertia.z);
 
-                    Vector3 startAngular = rb.angularVelocity;
                     Vector3 linear = (rb.linearVelocity + linearGain * dt) * Mathf.Max(0f, 1f - rb.linearDamping * dt);
-                    Vector3 angular = (startAngular + angularGain * dt) * Mathf.Max(0f, 1f - rb.angularDamping * dt);
+                    Vector3 angular = (rb.angularVelocity + angularGain * dt) * Mathf.Max(0f, 1f - rb.angularDamping * dt);
                     linear = Vector3.ClampMagnitude(linear, rb.maxLinearVelocity);
                     angular = Vector3.ClampMagnitude(angular, rb.maxAngularVelocity);
 
@@ -415,7 +375,6 @@ namespace CompetitivePuckTweaks.src
                     float turned = angular.magnitude * dt * Mathf.Rad2Deg;
                     Quaternion turn = turned > 0f ? Quaternion.AngleAxis(turned, angular.normalized) : Quaternion.identity;
 
-                    info.StartAngular = startAngular;
                     info.PredLinear = linear;
                     info.PredAngular = angular;
                     info.PredRotation = turn * startRotation;
@@ -463,24 +422,13 @@ namespace CompetitivePuckTweaks.src
 
                         bool poseOff = (rb.position - info.PredPosition).sqrMagnitude > PositionTolerance * PositionTolerance
                                     || Quaternion.Angle(rb.rotation, info.PredRotation) > RotationTolerance;
-                        if (velocityOff || poseOff)
-                        {
-                            info.MatchingSteps = 0;
-                            info.DbgMisses++;
-                        }
+                        if (velocityOff || poseOff) info.MatchingSteps = 0;
                         else if (info.MatchingSteps < TrustAfterSteps) info.MatchingSteps++;
                         continue;
                     }
 
                     info.DbgStickSteps++;
-                    info.DbgContactSpin += angularOff;
-                    info.DbgContactPush += linearOff.magnitude;
-                    info.DbgForceSpin += info.PredAngular - info.StartAngular;
-                    if (other > 0)
-                    {
-                        info.DbgMixedSteps++;
-                        info.DbgOtherCollider = info.LastOtherCollider;
-                    }
+                    if (other > 0) info.DbgMixedSteps++;
 
                     if (vanilla > 0 || other > 0 || !velocityOff) continue;
                     if (info.MatchingSteps < TrustAfterSteps) continue;
@@ -489,7 +437,7 @@ namespace CompetitivePuckTweaks.src
                     rb.angularVelocity = info.PredAngular;
                     rb.position = info.PredPosition;
                     rb.rotation = info.PredRotation;
-                    info.DbgUndone++;
+                    info.DbgPutBack++;
                 }
             }
             catch { }
@@ -501,7 +449,7 @@ namespace CompetitivePuckTweaks.src
         {
             if (_subscribed) return;
             Physics.ContactModifyEvent += OnContactModify;
-            Physics.ContactModifyEventCCD += OnContactModifyCcd;
+            Physics.ContactModifyEventCCD += OnContactModify;
             _subscribed = true;
             HookLoop();
         }
@@ -511,7 +459,7 @@ namespace CompetitivePuckTweaks.src
             if (_subscribed)
             {
                 Physics.ContactModifyEvent -= OnContactModify;
-                Physics.ContactModifyEventCCD -= OnContactModifyCcd;
+                Physics.ContactModifyEventCCD -= OnContactModify;
                 _subscribed = false;
             }
             UnhookLoop();
@@ -523,13 +471,7 @@ namespace CompetitivePuckTweaks.src
             _byBodies.Clear();
         }
 
-        private static void OnContactModify(PhysicsScene scene, NativeArray<ModifiableContactPair> pairs) =>
-            ModifyContacts(pairs, false);
-
-        private static void OnContactModifyCcd(PhysicsScene scene, NativeArray<ModifiableContactPair> pairs) =>
-            ModifyContacts(pairs, true);
-
-        private static void ModifyContacts(NativeArray<ModifiableContactPair> pairs, bool ccdPass)
+        private static void OnContactModify(PhysicsScene scene, NativeArray<ModifiableContactPair> pairs)
         {
             bool skaters = _skaters, goalies = _goalies, pads = _pads;
             if (!skaters && !goalies && !pads) return;
@@ -542,8 +484,8 @@ namespace CompetitivePuckTweaks.src
                     if (pair.contactCount == 0) continue;
 
                     int first = pair.bodyInstanceID, second = pair.otherBodyInstanceID;
-                    bool firstIsStick = _stickBodies.ContainsKey(first);
-                    bool secondIsStick = _stickBodies.ContainsKey(second);
+                    bool firstIsStick = _stickBodies.Contains(first);
+                    bool secondIsStick = _stickBodies.Contains(second);
 
                     // Stick on stick is left alone (that is Slash's business).
                     if (firstIsStick && secondIsStick) continue;
@@ -552,16 +494,8 @@ namespace CompetitivePuckTweaks.src
                     {
                         // No stick in it. Only noted on any body involved: this step,
                         // something that IS allowed to move the body touched it.
-                        if (_playerBodies.TryGetValue(first, out BodyInfo a))
-                        {
-                            Interlocked.Increment(ref a.StepOther);
-                            a.LastOtherCollider = pair.otherColliderInstanceID;
-                        }
-                        if (_playerBodies.TryGetValue(second, out BodyInfo b))
-                        {
-                            Interlocked.Increment(ref b.StepOther);
-                            b.LastOtherCollider = pair.colliderInstanceID;
-                        }
+                        if (_playerBodies.TryGetValue(first, out BodyInfo a)) Interlocked.Increment(ref a.StepOther);
+                        if (_playerBodies.TryGetValue(second, out BodyInfo b)) Interlocked.Increment(ref b.StepOther);
                         continue;
                     }
 
@@ -577,12 +511,9 @@ namespace CompetitivePuckTweaks.src
                     if (!immovable)
                     {
                         Interlocked.Increment(ref body.StepVanilla);
-                        Interlocked.Increment(ref body.DbgVanilla);
                         continue;
                     }
                     Interlocked.Increment(ref body.StepImmovable);
-                    Interlocked.Increment(ref body.DbgImmovable);
-                    if (ccdPass) Interlocked.Increment(ref body.DbgCcd);
 
                     // Zero on the body's side only. The stick keeps its own mass, so it
                     // is still stopped and deflected by the body exactly as before.
