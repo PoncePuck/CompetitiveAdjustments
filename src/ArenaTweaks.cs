@@ -85,6 +85,9 @@ namespace DashFallMod
             // cached _scaledLevelRoot and never needed the scan.
             if (!enabled)
             {
+                // Nothing is wanted, so nothing is missing. The runner forces a full pass
+                // every second while this is set.
+                _loggedArenaRootMissing = false;
                 _proxyWanted = false;
                 _proxyGlassOnly = false;
                 ArenaProxyVisual.Clear();

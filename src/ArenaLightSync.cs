@@ -315,12 +315,18 @@ namespace DashFallMod
                     $"in for the lost bake, spread over {covered.size.x:F0} x {covered.size.z:F0} m " +
                     $"and {covered.size.y:F0} m tall. Set ReviveBakedArenaLights = false to go back to ambient only.");
             }
-            else if (candidates.Count == 0)
+            else if (candidates.Count == 0 && !_loggedNoBakedFixtures)
             {
+                // Once. This branch is reached on every proxy rescan, which is every two
+                // seconds for as long as the arena is resized.
+                _loggedNoBakedFixtures = true;
                 CompetitiveAdjustments.ConfigManager.Log(
                     "No baked arena fixtures to revive; this arena's lighting is realtime or ambient already.");
             }
         }
+
+        // Cleared with the revived lights, so a rebuild says it again if it still applies.
+        private static bool _loggedNoBakedFixtures;
 
         /// <summary>
         /// Picks fixtures strongest-first but refuses to place two closer than
@@ -387,6 +393,7 @@ namespace DashFallMod
 
             _revivedLights.Clear();
             _revivedIntensityScale = float.NaN;
+            _loggedNoBakedFixtures = false;
 
             if (_revivedLightRoot != null)
             {
