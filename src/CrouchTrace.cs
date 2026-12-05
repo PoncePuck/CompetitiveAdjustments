@@ -128,7 +128,7 @@ namespace DashFallMod
             float flat = new Vector3(v.x, 0f, v.z).magnitude;
             StringBuilder p = state.Profile;
             if (p.Length > 0) p.Append(" | ");
-            p.Append($"+{waited:F2} h{height:F2} vy{vy:+0.00;-0.00} spd{flat:F1} drag{(movement != null ? movement.AmbientDrag : 0f):F2}");
+            p.Append($"+{waited:F2} h{height:F2} vy{vy:+0.00;-0.00} spd{flat:F1} drag{(movement != null ? movement.AmbientDrag : 0f):F2} up{body.Upwardness:F2}");
 
             var input = player.PlayerInput;
             if (input != null)
@@ -149,6 +149,24 @@ namespace DashFallMod
             if (body.Rigidbody.constraints != RigidbodyConstraints.None) p.Append(" frozen:").Append(body.Rigidbody.constraints);
             string touching = Touching(body);
             if (touching != null) p.Append(" touching:").Append(touching);
+
+            // The puck: on this player's stick or not, and how far from the body.
+            try
+            {
+                Stick stick = player.Stick;
+                Vector3 at = body.Rigidbody.position;
+                foreach (Puck puck in PuckRegistry.GetPucks())
+                {
+                    if (puck == null) continue;
+                    Vector3 to = puck.Rigidbody.position - at;
+                    bool onStick = stick != null && puck.TouchingStick == stick;
+                    float away = new Vector3(to.x, 0f, to.z).magnitude;
+                    if (!onStick && away > 2f) continue;
+                    p.Append(onStick ? " puckOnStick" : " puckNear").Append($"({away:F2}m,y{puck.Rigidbody.position.y:F2})");
+                    break;
+                }
+            }
+            catch { }
         }
 
         private static void WriteProfile(PlayerBody body, State state, float waited)
@@ -160,7 +178,7 @@ namespace DashFallMod
             Rigidbody rb = body.Rigidbody;
             UnityEngine.Debug.Log(
                 $"[COMPADJUST][CrouchTrace] t={Time.time:F2} rise profile, {waited:F2}s (time since slide OFF, height, vertical speed, "
-                + $"flat speed, ambient drag, then what is held and the body's state): {profile} || hover gains "
+                + $"flat speed, ambient drag, uprightness, then what is held, the body's state and the puck): {profile} || hover gains "
                 + $"P {Num(HoverP, body.Hover)} D {Num(HoverD, body.Hover)} max {Num(HoverMax, body.Hover)}, "
                 + $"gravity x{Num(GravityMultiplier, body)} (rigidbody gravity {(rb.useGravity ? "on" : "off")}), "
                 + $"mass {rb.mass:F1}, damping {rb.linearDamping:F2}, tick {Time.fixedDeltaTime * 1000f:F1} ms");
