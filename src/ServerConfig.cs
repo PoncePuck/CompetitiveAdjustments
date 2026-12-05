@@ -276,7 +276,7 @@ namespace CompetitiveAdjustments {
         // rate and a quarter or more at some StaminaRegenerationRate / FixedDeltaTime
         // pairs. True keeps that (B1231 exactly). False rounds drains only, so recovery
         // runs at the exact configured rate.
-        public bool LegacyStaminaRecoveryRounding = true;
+        public bool LegacyStaminaRecoveryRounding = false;
 
         // Diagnostic only, changes nothing in play. True makes the server log, per player,
         // every slide (crouch) input change, every tilt past the upright threshold, every
