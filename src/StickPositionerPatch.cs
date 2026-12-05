@@ -180,6 +180,17 @@ namespace CompetitivePuckTweaks.src
             try
             {
                 if (__instance == null) return;
+
+                // The switch for this whole patch. EnableJohnBoardBounceTweak was declared,
+                // written to the config file and synced to clients, and nothing ever read
+                // it: the patch ran whenever JohnBoardBounceLinearReduction was above 0,
+                // and that defaults to 0.15, so the reduction was on for every server
+                // whatever the flag said, including one with EnableCompTweaks off. It is
+                // now off unless the flag is true. Read through PluginCore.config on each
+                // call, so an edit applies on the next tick and the section's master
+                // switch turns it off too.
+                if (!PluginCore.config.EnableJohnBoardBounceTweak) return;
+
                 // Only run on server (physics authority)
                 if (NetworkManager.Singleton == null || !NetworkManager.Singleton.IsServer) return;
 
