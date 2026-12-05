@@ -26,41 +26,41 @@ namespace DashFallMod
         // ========================================
 
         // Per-body tracking: which extend sides are held in stance mode
-        private static Dictionary<int, (bool extendLeft, bool extendRight)> _stanceState =
-            new Dictionary<int, (bool, bool)>();
+        private static Dictionary<EntityId, (bool extendLeft, bool extendRight)> _stanceState =
+            new Dictionary<EntityId, (bool, bool)>();
 
         // Track when slide was last held per body (for post-butterfly lockout)
-        private static Dictionary<int, float> _slideStartTime = new Dictionary<int, float>();
+        private static Dictionary<EntityId, float> _slideStartTime = new Dictionary<EntityId, float>();
 
         // Track if slide was pressed while stances were active (force release)
-        private static HashSet<int> _forceReleaseUntilClear = new HashSet<int>();
+        private static HashSet<EntityId> _forceReleaseUntilClear = new HashSet<EntityId>();
 
         // Track which leg pads are forced to idle by stances (fully controlled — position overridden)
-        private static HashSet<int> _stanceControlledLegs = new HashSet<int>();
+        private static HashSet<EntityId> _stanceControlledLegs = new HashSet<EntityId>();
 
         // Legs transitioning to idle — game's native 0.15s tween is playing, we don't override position
-        private static Dictionary<int, float> _pendingControlledLegs = new Dictionary<int, float>();
+        private static Dictionary<EntityId, float> _pendingControlledLegs = new Dictionary<EntityId, float>();
 
         // Last set position for controlled legs (used by Update prefix to re-apply after DOTween)
-        private static Dictionary<int, Vector3> _lastSetPosition = new Dictionary<int, Vector3>();
+        private static Dictionary<EntityId, Vector3> _lastSetPosition = new Dictionary<EntityId, Vector3>();
 
         // Last set rotation for controlled legs (used by Update prefix to re-apply after DOTween)
-        private static Dictionary<int, Quaternion> _lastSetRotation = new Dictionary<int, Quaternion>();
+        private static Dictionary<EntityId, Quaternion> _lastSetRotation = new Dictionary<EntityId, Quaternion>();
 
         // Leg position cache (idle, butterfly, extended)
-        private static Dictionary<int, (Vector3 idle, Vector3 butterfly, Vector3 extended)> _legPositions =
-            new Dictionary<int, (Vector3, Vector3, Vector3)>();
+        private static Dictionary<EntityId, (Vector3 idle, Vector3 butterfly, Vector3 extended)> _legPositions =
+            new Dictionary<EntityId, (Vector3, Vector3, Vector3)>();
 
         // Leg rotation cache (idle rotation for the idle-locked leg)
-        private static Dictionary<int, Quaternion> _legIdleRotation =
-            new Dictionary<int, Quaternion>();
+        private static Dictionary<EntityId, Quaternion> _legIdleRotation =
+            new Dictionary<EntityId, Quaternion>();
 
         // Body -> leg pads mapping
-        private static Dictionary<int, List<(PlayerLegPad pad, bool isLeft)>> _bodyLegPads =
-            new Dictionary<int, List<(PlayerLegPad, bool)>>();
+        private static Dictionary<EntityId, List<(PlayerLegPad pad, bool isLeft)>> _bodyLegPads =
+            new Dictionary<EntityId, List<(PlayerLegPad, bool)>>();
 
         // Track bodies that had HandleInputs override this frame (for postfix restore)
-        private static HashSet<int> _activeThisFrame = new HashSet<int>();
+        private static HashSet<EntityId> _activeThisFrame = new HashSet<EntityId>();
 
         // CMM for client sync
         private const string CMM_STANCE = "DashFall/HalfButterfly";
@@ -193,7 +193,7 @@ namespace DashFallMod
                 var body = netObj.GetComponent<PlayerBodyV2>();
                 if (body == null) return;
 
-                int bodyId = body.GetInstanceID();
+                EntityId bodyId = body.GetEntityId();
                 _stanceState[bodyId] = (extendLeft, extendRight);
             }
             catch (Exception e) { Debug.LogWarning("[Stances] OnStanceMessage decode failed: " + e.Message); }
@@ -222,7 +222,7 @@ namespace DashFallMod
         public static void ClientApplyStance(PlayerBodyV2 body, bool left, bool right)
         {
             if (!_enabled || body == null) return;
-            _stanceState[body.GetInstanceID()] = (left, right);
+            _stanceState[body.GetEntityId()] = (left, right);
         }
 
         // =====================================================
@@ -236,14 +236,14 @@ namespace DashFallMod
         /// </summary>
         public static void UpdateStanceLegs(PlayerBodyV2 body, bool extendLeft, bool extendRight)
         {
-            int bodyId = body.GetInstanceID();
+            EntityId bodyId = body.GetEntityId();
             _stanceState[bodyId] = (extendLeft, extendRight);
 
             var legPads = GetLegPads(body);
             foreach (var (pad, isLeft) in legPads)
             {
                 if (pad == null) continue;
-                int padId = pad.GetInstanceID();
+                EntityId padId = pad.GetEntityId();
 
                 // Determine if this leg should be forced idle:
                 // ExtendLeft held → left leg butterfly → RIGHT leg idle
@@ -293,7 +293,7 @@ namespace DashFallMod
                     if (isPending)
                     {
                         _pendingControlledLegs.Remove(padId);
-                        if (body.IsSliding.Value)
+                        if (body.IsSliding)
                             pad.State = PlayerLegPadState.Butterfly;
                     }
                     else if (isControlled)
@@ -301,7 +301,7 @@ namespace DashFallMod
                         _stanceControlledLegs.Remove(padId);
                         _lastSetPosition.Remove(padId);
                         _lastSetRotation.Remove(padId);
-                        if (body.IsSliding.Value)
+                        if (body.IsSliding)
                             pad.State = PlayerLegPadState.Butterfly;
                     }
 
@@ -322,7 +322,7 @@ namespace DashFallMod
         /// </summary>
         public static void ReleaseStance(PlayerBodyV2 body, bool forceButterfly = false)
         {
-            int bodyId = body.GetInstanceID();
+            EntityId bodyId = body.GetEntityId();
             bool wasActive = _stanceState.TryGetValue(bodyId, out var prev) &&
                             (prev.extendLeft || prev.extendRight);
             _stanceState[bodyId] = (false, false);
@@ -344,7 +344,7 @@ namespace DashFallMod
             foreach (var (pad, isLeft) in legPads)
             {
                 if (pad == null) continue;
-                int padId = pad.GetInstanceID();
+                EntityId padId = pad.GetEntityId();
 
                 bool wasPending = _pendingControlledLegs.Remove(padId);
                 bool wasControlled = _stanceControlledLegs.Remove(padId);
@@ -353,7 +353,7 @@ namespace DashFallMod
                 {
                     _lastSetPosition.Remove(padId);
                     _lastSetRotation.Remove(padId);
-                    if (forceButterfly || body.IsSliding.Value)
+                    if (forceButterfly || body.IsSliding)
                         pad.State = PlayerLegPadState.Butterfly;
                 }
             }
@@ -362,12 +362,12 @@ namespace DashFallMod
         /// <summary>
         /// Mark body as having active stance override (called from HandleInputs prefix)
         /// </summary>
-        public static void MarkActive(int bodyId) => _activeThisFrame.Add(bodyId);
+        public static void MarkActive(EntityId bodyId) => _activeThisFrame.Add(bodyId);
 
         /// <summary>
         /// Check and clear active mark (called from HandleInputs postfix)
         /// </summary>
-        public static bool IsMarkedActive(int bodyId) => _activeThisFrame.Remove(bodyId);
+        public static bool IsMarkedActive(EntityId bodyId) => _activeThisFrame.Remove(bodyId);
 
         // =====================================================
         // Public Queries
@@ -376,13 +376,13 @@ namespace DashFallMod
         /// <summary>
         /// Check if a specific leg pad is controlled by stances (forced idle)
         /// </summary>
-        public static bool IsControlledByStance(int padId) =>
+        public static bool IsControlledByStance(EntityId padId) =>
             _stanceControlledLegs.Contains(padId) || _pendingControlledLegs.ContainsKey(padId);
 
         /// <summary>
         /// Try to get the controlled position for a pad (used by Update prefix)
         /// </summary>
-        public static bool TryGetControlledPosition(int padId, out Vector3 position)
+        public static bool TryGetControlledPosition(EntityId padId, out Vector3 position)
         {
             if (_stanceControlledLegs.Contains(padId) && _lastSetPosition.TryGetValue(padId, out position))
                 return true;
@@ -393,7 +393,7 @@ namespace DashFallMod
         /// <summary>
         /// Try to get the controlled rotation for a pad (used by Update prefix)
         /// </summary>
-        public static bool TryGetControlledRotation(int padId, out Quaternion rotation)
+        public static bool TryGetControlledRotation(EntityId padId, out Quaternion rotation)
         {
             if (_stanceControlledLegs.Contains(padId) && _lastSetRotation.TryGetValue(padId, out rotation))
                 return true;
@@ -406,7 +406,7 @@ namespace DashFallMod
         /// </summary>
         public static (bool extendLeft, bool extendRight) GetState(PlayerBodyV2 body)
         {
-            int bodyId = body.GetInstanceID();
+            EntityId bodyId = body.GetEntityId();
             if (_stanceState.TryGetValue(bodyId, out var state))
                 return state;
             return (false, false);
@@ -444,14 +444,14 @@ namespace DashFallMod
             if (body.Player == null) return;
             if (body.Player.Role != PlayerRole.Goalie) return;
 
-            int bodyId = body.GetInstanceID();
+            EntityId bodyId = body.GetEntityId();
             if (!_stanceState.TryGetValue(bodyId, out var state)) return;
 
             bool extLeft = state.extendLeft;
             bool extRight = state.extendRight;
 
             if (!extLeft && !extRight) return;
-            if (!body.IsSliding.Value) return;
+            if (!body.IsSliding) return;
 
             var legPads = GetLegPads(body);
 
@@ -461,7 +461,7 @@ namespace DashFallMod
                 foreach (var (pad, isLeft) in legPads)
                 {
                     if (pad == null) continue;
-                    int padId = pad.GetInstanceID();
+                    EntityId padId = pad.GetEntityId();
                     if (!_pendingControlledLegs.TryGetValue(padId, out float startTime)) continue;
 
                     CacheLegPositions(pad, padId);
@@ -490,7 +490,7 @@ namespace DashFallMod
             foreach (var (pad, isLeft) in legPads)
             {
                 if (pad == null) continue;
-                int padId = pad.GetInstanceID();
+                EntityId padId = pad.GetEntityId();
                 if (!_stanceControlledLegs.Contains(padId)) continue;
 
                 CacheLegPositions(pad, padId);
@@ -536,7 +536,7 @@ namespace DashFallMod
             if (body.Player == null) return;
             if (body.Player.Role != PlayerRole.Goalie) return;
 
-            int bodyId = body.GetInstanceID();
+            EntityId bodyId = body.GetEntityId();
             if (!_stanceState.TryGetValue(bodyId, out var state)) return;
 
             bool extLeft = state.extendLeft;
@@ -548,7 +548,7 @@ namespace DashFallMod
                 return;
             }
 
-            if (!body.IsSliding.Value)
+            if (!body.IsSliding)
             {
                 ReleaseAllLegsClient(body);
                 return;
@@ -562,7 +562,7 @@ namespace DashFallMod
             foreach (var (pad, isLeft) in legPads)
             {
                 if (pad == null) continue;
-                int padId = pad.GetInstanceID();
+                EntityId padId = pad.GetEntityId();
 
                 // Mirror server logic: only one extend = one idle leg, both = none idle
                 bool shouldBeIdle = false;
@@ -578,12 +578,12 @@ namespace DashFallMod
 
                     // Client visual sync: when transitioning half -> full butterfly,
                     // force released idle leg back to butterfly immediately.
-                    if ((wasPending || wasControlled) && body.IsSliding.Value)
+                    if ((wasPending || wasControlled) && body.IsSliding)
                         pad.State = PlayerLegPadState.Butterfly;
 
                     // Also force full-butterfly state when both extends are active,
                     // even if this leg was not tracked as pending/controlled due timing.
-                    if (extLeft && extRight && body.IsSliding.Value &&
+                    if (extLeft && extRight && body.IsSliding &&
                         pad.State != PlayerLegPadState.Butterfly)
                         pad.State = PlayerLegPadState.Butterfly;
                     continue;
@@ -672,7 +672,7 @@ namespace DashFallMod
 
         private static List<(PlayerLegPad pad, bool isLeft)> GetLegPads(PlayerBodyV2 body)
         {
-            int bodyId = body.GetInstanceID();
+            EntityId bodyId = body.GetEntityId();
 
             if (_bodyLegPads.TryGetValue(bodyId, out var cached))
             {
@@ -704,7 +704,7 @@ namespace DashFallMod
         /// </summary>
         public static void InvalidateLegPositions() => _legPositions.Clear();
 
-        private static void CacheLegPositions(PlayerLegPad pad, int padId)
+        private static void CacheLegPositions(PlayerLegPad pad, EntityId padId)
         {
             if (_legPositions.ContainsKey(padId)) return;
             if (_positionsField == null) return;
@@ -791,7 +791,7 @@ namespace DashFallMod
             foreach (var (pad, isLeft) in legPads)
             {
                 if (pad == null) continue;
-                int padId = pad.GetInstanceID();
+                EntityId padId = pad.GetEntityId();
                 bool wasControlled = _stanceControlledLegs.Remove(padId);
                 bool wasPending   = _pendingControlledLegs.Remove(padId);
                 _lastSetPosition.Remove(padId);
@@ -799,7 +799,7 @@ namespace DashFallMod
 
                 // Transition the leg back to Butterfly so it doesn't briefly flare to
                 // ButterflyExtended when GoalieDashExtend picks it up the same frame.
-                if ((wasControlled || wasPending) && body.IsSliding.Value)
+                if ((wasControlled || wasPending) && body.IsSliding)
                     pad.State = PlayerLegPadState.Butterfly;
             }
         }
@@ -811,7 +811,7 @@ namespace DashFallMod
         {
             if (!_enabled || legPad == null) return false;
 
-            int padId = legPad.GetInstanceID();
+            EntityId padId = legPad.GetEntityId();
             // Block on both pending and fully controlled legs
             if (!_stanceControlledLegs.Contains(padId) && !_pendingControlledLegs.ContainsKey(padId))
                 return false;
@@ -826,7 +826,7 @@ namespace DashFallMod
         /// Record the start time when butterfly (slide) begins.
         /// Only records once per slide session (not every frame).
         /// </summary>
-        public static void RecordSlideStart(int bodyId, bool isSliding)
+        public static void RecordSlideStart(EntityId bodyId, bool isSliding)
         {
             if (isSliding)
             {
@@ -843,7 +843,7 @@ namespace DashFallMod
         /// Check if the game's native extend should be suppressed (within 0.2s of butterfly start).
         /// Only applies while in butterfly (slide held).
         /// </summary>
-        public static bool ShouldSuppressExtendInButterfly(int bodyId)
+        public static bool ShouldSuppressExtendInButterfly(EntityId bodyId)
         {
             if (_slideStartTime.TryGetValue(bodyId, out float startTime))
                 return (Time.unscaledTime - startTime) < POST_BUTTERFLY_LOCKOUT;
@@ -852,17 +852,17 @@ namespace DashFallMod
 
         // ----- Force-release after ctrl tap during stances -----
 
-        public static void MarkForceRelease(int bodyId)
+        public static void MarkForceRelease(EntityId bodyId)
         {
             _forceReleaseUntilClear.Add(bodyId);
         }
 
-        public static bool IsForceReleased(int bodyId)
+        public static bool IsForceReleased(EntityId bodyId)
         {
             return _forceReleaseUntilClear.Contains(bodyId);
         }
 
-        public static void ClearForceRelease(int bodyId)
+        public static void ClearForceRelease(EntityId bodyId)
         {
             _forceReleaseUntilClear.Remove(bodyId);
         }
@@ -903,7 +903,7 @@ namespace DashFallMod
         {
             if (legPad != null)
             {
-                int padId = legPad.GetInstanceID();
+                EntityId padId = legPad.GetEntityId();
                 _pendingControlledLegs.Remove(padId);
                 _stanceControlledLegs.Remove(padId);
                 _lastSetPosition.Remove(padId);
@@ -921,7 +921,7 @@ namespace DashFallMod
         public static void OnBodyDespawned(PlayerBodyV2 body)
         {
             if (body == null) return;
-            int bodyId = body.GetInstanceID();
+            EntityId bodyId = body.GetEntityId();
             _stanceState.Remove(bodyId);
             _bodyLegPads.Remove(bodyId);
             _slideStartTime.Remove(bodyId);
@@ -942,7 +942,7 @@ namespace DashFallMod
     ///   - Force slide on, suppress extends
     ///   - Pre-mark controlled legs with transitions
     /// </summary>
-    [HarmonyPatch(typeof(PlayerBodyV2), "HandleInputs")]
+    [HarmonyPatch(typeof(PlayerBodyV2), "ApplyInputs")]
     public static class HandleInputs_HalfButterfly_Patch
     {
         [ThreadStatic] private static bool _origSlideServer;
@@ -968,7 +968,7 @@ namespace DashFallMod
             // If player is holding slide → normal butterfly, stances don't interfere
             if (slideHeld)
             {
-                int bodyId = __instance.GetInstanceID();
+                EntityId bodyId = __instance.GetEntityId();
                 Stances.RecordSlideStart(bodyId, true);
 
                 // If stances were active, mark force-release so they don't
@@ -990,19 +990,19 @@ namespace DashFallMod
             }
 
             // Not sliding — clear slide start tracker
-            Stances.RecordSlideStart(__instance.GetInstanceID(), false);
+            Stances.RecordSlideStart(__instance.GetEntityId(), false);
 
             // No extends held → not in stance mode, and clears force-release flag
             if (!extendLeft && !extendRight)
             {
-                Stances.ClearForceRelease(__instance.GetInstanceID());
+                Stances.ClearForceRelease(__instance.GetEntityId());
                 Stances.ReleaseStance(__instance);
                 return;
             }
 
             // If force-release is active, don't enter stances until all extends are released.
             // Also ensure stances are fully released (defensive — clears stale state).
-            if (Stances.IsForceReleased(__instance.GetInstanceID()))
+            if (Stances.IsForceReleased(__instance.GetEntityId()))
             {
                 Stances.ReleaseStance(__instance);
                 return;
@@ -1039,13 +1039,13 @@ namespace DashFallMod
             // after forcing slide so leg state transitions are applied reliably.
             Stances.UpdateStanceLegs(__instance, extendLeft, extendRight);
 
-            Stances.MarkActive(__instance.GetInstanceID());
+            Stances.MarkActive(__instance.GetEntityId());
         }
 
         [HarmonyPostfix]
         public static void Postfix(PlayerBodyV2 __instance, global::PlayerInput playerInput)
         {
-            if (!Stances.IsMarkedActive(__instance.GetInstanceID())) return;
+            if (!Stances.IsMarkedActive(__instance.GetEntityId())) return;
 
             // Restore original input values
             playerInput.SlideInput.ServerValue = _origSlideServer;
@@ -1098,7 +1098,7 @@ namespace DashFallMod
             if (!Stances.Enabled) return;
             if (_updateLocalPositionField == null) return;
 
-            int padId = __instance.GetInstanceID();
+            EntityId padId = __instance.GetEntityId();
             if (Stances.TryGetControlledPosition(padId, out Vector3 pos))
             {
                 // Kill position tween

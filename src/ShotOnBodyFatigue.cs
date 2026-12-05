@@ -86,24 +86,24 @@ namespace CompetitivePuckTweaks.src {
             if (player == null) return false;
 
             // Replay bodies are puppets of a recorded game, not players with stamina.
-            if (player.IsReplay.Value) return false;
+            if (player.IsReplay) return false;
 
             if (player.Role == PlayerRole.Goalie && !cfg.ShotOnBodyFatigueAffectGoalies) return false;
 
             float drain = ComputeDrain(puckSpeed, cfg);
             if (drain <= 0f) return false;
 
-            float before = body.Stamina.Value;
-            body.Stamina.Value = Mathf.Max(0f, before - drain);
+            float before = body.Stamina;
+            body.SetStamina(Mathf.Max(0f, before - drain));
 
-            if (cfg.ShotOnBodyFatigueDropsPlayerOnLowStam && puckSpeed >= cfg.ShotOnBodyFatigueLowStamMinShotSpeedThreshold && body.Stamina.Value < cfg.ShotOnBodyFatigueLowStamThreshold) {
-                if (!player.PlayerBody.HasSlipped && !player.PlayerBody.HasFallen.Value)
+            if (cfg.ShotOnBodyFatigueDropsPlayerOnLowStam && puckSpeed >= cfg.ShotOnBodyFatigueLowStamMinShotSpeedThreshold && body.Stamina < cfg.ShotOnBodyFatigueLowStamThreshold) {
+                if (!player.PlayerBody.HasSlipped && !player.PlayerBody.HasFallen)
                     player.PlayerBody.OnSlip();
             }
 
             CompetitiveAdjustments.ConfigManager.Dbg(
-                $"ShotOnBodyFatigue: puck at {puckSpeed:F1} m/s hit {player.Username.Value}, " +
-                $"stamina {before:F3} -> {body.Stamina.Value:F3} (-{drain:F3})");
+                $"ShotOnBodyFatigue: puck at {puckSpeed:F1} m/s hit {player.Username}, " +
+                $"stamina {before:F3} -> {body.Stamina:F3} (-{drain:F3})");
             return true;
         }
 
@@ -176,7 +176,7 @@ namespace CompetitivePuckTweaks.src {
         private float _speedBeforeStep;
 
         // Time of the last charge against each body, by body instance id.
-        private readonly LockDictionary<int, float> _lastChargeAt = new LockDictionary<int, float>();
+        private readonly LockDictionary<EntityId, float> _lastChargeAt = new LockDictionary<EntityId, float>();
 
         private void Awake() {
             _puck = GetComponent<Puck>();
@@ -204,7 +204,7 @@ namespace CompetitivePuckTweaks.src {
                 if (body == null)
                     return;
 
-                int bodyId = body.GetInstanceID();
+                EntityId bodyId = body.GetEntityId();
                 float now = Time.time;
                 if (_lastChargeAt.TryGetValue(bodyId, out float last) &&
                     now - last < ShotOnBodyFatigue.SameBodyCooldownSeconds)

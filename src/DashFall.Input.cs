@@ -204,7 +204,7 @@ namespace DashFallMod.Client
             try
             {
                 // Check game's UIChat focus (UI Toolkit TextField, not detected by EventSystem)
-                var chat = MonoBehaviourSingleton<UIManager>.Instance?.Chat;
+                var chat = MonoSingleton<UIManager>.Instance.GetView<UIChat>();
                 if (chat != null && chat.IsFocused) return true;
 
                 var es = EventSystem.current;

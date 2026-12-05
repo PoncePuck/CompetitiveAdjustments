@@ -63,10 +63,9 @@ namespace DashFallMod.Client
         // display-driven toggle would open a second session on top of a rebind.
         private bool _panelVisible;
 
-        // The game's own mouse-required flag, which ModMenuHub used to own for us. Typing in the
-        // SEARCH box or an admin field otherwise also drives the skater.
+        // True while this panel holds the game's "a UI has the input" state (UiInputHold).
+        // Typing in the SEARCH box or an admin field otherwise also drives the skater.
         private bool _savedMouseRequired;
-        private bool _prevMouseRequired;
 
         // Font. Kept as thin wrappers over DashFallTheme so the other partials that already call
         // ForceUIFont (the version popup) keep compiling, and so there is one font resolve.
@@ -136,7 +135,7 @@ namespace DashFallMod.Client
         {
             if (_dfPanel != null) return;
 
-            var root = _doc?.rootVisualElement ?? _lastRoot;
+            var root = _ui?.RootVisualElement ?? _lastRoot;
             if (root == null) return;
 
             _dfBackdrop = DashFallTheme.MakeBackdrop();
@@ -1711,75 +1710,48 @@ namespace DashFallMod.Client
         // freshly built panel back down.
         private void EnsureUIRoot()
         {
-            if (_doc != null && _doc.rootVisualElement != null) return;
+            if (_ui != null && _ui.RootVisualElement != null) return;
             if (_lastRoot != null) return;
 
             try
             {
                 var uiMgr = UnityEngine.Object.FindFirstObjectByType<UIManager>(UnityEngine.FindObjectsInactive.Include);
-                _doc = uiMgr != null
-                    ? uiMgr.UIDocument
-                    : UnityEngine.Object.FindFirstObjectByType<UITK.UIDocument>(UnityEngine.FindObjectsInactive.Include);
-                var root = _doc != null ? _doc.rootVisualElement : null;
+                _ui = uiMgr;
+                var root = _ui != null ? _ui.RootVisualElement : null;
                 if (root != null) _lastRoot = root;
             }
             catch (Exception e) { ConfigManager.Dbg("EnsureUIRoot failed: " + e.Message); }
         }
 
-        // The game's own flag for "a UI wants the mouse". Without it, typing in the SEARCH box or
-        // an admin config field also drives the skater, because vanilla PlayerInput keeps reading
-        // the keyboard while our panel is up.
+        // Takes the game's own "a UI has the input" state for as long as the panel is up. Without
+        // it, typing in the SEARCH box or an admin config field also drives the skater, because
+        // vanilla PlayerInput keeps reading the keyboard while our panel is up.
+        //
+        // Up to B1231 this wrote UIState.IsMouseRequired and re-asserted it every frame, because
+        // UIManager recomputed the flag from its own views whenever one of them changed. The beta
+        // recomputes the whole UIState every frame, so the hold is applied where the state is
+        // written instead; see UiInputHold.
         private void SuppressPlayerInput()
         {
             if (_savedMouseRequired) return;
             try
             {
-                _prevMouseRequired = GlobalStateManager.UIState.IsMouseRequired;
-                var uiState = GlobalStateManager.UIState;
-                uiState.IsMouseRequired = true;
-                GlobalStateManager.UIState = uiState;
+                UiInputHold.Acquire(this);
                 _savedMouseRequired = true;
             }
             catch (Exception e) { ConfigManager.Dbg("SuppressPlayerInput failed: " + e.Message); }
         }
 
         /// <summary>
-        /// Re-asserts the suppression every frame the panel is up.
+        /// Hands the input state back to the game. Returns true when the game recomputed it, in
+        /// which case the caller must NOT also restore a cursor snapshot, because
+        /// ApplicationManager.SetMouseVisibility drives the cursor from the recomputed value.
         ///
-        /// Setting the flag once on open is not enough. UIManager.CheckMouseRequirement recomputes
-        /// IsMouseRequired from its own list of UIViews whenever any mouse-requiring view changes
-        /// visibility or focus, and this panel is not a UIView, so it contributes nothing to that
-        /// sum. Opening and closing the game's chat window while the panel is up therefore
-        /// recomputes the flag to false and hands keystrokes straight back to the skater, which is
-        /// how typing in SEARCH ended up driving the player around.
-        ///
-        /// Only written when it actually differs, because the setter raises Event_OnUIStateChanged
-        /// and ApplicationManager.SetMouseVisibility listens to it.
-        /// </summary>
-        private void HoldPlayerInputSuppressed()
-        {
-            if (!_savedMouseRequired) return;
-            try
-            {
-                var uiState = GlobalStateManager.UIState;
-                if (uiState.IsMouseRequired) return;
-                uiState.IsMouseRequired = true;
-                GlobalStateManager.UIState = uiState;
-            }
-            catch (Exception e) { ConfigManager.Dbg("HoldPlayerInputSuppressed failed: " + e.Message); }
-        }
-
-        /// <summary>
-        /// Hands the flag back to the game. Returns true when the game recomputed it, in which case
-        /// the caller must NOT also restore a cursor snapshot, because SetMouseVisibility will have
-        /// already driven the cursor from the recomputed value.
-        ///
-        /// Replaying the value sampled at open time is what this used to do and it was wrong in
+        /// Replaying the value sampled at open time is what this once did and it was wrong in
         /// both directions. ESC reaches the game as well as us, and the game's input phase runs
         /// first, so by the time this ran the pause menu had already opened and our stale false
         /// re-hid the cursor underneath it. Opening the panel on top of an already-visible pause
-        /// menu inverted it: the snapshot was true, the game had computed false, and writing true
-        /// back made PlayerInput.UpdateInputs early-return so the skater took no input at all.
+        /// menu inverted it.
         /// </summary>
         private bool RestorePlayerInput()
         {
@@ -1787,56 +1759,10 @@ namespace DashFallMod.Client
             _savedMouseRequired = false;
             try
             {
-                if (TryRecomputeMouseRequirement()) return true;
-
-                // Only reached on a build where the private method moved. Replaying the snapshot is
-                // the old behaviour, which is wrong in the ways described above but is still better
-                // than leaving the flag stuck on and the skater unable to move.
-                var uiState = GlobalStateManager.UIState;
-                uiState.IsMouseRequired = _prevMouseRequired;
-                GlobalStateManager.UIState = uiState;
+                return UiInputHold.Release(this);
             }
             catch (Exception e) { ConfigManager.Dbg("RestorePlayerInput failed: " + e.Message); }
             return false;
-        }
-
-        // UIManager.CheckMouseRequirement is private, so it is reflected once and cached the same
-        // way the minimap fields are in ClientRunner. Confirmed present in Puck.dll for this build.
-        private static MethodInfo _miCheckMouseRequirement;
-        private static bool _checkMouseRequirementResolved;
-
-        private bool TryRecomputeMouseRequirement()
-        {
-            if (!_checkMouseRequirementResolved)
-            {
-                _checkMouseRequirementResolved = true;
-                try
-                {
-                    _miCheckMouseRequirement = typeof(UIManager).GetMethod(
-                        "CheckMouseRequirement", BindingFlags.Instance | BindingFlags.NonPublic);
-                }
-                catch { }
-                if (_miCheckMouseRequirement == null)
-                    ConfigManager.Dbg("UIManager.CheckMouseRequirement not found, falling back to the snapshot restore");
-            }
-
-            if (_miCheckMouseRequirement == null) return false;
-
-            var mgr = _cachedUIManager != null
-                ? _cachedUIManager
-                : MonoBehaviourSingleton<UIManager>.Instance;
-            if (mgr == null) return false;
-
-            try
-            {
-                _miCheckMouseRequirement.Invoke(mgr, null);
-                return true;
-            }
-            catch (Exception e)
-            {
-                ConfigManager.Dbg("CheckMouseRequirement invoke failed: " + e.Message);
-                return false;
-            }
         }
 
         // ========== CHORD CAPTURE ==========
@@ -1844,7 +1770,7 @@ namespace DashFallMod.Client
         {
             if (_captureOverlay != null) return;
 
-            var root = _doc?.rootVisualElement ?? _lastRoot;
+            var root = _ui?.RootVisualElement ?? _lastRoot;
             if (root == null) return;
 
             _captureOverlay = DashFallTheme.MakeCaptureOverlay();

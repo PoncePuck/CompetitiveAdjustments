@@ -90,9 +90,9 @@ namespace CompetitiveSkatingMod
                 return;
             }
 
-            // Same rule the game applies to its own inputs: a menu or chat that needs
-            // the mouse freezes them where they were.
-            if (GlobalStateManager.UIState.IsMouseRequired) return;
+            // Same rule the game applies to its own key inputs (PlayerInput.UpdateInputs): a
+            // menu or chat that has the input blocks them.
+            if (GlobalStateManager.UIState.IsGameInputBlocked) return;
 
             bool left = SkatingBinds.LeftHeld;
             bool right = SkatingBinds.RightHeld;

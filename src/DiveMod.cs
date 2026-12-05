@@ -23,22 +23,22 @@ namespace DashFallMod
         
         private static DashfallCfg Config => ConfigManager.Config;
         
-        private static bool IsFaceOff() => GameManager.Instance != null && GameManager.Instance.Phase == GamePhase.FaceOff;
+        private static bool IsFaceOff() => NetSingleton<GameManager>.Instance != null && NetSingleton<GameManager>.Instance.Phase == GamePhase.FaceOff;
         
         public static void TryStartDiveNow(PlayerInput input)
         {
             var player = input?.Player; if (player == null) return;
             var body = player.PlayerBody; if (body == null) return;
-            if (!body.IsGrounded || body.HasFallen.Value || IsFaceOff()) return;
+            if (!body.IsGrounded || body.HasFallen || IsFaceOff()) return;
             
             var id = player.NetworkObjectId;
             if (DiveToggled.Contains(id)) return;
             
-            if (player.Role == PlayerRole.Attacker && body.Stamina.Value < Config.MinStaminaForDive_Skater) return;
+            if (player.Role == PlayerRole.Attacker && body.Stamina < Config.MinStaminaForDive_Skater) return;
             
             DiveToggled.Add(id);
             DiveStartedAt[id] = Time.time;
-            if (!IsFaceOff()) body.Stamina.Value = 0f;
+            if (!IsFaceOff()) body.SetStamina(0f);
             
             var move = input.MoveInput.ServerValue;
             Vector3 dir = (Mathf.Abs(move.y) > Config.MinAxis ? body.transform.forward * Mathf.Sign(move.y) : Vector3.zero)
@@ -49,10 +49,10 @@ namespace DashFallMod
             body.Rigidbody.AddForce(dir * Config.DiveVelocity, ForceMode.VelocityChange);
             body.Rigidbody.AddTorque(Vector3.Cross(Vector3.up, dir).normalized * Config.DiveTorque, ForceMode.VelocityChange);
             
-            EventManager.TriggerEvent("Event_OnDive",
+            ModEvents.TriggerEvent("Event_OnDive",
                 new Dictionary<string, object> { { "player", player }, { "duration", int.MaxValue.ToString() } });
-            EventManager.TriggerEvent("oomtm450_ruleset",
-                new Dictionary<string, object> { { "dive", player.SteamId.Value.ToString() }, { "duration", int.MaxValue.ToString() } });
+            ModEvents.TriggerEvent("oomtm450_ruleset",
+                new Dictionary<string, object> { { "dive", player.SteamId.ToString() }, { "duration", int.MaxValue.ToString() } });
             
             // reset legacy timestamps so it won't instantly retrigger
             LeftAt[id] = RightAt[id] = -999f;
@@ -65,10 +65,10 @@ namespace DashFallMod
             
             if (DiveToggled.Remove(id) | DiveStartedAt.Remove(id))
             {
-                EventManager.TriggerEvent("Event_OnDive",
+                ModEvents.TriggerEvent("Event_OnDive",
                     new Dictionary<string, object> { { "player", player }, { "duration", int.MinValue.ToString() } });
-                EventManager.TriggerEvent("oomtm450_ruleset",
-                    new Dictionary<string, object> { { "dive", player.SteamId.Value.ToString() }, { "duration", int.MinValue.ToString() } });
+                ModEvents.TriggerEvent("oomtm450_ruleset",
+                    new Dictionary<string, object> { { "dive", player.SteamId.ToString() }, { "duration", int.MinValue.ToString() } });
             }
         }
         
@@ -101,7 +101,7 @@ namespace DashFallMod
             
             // === DIVE FALLEN DRAG ===
             // Apply extra drag when player has fallen after diving
-            if (Config.EnableDiveFallenDrag && __instance.HasFallen.Value)
+            if (Config.EnableDiveFallenDrag && __instance.HasFallen)
             {
                 __instance.Movement.AmbientDrag = Config.DiveFallenDragAmount;
             }
@@ -110,21 +110,21 @@ namespace DashFallMod
             if (elapsed < Config.DiveAutoClearIfNoFallSeconds) return;
             
             // never fell → clear toggle so dive can be used again
-            if (__instance.IsGrounded && !__instance.HasFallen.Value)
+            if (__instance.IsGrounded && !__instance.HasFallen)
             {
                 DiveMod.DiveToggled.Remove(id);
                 DiveMod.DiveStartedAt.Remove(id);
                 
-                EventManager.TriggerEvent("Event_OnDive",
+                ModEvents.TriggerEvent("Event_OnDive",
                     new Dictionary<string, object> { { "player", player }, { "duration", int.MinValue.ToString() } });
-                EventManager.TriggerEvent("oomtm450_ruleset",
-                    new Dictionary<string, object> { { "dive", player.SteamId.Value.ToString() }, { "duration", int.MinValue.ToString() } });
+                ModEvents.TriggerEvent("oomtm450_ruleset",
+                    new Dictionary<string, object> { { "dive", player.SteamId.ToString() }, { "duration", int.MinValue.ToString() } });
             }
         }
     }
     
     // ===== Clear toggle when we stand up (fall -> stand) =====
-    [HarmonyPatch(typeof(PlayerBodyV2), nameof(PlayerBodyV2.OnStandUp))]
+    [HarmonyPatch(typeof(PlayerBodyV2), "StandUp")]
     public static class OnStandUp_Postfix_Patch
     {
         [HarmonyPostfix]

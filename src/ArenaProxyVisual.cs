@@ -71,7 +71,7 @@ namespace DashFallMod
         }
 
         /// <summary>Group key for the rink surfaces. Goal groups use their goal root's instance id.</summary>
-        internal const int ArenaGroupKey = 0;
+        internal static readonly EntityId ArenaGroupKey = EntityId.None;
 
         private struct Draw
         {
@@ -89,7 +89,7 @@ namespace DashFallMod
 
         private sealed class Group
         {
-            public int Key;
+            public EntityId Key;
             public Mode Mode;
             public int Signature;
             public int RendererCount;
@@ -111,12 +111,12 @@ namespace DashFallMod
             }
         }
 
-        private static readonly Dictionary<int, Group> _groups = new Dictionary<int, Group>();
+        private static readonly Dictionary<EntityId, Group> _groups = new Dictionary<EntityId, Group>();
 
         // Which group owns each renderer. A renderer taken over twice would be drawn
         // twice, once per group matrix, which reads in-game as a ghost copy of the
         // geometry at the wrong size.
-        private static readonly Dictionary<int, int> _ownerByRenderer = new Dictionary<int, int>();
+        private static readonly Dictionary<EntityId, EntityId> _ownerByRenderer = new Dictionary<EntityId, EntityId>();
 
         private static Drawer _drawer;
         private static bool _loggedBadMode;
@@ -195,7 +195,7 @@ namespace DashFallMod
         /// whatever that group held before. Returns false when nothing could be proxied,
         /// which is the caller's cue to fall back to a bundled prefab.
         /// </summary>
-        internal static bool SyncGroup(int key, Mode mode, List<Target> targets, string label)
+        internal static bool SyncGroup(EntityId key, Mode mode, List<Target> targets, string label)
         {
             if (mode == Mode.Off || targets == null || targets.Count == 0 || IsHeadless())
             {
@@ -238,7 +238,7 @@ namespace DashFallMod
             return true;
         }
 
-        internal static void ClearGroup(int key)
+        internal static void ClearGroup(EntityId key)
         {
             if (!_groups.TryGetValue(key, out Group group)) return;
             _groups.Remove(key);
@@ -247,7 +247,7 @@ namespace DashFallMod
 
         internal static void Clear()
         {
-            var keys = new List<int>(_groups.Keys);
+            var keys = new List<EntityId>(_groups.Keys);
             for (int i = 0; i < keys.Count; i++) ClearGroup(keys[i]);
             _groups.Clear();
             DestroyLightmappedMaterials();
@@ -497,7 +497,7 @@ namespace DashFallMod
         // runtime no longer propagates to our draw. Copies are rebuilt whenever groups are,
         // so an edit lands on the next config change rather than instantly.
 
-        private static readonly Dictionary<long, Material> _lightmappedMaterials = new Dictionary<long, Material>();
+        private static readonly Dictionary<(EntityId, int), Material> _lightmappedMaterials = new Dictionary<(EntityId, int), Material>();
 
         /// <summary>
         /// Client-local escape hatch. Turn it off to fall back to light probes and settle
@@ -534,7 +534,7 @@ namespace DashFallMod
             Texture2D colour = data != null ? data.lightmapColor : null;
             if (colour == null) return false;
 
-            long key = (long)source.GetInstanceID() * 100003L + index;
+            var key = (source.GetEntityId(), index);
             if (!_lightmappedMaterials.TryGetValue(key, out material) || material == null)
             {
                 material = new Material(source);
@@ -760,10 +760,10 @@ namespace DashFallMod
         /// disabled them, so filtering on Renderer.enabled would drop the entire existing
         /// group on every rebuild and make the whole thing look like it found nothing.
         /// </summary>
-        internal static bool IsOwnedBy(Renderer renderer, int key)
+        internal static bool IsOwnedBy(Renderer renderer, EntityId key)
         {
             return renderer != null
-                && _ownerByRenderer.TryGetValue(renderer.GetInstanceID(), out int owner)
+                && _ownerByRenderer.TryGetValue(renderer.GetEntityId(), out EntityId owner)
                 && owner == key;
         }
 
@@ -771,24 +771,24 @@ namespace DashFallMod
         internal static string DescribeOwner(Renderer renderer)
         {
             if (renderer == null) return "none";
-            if (!_ownerByRenderer.TryGetValue(renderer.GetInstanceID(), out int owner)) return "none";
+            if (!_ownerByRenderer.TryGetValue(renderer.GetEntityId(), out EntityId owner)) return "none";
             return owner == ArenaGroupKey ? "arena" : "goal:" + owner;
         }
 
-        private static bool IsOwnedByAnother(Renderer renderer, int key)
+        private static bool IsOwnedByAnother(Renderer renderer, EntityId key)
         {
-            return _ownerByRenderer.TryGetValue(renderer.GetInstanceID(), out int owner) && owner != key;
+            return _ownerByRenderer.TryGetValue(renderer.GetEntityId(), out EntityId owner) && owner != key;
         }
 
-        private static void TakeOwnership(Renderer renderer, int key)
+        private static void TakeOwnership(Renderer renderer, EntityId key)
         {
-            _ownerByRenderer[renderer.GetInstanceID()] = key;
+            _ownerByRenderer[renderer.GetEntityId()] = key;
         }
 
-        private static void ReleaseOwnership(Renderer renderer, int key)
+        private static void ReleaseOwnership(Renderer renderer, EntityId key)
         {
-            int id = renderer.GetInstanceID();
-            if (_ownerByRenderer.TryGetValue(id, out int owner) && owner == key)
+            EntityId id = renderer.GetEntityId();
+            if (_ownerByRenderer.TryGetValue(id, out EntityId owner) && owner == key)
                 _ownerByRenderer.Remove(id);
         }
 
@@ -799,7 +799,7 @@ namespace DashFallMod
         // renderer's slice of the combined mesh: that is how a goal frame ends up drawn
         // a second time under the rink's matrix. Clamp every slice to where the next
         // batched renderer on the same mesh begins.
-        private static readonly Dictionary<int, int[]> _batchStarts = new Dictionary<int, int[]>();
+        private static readonly Dictionary<EntityId, int[]> _batchStarts = new Dictionary<EntityId, int[]>();
         private static int _batchStartsFrame = -1;
 
         internal static int ResolveSliceCount(Mesh mesh, int first, int materialCount)
@@ -825,7 +825,7 @@ namespace DashFallMod
                 RebuildBatchStarts();
             }
 
-            return _batchStarts.TryGetValue(mesh.GetInstanceID(), out int[] cached) ? cached : _noBatchStarts;
+            return _batchStarts.TryGetValue(mesh.GetEntityId(), out int[] cached) ? cached : _noBatchStarts;
         }
 
         /// <summary>
@@ -838,7 +838,7 @@ namespace DashFallMod
         {
             _batchStarts.Clear();
 
-            var byMesh = new Dictionary<int, List<int>>();
+            var byMesh = new Dictionary<EntityId, List<int>>();
             var all = UnityEngine.Object.FindObjectsByType<MeshRenderer>(
                 FindObjectsInactive.Include, FindObjectsSortMode.None);
             for (int i = 0; i < all.Length; i++)
@@ -851,7 +851,7 @@ namespace DashFallMod
                 Mesh shared = filter.sharedMesh;
                 if (shared == null) continue;
 
-                int meshId = shared.GetInstanceID();
+                EntityId meshId = shared.GetEntityId();
                 if (!byMesh.TryGetValue(meshId, out List<int> starts))
                 {
                     starts = new List<int>();
@@ -878,7 +878,7 @@ namespace DashFallMod
                 for (int i = 0; i < targets.Count; i++)
                 {
                     MeshRenderer mr = targets[i].Renderer;
-                    hash = hash * 397 ^ (mr != null ? mr.GetInstanceID() : 0);
+                    hash = hash * 397 ^ (mr != null ? mr.GetEntityId().GetHashCode() : 0);
                     hash = hash * 397 ^ targets[i].WorldDelta.GetHashCode();
                     // The ramp is part of what gets drawn, so a change to it has to
                     // rebuild the group even though no renderer or matrix moved.

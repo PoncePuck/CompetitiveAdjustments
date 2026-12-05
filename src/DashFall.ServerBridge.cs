@@ -303,6 +303,10 @@ namespace PoncePuck.Keybinds
                 // and idempotent -- it returns on the first comparison once bound.
                 CompetitivePuckTweaks.src.PluginCore.EnsureSyncRequestHandler();
 
+                // This frame's own timings, for the object sync clock. Has to be read
+                // from an Update: inside the physics step Unity reports the step's.
+                try { CompetitivePuckTweaks.src.SyncClockGuard.FrameTick(); } catch { }
+
                 // Announce our build as a client, and sweep for silent ones as a server.
                 // Hung off this Update rather than a new runner because this is the object
                 // that already owns _cmm and already ticks on every role.
@@ -571,8 +575,7 @@ namespace PoncePuck.Keybinds
             var features = BuildCurrentFeaturesOrNull();
             if (features == null) return;
 
-            var pm = PlayerManager.Instance;
-            var players = pm != null ? pm.GetPlayers() : null;
+            var players = PlayerRegistry.GetPlayers();
             if (players == null || players.Count == 0)
             {
                 CompetitiveAdjustments.ConfigManager.LogWarning("No players to send features to");
@@ -664,8 +667,7 @@ namespace PoncePuck.Keybinds
             var nm = NetworkManager.Singleton;
             if (nm == null || !nm.IsServer || _cmm == null) return;
 
-            var pm = PlayerManager.Instance;
-            var players = pm != null ? pm.GetPlayers() : null;
+            var players = PlayerRegistry.GetPlayers();
             if (players == null) return;
 
             foreach (var player in players)
@@ -765,8 +767,7 @@ namespace PoncePuck.Keybinds
             var nm = NetworkManager.Singleton;
             if (nm == null || !nm.IsServer || _cmm == null) return;
 
-            var pm = PlayerManager.Instance;
-            var players = pm != null ? pm.GetPlayers() : null;
+            var players = PlayerRegistry.GetPlayers();
             if (players == null) return;
 
             var cfg = CompetitiveAdjustments.ConfigManager.Config;

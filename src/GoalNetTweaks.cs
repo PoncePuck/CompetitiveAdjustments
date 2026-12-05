@@ -11,11 +11,11 @@ namespace DashFallMod
     public static partial class GoalNetTweaks
     {
         // Cached base localScale per goal (by instance ID), captured on first encounter.
-        private static readonly Dictionary<int, Vector3> _goalBaseScale = new Dictionary<int, Vector3>();
-        private static readonly Dictionary<int, Vector3> _goalBasePosition = new Dictionary<int, Vector3>();
+        private static readonly Dictionary<EntityId, Vector3> _goalBaseScale = new Dictionary<EntityId, Vector3>();
+        private static readonly Dictionary<EntityId, Vector3> _goalBasePosition = new Dictionary<EntityId, Vector3>();
 
         // Cached base CapsuleCollider radii on Goal Post Collider.
-        private static readonly Dictionary<int, float> _capsuleBaseRadius = new Dictionary<int, float>();
+        private static readonly Dictionary<EntityId, float> _capsuleBaseRadius = new Dictionary<EntityId, float>();
         private static readonly List<Collider> _scaledArenaBoundaryColliders = new List<Collider>();
         private static readonly Dictionary<int, Vector3> _arenaBoxColliderBaseSize = new Dictionary<int, Vector3>();
         private static readonly Dictionary<int, Vector3> _arenaBoxColliderBaseCenter = new Dictionary<int, Vector3>();
@@ -475,7 +475,7 @@ namespace DashFallMod
             // way round) is how one of these silently goes missing for a whole session.
             try
             {
-                EventManager.AddEventListener("Event_Everyone_OnLevelSpawned", OnLevelSpawnedResetBaselines);
+                EventManager.Subscribe<LevelSpawned>(OnLevelSpawnedResetBaselines);
             }
             catch (Exception ex)
             {
@@ -541,7 +541,7 @@ namespace DashFallMod
 
             try
             {
-                EventManager.RemoveEventListener("Event_Everyone_OnLevelSpawned", OnLevelSpawnedResetBaselines);
+                EventManager.Unsubscribe<LevelSpawned>(OnLevelSpawnedResetBaselines);
             }
             catch (Exception ex)
             {
@@ -565,7 +565,7 @@ namespace DashFallMod
             _forceNextRefresh = true;
         }
 
-        private static void OnLevelSpawnedResetBaselines(Dictionary<string, object> _) => ResetCapturedBaselines();
+        private static void OnLevelSpawnedResetBaselines(LevelSpawned _) => ResetCapturedBaselines();
 
         /// <summary>
         /// Drops every transform baseline this feature has captured, so a freshly spawned
@@ -642,7 +642,7 @@ namespace DashFallMod
                 if (goal == null) continue;
 
                 Transform t = goal.transform;
-                int rootId = t.GetInstanceID();
+                EntityId rootId = t.GetEntityId();
 
                 if (_goalBaseScale.TryGetValue(rootId, out Vector3 baseScale)) t.localScale = baseScale;
                 if (_goalBasePosition.TryGetValue(rootId, out Vector3 basePos)) t.localPosition = basePos;
@@ -650,14 +650,14 @@ namespace DashFallMod
                 var postColliders = t.Find("Goal Post Collider");
                 if (postColliders != null) {
                     foreach (var cap in postColliders.GetComponents<CapsuleCollider>()) {
-                        if (cap != null && _capsuleBaseRadius.TryGetValue(cap.GetInstanceID(), out float radius))
+                        if (cap != null && _capsuleBaseRadius.TryGetValue(cap.GetEntityId(), out float radius))
                             cap.radius = radius;
                     }
                 }
 
                 foreach (var child in t.GetComponentsInChildren<Transform>(true)) {
                     if (child == null) continue;
-                    int id = child.GetInstanceID();
+                    EntityId id = child.GetEntityId();
                     if (_framePartBaseScale.TryGetValue(id, out Vector3 partScale)) child.localScale = partScale;
                     if (_framePartBasePosition.TryGetValue(id, out Vector3 partPos)) child.localPosition = partPos;
                 }
@@ -920,7 +920,7 @@ namespace DashFallMod
                 };
             }
 
-            EventManager.TriggerEvent("Event_CompetitiveAdjustments_OnArenaSync", message);
+            ModEvents.TriggerEvent("Event_CompetitiveAdjustments_OnArenaSync", message);
         }
 
         /// <summary>
@@ -978,7 +978,7 @@ namespace DashFallMod
                 Mathf.Abs(lx.z) * localScale.x + Mathf.Abs(ly.z) * localScale.y + Mathf.Abs(lz.z) * localScale.z);
         }
 
-        private static readonly Dictionary<int, int> _loggedGoalFrontPin = new Dictionary<int, int>();
+        private static readonly Dictionary<EntityId, int> _loggedGoalFrontPin = new Dictionary<EntityId, int>();
 
         /// <summary>
         /// Re-reported whenever the numbers behind the pin change, because the difference
@@ -986,7 +986,7 @@ namespace DashFallMod
         /// nothing" is invisible in game on a rink you have not seen at vanilla scale.
         /// </summary>
         private static void LogGoalFrontPinOnce(
-            int rootId, string name, float frontOffsetZ, float sZ, float gZ, float worldShiftZ, float localShiftZ)
+            EntityId rootId, string name, float frontOffsetZ, float sZ, float gZ, float worldShiftZ, float localShiftZ)
         {
             int signature;
             unchecked { signature = frontOffsetZ.GetHashCode() * 397 ^ sZ.GetHashCode() * 31 ^ gZ.GetHashCode(); }
@@ -998,13 +998,13 @@ namespace DashFallMod
                 $" -> world shift {worldShiftZ:F4} m, local shift {localShiftZ:F4} m.");
         }
 
-        private static readonly HashSet<int> _loggedGoalPinSkipped = new HashSet<int>();
+        private static readonly HashSet<EntityId> _loggedGoalPinSkipped = new HashSet<EntityId>();
 
         /// <summary>
         /// Says so when the pin was wanted but could not be expressed, so the case reads
         /// differently in the log from "the pin ran" and from "the pin was never needed".
         /// </summary>
-        private static void LogGoalPinSkippedOnce(int rootId, string name, Transform parent)
+        private static void LogGoalPinSkippedOnce(EntityId rootId, string name, Transform parent)
         {
             if (!_loggedGoalPinSkipped.Add(rootId)) return;
 
@@ -1059,7 +1059,7 @@ namespace DashFallMod
             _warnedLevelRootBaselineOffset = false;
         }
 
-        private static readonly HashSet<int> _loggedGoalTriggerParentage = new HashSet<int>();
+        private static readonly HashSet<EntityId> _loggedGoalTriggerParentage = new HashSet<EntityId>();
 
         /// <summary>
         /// Reports where the scoring volume sits relative to the goal, once per goal.
@@ -1075,7 +1075,7 @@ namespace DashFallMod
         /// </summary>
         private static void LogGoalTriggerParentageOnce(Goal goal)
         {
-            if (goal == null || _loggedGoalTriggerParentage.Contains(goal.transform.GetInstanceID())) return;
+            if (goal == null || _loggedGoalTriggerParentage.Contains(goal.transform.GetEntityId())) return;
 
             try
             {
@@ -1110,7 +1110,7 @@ namespace DashFallMod
 
                 // Only after something was actually said, so a scan that ran too early
                 // retries on the next pass instead of latching silence.
-                _loggedGoalTriggerParentage.Add(goalRoot.GetInstanceID());
+                _loggedGoalTriggerParentage.Add(goalRoot.GetEntityId());
             }
             catch { }
         }
@@ -1165,7 +1165,7 @@ namespace DashFallMod
                 // We only change the transform when the current scale differs from the
                 // target to avoid repeatedly disrupting the cloth simulation.
                 var t = goal.transform;
-                int rootId = t.GetInstanceID();
+                EntityId rootId = t.GetEntityId();
 
                 // Off the object, not off a live measurement, for the same reason the level
                 // root is: a goal we have already scaled must never be re-measured as if it
@@ -1314,7 +1314,7 @@ namespace DashFallMod
                     bool hadCloth = cloth != null && cloth.enabled;
                     if (hadCloth) {
                         // Record the scale the net is running at BEFORE we change anything.
-                        _clothScaleWhenSuspended[cloth.GetInstanceID()] = cloth.transform.lossyScale;
+                        _clothScaleWhenSuspended[cloth.GetEntityId()] = cloth.transform.lossyScale;
                         cloth.enabled = false;
                     }
 
@@ -1328,7 +1328,7 @@ namespace DashFallMod
 
                 // The goal is at its target scale and position: the runner no longer has
                 // to force a pass on its account.
-                _compensatedGoalIds.Add(goal.GetInstanceID());
+                _compensatedGoalIds.Add(goal.GetEntityId());
 
                 // ── Post collider thickness ───────────────────────────────────────
                 // Goal Post Collider holds 3 CapsuleColliders for the physical posts.
@@ -1337,7 +1337,7 @@ namespace DashFallMod
                 {
                     foreach (var cap in postColliderT.GetComponents<CapsuleCollider>())
                     {
-                        int id = cap.GetInstanceID();
+                        EntityId id = cap.GetEntityId();
                         if (!_capsuleBaseRadius.ContainsKey(id))
                             _capsuleBaseRadius[id] = cap.radius;
                         cap.radius = enabled
@@ -1429,16 +1429,18 @@ namespace DashFallMod
         // Goals the last SyncGoals pass brought to their target. Filled there; this set was
         // declared and checked without ever being added to, which made every goal read as
         // new and forced the full re-apply once a second for the whole session.
-        private static readonly HashSet<int> _compensatedGoalIds = new HashSet<int>();
+        private static readonly HashSet<EntityId> _compensatedGoalIds = new HashSet<EntityId>();
 
         private static bool HasUncompensatedGoal() {
             foreach (var g in UnityEngine.Object.FindObjectsByType<Goal>(FindObjectsSortMode.None))
-                if (g != null && !_compensatedGoalIds.Contains(g.GetInstanceID())) return true;
+                if (g != null && !_compensatedGoalIds.Contains(g.GetEntityId())) return true;
             return false;
         }
     }
 
-    [HarmonyPatch(typeof(BaseGameMode<BaseGameModeConfig>), "OnGameStateChanged")]
+    // HandleGameStateChanged is what OnGameStateChanged(old, new) was up to B1231. The beta's
+    // OnGameStateChanged is the event handler in front of it and takes the message instead.
+    [HarmonyPatch(typeof(BaseGameMode<BaseGameModeConfig>), "HandleGameStateChanged")]
     public static class RefreshOnPregame {
         [HarmonyPrefix]
         public static bool Prefix(GameState oldGameState, GameState newGameState) {

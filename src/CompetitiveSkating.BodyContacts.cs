@@ -68,7 +68,7 @@ namespace CompetitiveSkatingMod
             if (Body.Player == null || other.Player == null) return;
             if (Body.Player.Role == PlayerRole.Goalie || other.Player.Role == PlayerRole.Goalie) return;
             if (Body.Player.Team == other.Player.Team) return;
-            if (Body.HasSlipped || Body.HasFallen.Value || other.HasSlipped || other.HasFallen.Value) return;
+            if (Body.HasSlipped || Body.HasFallen || other.HasSlipped || other.HasFallen) return;
             if (!Body.IsGrounded || !other.IsGrounded) return;
             if (!BodyContacts.TryGetSnapshot(Body, out var myVelocity)) return;
             if (!BodyContacts.TryGetSnapshot(other, out var theirVelocity)) return;
@@ -97,11 +97,11 @@ namespace CompetitiveSkatingMod
         // All keyed by instance ID. The contact callback is handed collider IDs and has
         // no business calling into Unity objects, so everything it needs is snapshotted
         // here once per tick by Track().
-        private static readonly Dictionary<int, int> ColliderOwner = new Dictionary<int, int>();
-        private static readonly Dictionary<int, Vector3> Vel = new Dictionary<int, Vector3>();
-        private static readonly Dictionary<int, Vector3> Pos = new Dictionary<int, Vector3>();
-        private static readonly Dictionary<int, bool> Down = new Dictionary<int, bool>();
-        private static readonly Dictionary<int, BodyContactRecorder> Recorders = new Dictionary<int, BodyContactRecorder>();
+        private static readonly Dictionary<EntityId, EntityId> ColliderOwner = new Dictionary<EntityId, EntityId>();
+        private static readonly Dictionary<EntityId, Vector3> Vel = new Dictionary<EntityId, Vector3>();
+        private static readonly Dictionary<EntityId, Vector3> Pos = new Dictionary<EntityId, Vector3>();
+        private static readonly Dictionary<EntityId, bool> Down = new Dictionary<EntityId, bool>();
+        private static readonly Dictionary<EntityId, BodyContactRecorder> Recorders = new Dictionary<EntityId, BodyContactRecorder>();
 
         private static bool _enabled;
 
@@ -131,14 +131,14 @@ namespace CompetitiveSkatingMod
         {
             if (b == null || b.Rigidbody == null) return;
 
-            int id = b.GetInstanceID();
+            EntityId id = b.GetEntityId();
             if (!Vel.ContainsKey(id))
             {
                 foreach (var collider in b.GetComponentsInChildren<Collider>(includeInactive: true))
                 {
                     if (collider == null || collider.isTrigger || collider.attachedRigidbody != b.Rigidbody) continue;
                     collider.hasModifiableContacts = true;
-                    ColliderOwner[collider.GetInstanceID()] = id;
+                    ColliderOwner[collider.GetEntityId()] = id;
                 }
 
                 var recorder = b.GetComponent<BodyContactRecorder>();
@@ -149,34 +149,34 @@ namespace CompetitiveSkatingMod
 
             Vel[id] = b.Rigidbody.linearVelocity;
             Pos[id] = b.Rigidbody.position;
-            Down[id] = b.HasFallen.Value;
+            Down[id] = b.HasFallen;
         }
 
         public static void Forget(PlayerBodyV2 b)
         {
             if (b == null) return;
 
-            int id = b.GetInstanceID();
+            EntityId id = b.GetEntityId();
             Vel.Remove(id);
             Pos.Remove(id);
             Down.Remove(id);
             Recorders.Remove(id);
             foreach (var collider in b.GetComponentsInChildren<Collider>(includeInactive: true))
             {
-                if (collider != null) ColliderOwner.Remove(collider.GetInstanceID());
+                if (collider != null) ColliderOwner.Remove(collider.GetEntityId());
             }
         }
 
         public static bool TryGetSnapshot(PlayerBodyV2 b, out Vector3 vel)
         {
             vel = Vector3.zero;
-            return b != null && Vel.TryGetValue(b.GetInstanceID(), out vel);
+            return b != null && Vel.TryGetValue(b.GetEntityId(), out vel);
         }
 
         internal static bool TryGetRecorder(PlayerBodyV2 b, out BodyContactRecorder recorder)
         {
             recorder = null;
-            return b != null && Recorders.TryGetValue(b.GetInstanceID(), out recorder) && recorder != null;
+            return b != null && Recorders.TryGetValue(b.GetEntityId(), out recorder) && recorder != null;
         }
 
         /// <summary>True when the victim was already moving away from the rammer.</summary>
@@ -209,8 +209,8 @@ namespace CompetitiveSkatingMod
                 for (int i = 0; i < pairs.Length; i++)
                 {
                     ModifiableContactPair pair = pairs[i];
-                    if (!ColliderOwner.TryGetValue(pair.colliderInstanceID, out int a)
-                        || !ColliderOwner.TryGetValue(pair.otherColliderInstanceID, out int b)
+                    if (!ColliderOwner.TryGetValue(pair.colliderEntityId, out EntityId a)
+                        || !ColliderOwner.TryGetValue(pair.otherColliderEntityId, out EntityId b)
                         || a == b || pair.contactCount == 0
                         || !Vel.TryGetValue(a, out var velA) || !Vel.TryGetValue(b, out var velB)
                         || !Pos.TryGetValue(a, out var posA) || !Pos.TryGetValue(b, out var posB))

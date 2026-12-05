@@ -32,7 +32,7 @@ namespace DashFallMod
         private static float   _originalReverbMinDistance = -1f;
         private static Vector3 _originalReverbPosition;
         private static bool    _originalReverbActive;
-        private static int     _reverbBaselineZoneId;
+        private static EntityId     _reverbBaselineZoneId;
         private static bool    _loggedVanillaServerSkip;
 
         // Vanilla board PhysicsMaterial, captured lazily from the original arena
@@ -56,11 +56,11 @@ namespace DashFallMod
 
         // Level Default resize state (baseline captured before the first scale).
         private static Transform _scaledLevelRoot;
-        private static int       _scaledLevelRootId;
+        private static EntityId       _scaledLevelRootId;
         private static Vector3   _levelRootBaseScale = Vector3.one;
         private static Vector3   _levelRootBasePos   = Vector3.zero;
 
-        private static readonly Dictionary<int, Vector3> _clothScaleWhenSuspended = new Dictionary<int, Vector3>();
+        private static readonly Dictionary<EntityId, Vector3> _clothScaleWhenSuspended = new Dictionary<EntityId, Vector3>();
 
         private static void SyncArenaVisuals(
             bool enabled,
@@ -335,7 +335,7 @@ namespace DashFallMod
         {
             var targets = new List<ArenaProxyVisual.Target>(256);
             stranded = new List<Transform>();
-            var strandedUnitIds = new HashSet<int>();
+            var strandedUnitIds = new HashSet<EntityId>();
 
             // Scans Renderer, not MeshRenderer: a crowd built from SkinnedMeshRenderers
             // can never be statically batched, and looking only at MeshRenderer would omit
@@ -375,7 +375,7 @@ namespace DashFallMod
                 // stay in the list. Dropping it would empty the target list on every
                 // rebuild and hand the visual straight back to the bundled prefab.
                 if (!mr.enabled && !ArenaProxyVisual.IsOwnedBy(mr, ArenaProxyVisual.ArenaGroupKey)) continue;
-                if (goalRendererIds.Contains(mr.GetInstanceID())) continue;
+                if (goalRendererIds.Contains(mr.GetEntityId())) continue;
                 if (IsUnderGoal(mr.transform)) continue;
 
                 // Scenery-loader content already rides a scaler transform carrying this
@@ -416,7 +416,7 @@ namespace DashFallMod
 
                         if (TryResolveSceneryContainer(mr.transform, out Transform container))
                         {
-                            if (strandedUnitIds.Add(container.GetInstanceID()))
+                            if (strandedUnitIds.Add(container.GetEntityId()))
                             {
                                 stranded.Add(container);
                                 if (strandedSample == null) strandedSample = DescribeTransformPath(container);
@@ -617,16 +617,16 @@ namespace DashFallMod
         /// Every renderer any Goal owns, by instance id. Goals are proxied per goal with a
         /// delta that also carries GoalSizeScale, so the arena group must never touch one.
         /// </summary>
-        private static HashSet<int> CollectGoalRendererIds()
+        private static HashSet<EntityId> CollectGoalRendererIds()
         {
-            var ids = new HashSet<int>();
+            var ids = new HashSet<EntityId>();
 
             foreach (var goal in UnityEngine.Object.FindObjectsByType<Goal>(FindObjectsSortMode.None))
             {
                 if (goal == null) continue;
 
                 foreach (var r in goal.transform.GetComponentsInChildren<Renderer>(true))
-                    if (r != null) ids.Add(r.GetInstanceID());
+                    if (r != null) ids.Add(r.GetEntityId());
             }
 
             return ids;
@@ -668,12 +668,12 @@ namespace DashFallMod
         {
             if (levelRoot == null) return;
 
-            if (_scaledLevelRootId != levelRoot.GetInstanceID())
+            if (_scaledLevelRootId != levelRoot.GetEntityId())
             {
                 // Hand the previous root back before adopting a new one, so a root that
                 // FindArenaRoot stops choosing is not left carrying our scale.
                 RestoreLevelDefaultScale();
-                _scaledLevelRootId = levelRoot.GetInstanceID();
+                _scaledLevelRootId = levelRoot.GetEntityId();
             }
             _scaledLevelRoot = levelRoot;
 
@@ -748,7 +748,7 @@ namespace DashFallMod
             // ran would have been most useful. The baseline is in here too, because a
             // baseline captured from an already-scaled root is how a rejoin ends up
             // misaligned.
-            Debug.Log($"[COMPADJUST] Resized '{DescribeTransformPath(levelRoot)}' (id={levelRoot.GetInstanceID()}) " +
+            Debug.Log($"[COMPADJUST] Resized '{DescribeTransformPath(levelRoot)}' (id={levelRoot.GetEntityId()}) " +
                       $"from base scale {_levelRootBaseScale} to {targetScale}, base pos {_levelRootBasePos} -> {targetPos}. " +
                       DescribeBarrierColliderProbe(levelRoot));
         }
@@ -847,7 +847,7 @@ namespace DashFallMod
                         && name.IndexOf("rink", StringComparison.OrdinalIgnoreCase) < 0
                         && name.IndexOf("arena", StringComparison.OrdinalIgnoreCase) < 0) continue;
 
-                    sb.Append($"['{name}' id={t.GetInstanceID()} scale={t.localScale} " +
+                    sb.Append($"['{name}' id={t.GetEntityId()} scale={t.localScale} " +
                               $"marked={(t.GetComponent<ArenaBaselineMarker>() != null)} " +
                               $"scene={t.gameObject.scene.name} children={t.childCount}" +
                               $"{(t == chosen ? " <-- CHOSEN" : string.Empty)}] ");
@@ -865,7 +865,7 @@ namespace DashFallMod
         private static void ResetLevelRootBaseline()
         {
             _scaledLevelRoot = null;
-            _scaledLevelRootId = 0;
+            _scaledLevelRootId = EntityId.None;
             _levelRootBaseScale = Vector3.one;
             _levelRootBasePos = Vector3.zero;
             _proxyWanted = false;
@@ -909,7 +909,7 @@ namespace DashFallMod
             Physics.SyncTransforms();
             foreach (var c in toEnable) {
                 if (c == null) continue;
-                int id = c.GetInstanceID();
+                EntityId id = c.GetEntityId();
                 bool rebuild = _clothScaleWhenSuspended.TryGetValue(id, out var before)
                                && !ApproxEqual(before, c.transform.lossyScale);
                 _clothScaleWhenSuspended.Remove(id);
@@ -939,7 +939,7 @@ namespace DashFallMod
             {
                 var cloth = goal != null ? goal.NetCloth : null;
                 if (cloth != null && cloth.enabled) {
-                    _clothScaleWhenSuspended[cloth.GetInstanceID()] = cloth.transform.lossyScale;
+                    _clothScaleWhenSuspended[cloth.GetEntityId()] = cloth.transform.lossyScale;
                     cloth.enabled = false;
                     disabled.Add(cloth);
                 }
@@ -1504,7 +1504,7 @@ namespace DashFallMod
             // destroys the zone and the line above resolves a new one, but the old sentinel
             // said "already captured", so the new zone kept the previous zone's numbers as
             // its vanilla baseline. Re-capturing per instance is what makes a reload safe.
-            int zoneId = reverbZone.GetInstanceID();
+            EntityId zoneId = reverbZone.GetEntityId();
             if (_reverbBaselineZoneId != zoneId)
             {
                 _reverbBaselineZoneId = zoneId;
@@ -1593,7 +1593,7 @@ namespace DashFallMod
             _cachedReverbZone = null;
             _originalReverbMaxDistance = -1f;
             _originalReverbMinDistance = -1f;
-            _reverbBaselineZoneId = 0;
+            _reverbBaselineZoneId = EntityId.None;
         }
     }
 

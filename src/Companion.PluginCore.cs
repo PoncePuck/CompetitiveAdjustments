@@ -65,8 +65,7 @@ namespace CompetitiveCompanion
                 HarmonyPatchHelper.PatchNamespaces(CCHarmony, "CompetitiveCompanion");
                 Debug.Log($"[{CompetitiveAdjustments.SharedConstants.MOD_NAME}] Harmony patching complete.");
 
-                EventManager.AddEventListener("Event_Client_OnClientStarted", LoadSyncHandler);
-                EventManager.AddEventListener("Event_OnClientStarted", LoadSyncHandler);
+                EventManager.Subscribe<ClientStarted>(OnClientStarted);
                 EventListenersPresent = true;
 
                 // Try immediately in case the startup event already fired before this plugin enabled.
@@ -99,8 +98,7 @@ namespace CompetitiveCompanion
 
                 if (EventListenersPresent)
                 {
-                    EventManager.RemoveEventListener("Event_Client_OnClientStarted", LoadSyncHandler);
-                    EventManager.RemoveEventListener("Event_OnClientStarted", LoadSyncHandler);
+                    EventManager.Unsubscribe<ClientStarted>(OnClientStarted);
                 }
                 UnloadSyncHandler();
 
@@ -113,7 +111,9 @@ namespace CompetitiveCompanion
             }
         }
 
-        public static void LoadSyncHandler(Dictionary<string, object> message = null)
+        private static void OnClientStarted(ClientStarted _) => LoadSyncHandler();
+
+        public static void LoadSyncHandler()
         {
             try
             {
@@ -341,19 +341,13 @@ namespace CompetitiveCompanion
                 Debug.Log($"[{CompetitiveAdjustments.SharedConstants.MOD_NAME}] Synced server config (PuckScale={receivedPackage.PuckScale}, LegPadOffset={receivedPackage.LegPadOffset}, flags=0x{receivedPackage.BoolFlags:X4})");
                 
                 // Apply the puck scale to any existing pucks immediately
-                if (PuckManager.Instance != null)
+                IReadOnlyList<Puck> pucks = PuckRegistry.GetPucks();
+                UnityEngine.Vector3 puckScale = CompetitivePuckTweaks.src.PuckPatch.GetSyncedPuckScaleVector();
+                Debug.Log($"[{CompetitiveAdjustments.SharedConstants.MOD_NAME}] Applying puck scale {puckScale} to {pucks.Count} existing pucks");
+                foreach (Puck puck in pucks)
                 {
-                    List<Puck> pucks = PuckManager.Instance.GetPucks();
-                    if (pucks != null)
-                    {
-                        UnityEngine.Vector3 puckScale = CompetitivePuckTweaks.src.PuckPatch.GetSyncedPuckScaleVector();
-                        Debug.Log($"[{CompetitiveAdjustments.SharedConstants.MOD_NAME}] Applying puck scale {puckScale} to {pucks.Count} existing pucks");
-                        foreach (Puck puck in pucks)
-                        {
-                            if (puck == null) continue;
-                            puck.transform.localScale = puckScale;
-                        }
-                    }
+                    if (puck == null) continue;
+                    puck.transform.localScale = puckScale;
                 }
             }
             catch (Exception e)

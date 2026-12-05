@@ -83,7 +83,7 @@ namespace DashFallMod
                                  PoncePuck.Keybinds.ServerBridge.ReceivedFeatures.SprintShoulderTrailEnabled;
 
             bool emitting = clientEnabled && serverEnabled &&
-                            _body.IsSprinting.Value && _body.IsGrounded && !_body.IsSliding.Value;
+                            _body.IsSprinting && _body.IsGrounded && !_body.IsSliding;
 
             if (emitting != _wasEmitting)
             {

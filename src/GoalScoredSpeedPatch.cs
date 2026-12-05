@@ -4,7 +4,9 @@ using System.Reflection;
 using System.Reflection.Emit;
 
 namespace DashFallMod {
-    [HarmonyPatch(typeof(StandardGameMode<StandardGameModeConfig>), "OnGoalScored")]
+    // HandleGoalScored is the beta's name for OnGoalScored; it still builds the goal chat line
+    // from puck.Speed and puck.ShotSpeed, which is what the transpiler looks for.
+    [HarmonyPatch(typeof(StandardGameMode<StandardGameModeConfig>), "HandleGoalScored")]
     public static class GoalScoredSpeedPatch {
         private static readonly FieldInfo _speedField = AccessTools.Field(typeof(Puck), "Speed");
         private static readonly MethodInfo _shotSpeedGetter = AccessTools.PropertyGetter(typeof(Puck), "ShotSpeed");

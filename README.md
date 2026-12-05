@@ -1,6 +1,6 @@
 # CompetitiveAdjustments
 
-Server-side and client-side gameplay, physics, visual, and network adjustments for **Puck (B897)**.
+Server-side and client-side gameplay, physics, visual, and network adjustments for **Puck** (this branch: the Steam beta branch; see [Game beta branch](#game-beta-branch)).
 
 Built as a BepInEx-style plugin DLL loaded from `Puck/Plugins/CompetitiveAdjustments/`. Server config is a single nested JSON; client preferences are stored per-user. Clients joining a server without this mod stay fully inert. No Harmony patches install and no visuals change.
 
@@ -15,6 +15,8 @@ Built as a BepInEx-style plugin DLL loaded from `Puck/Plugins/CompetitiveAdjustm
 ### Stamina
 - Separate skater and goalie regeneration and drain curves.
 - `SprintStaminaDrainRateOffset` corrects floating point drift on sprint drain.
+- `LegacyStaminaRounding` (CompTweaks, off by default) keeps the stamina arithmetic of B1231 on the beta. Stamina replicates as one byte, and up to B1231 the server rounded its own value down to that byte's step whenever the step changed, so every drain cost a whole number of 1/255 steps, rounded up. The beta keeps the value exact, which on its own makes sprint last about 10% longer at the stock rate and small continuous drains (the skating costs) up to twice as long. Every stamina value in the config was tuned on the old arithmetic; `false` is the beta's own.
+- `LegacyStaminaRecoveryRounding` (CompTweaks, off by default, only read while `LegacyStaminaRounding` is on) is the recovery half of the same rounding. In B1231 a gain that crossed a step lost what it had above it, which slows recovery by 2% at the stock rate (10.2 s for a full bar instead of 10) and by a quarter or more at some `StaminaRegenerationRate` / `FixedDeltaTime` pairs. `true` keeps that; `false` rounds drains only, so recovery runs at the exact configured rate.
 
 ### Visuals
 - Arena rescale, offset, and rotation, with a custom arena prefab and collider clone.
@@ -34,6 +36,7 @@ Built as a BepInEx-style plugin DLL loaded from `Puck/Plugins/CompetitiveAdjustm
 - Stick-body collision (`StickBodyCollision`). A stick can be stopped from pushing or turning what it hits on another player, with one switch each (all off by default): `StickImmovableSkaters` for a skater's body, `StickImmovableGoalies` for a goalie's body without the pads, `StickImmovableGoaliePads` for a goalie's leg pads.
 - Mid-stick collider, disable shaft/stick collision, alter stick positioner output, stick speed decay.
 - Client-side blade spin clamp (Free Blade Spin Lock) with configurable min/max.
+- `StickFollowsBodyTeleport` (CompTweaks, on by default, server only): a stick is moved with a body that teleports. B1231's `PlayerBody.Server_Teleport` moved the stick too, zeroed its velocity and reset its PID controllers. The beta has no teleport, so a body that is moved directly (another mod placing players on a faceoff dot after the respawn, for instance) leaves its stick behind, and the stick's controller drags it back across the rink at extreme speed. When a body moves more than 1.5 m or turns more than 60 degrees in one physics tick, its stick is moved by the same motion; a stick more than 5 m from its body is put back where the game spawns one. Both zero the stick's velocity and reset its controllers. With `Dashfall.EnableDebugLogs` on, each one is logged as `[StickTeleportFollow]`.
 
 ### Puck
 - Puck scale, server driven, applied to all live pucks.
@@ -75,7 +78,7 @@ The enable flag rides a spare bit of `ConfigSyncPackage.BoolFlags` rather than o
 - Post-slide turn curve.
 - Solver iterations, fixed delta time.
 - Soft boards (`EnableSoftBoards`).
-- Board bounce tweak (`EnableJohnBoardBounceTweak`, off by default). A stick pressed against the boards pushes its player away from them and turns them; with this on, `JohnBoardBounceLinearReduction` (default `0.15`) of the push is cancelled and the turn is left as it is. The flag used not to be read at all and the reduction was always applied, so a server that wants to keep that behaviour has to set the flag to `true`.
+- Board bounce tweak (`EnableJohnBoardBounceTweak`, off by default). A stick pressed against the boards pushes its player away from them and turns them; with this on, `JohnBoardBounceLinearReduction` (default `0.15`) of the push is cancelled and the turn is left as it is. The flag used not to be read at all and the reduction was always applied, so a server that wants to keep that behaviour has to set the flag to `true`. It only acts on the boards: the reduction used to be applied on every surface the stick ray landed on, which on the ice was a push straight down on the body that grew as the blade came in close (lower stance, slow stand-up and scraping the ice in a crouch while handling the puck near the feet).
 
 ### Skating (CompetitiveSkating)
 
@@ -93,6 +96,7 @@ If the standalone plugin is still installed alongside, the section stands down a
 - **Chunked position sync** ([src/Net/](src/Net/)). Replaces the vanilla 16-bit position quantisation with a per-object chunk offset table. Vanilla precision (1.5 mm grid) is preserved while range extends to +/-4 km. Hysteresis-driven chunk handoffs with deferred apply by tickId. A client-side reject filter guards against the rare cross-channel race.
 - Reliable bulk snapshot on late join, plus a client-initiated request once the client's CMM handler is registered.
 - Inert on vanilla servers, gated on `_hasSyncedTweaks`.
+- `SyncClockCatchUp` (CompTweaks, on by default, server only): the time stamped on object updates keeps up with real time after the server stalls ([SyncClockGuard.cs](src/SyncClockGuard.cs)). That time is simulated time, and Unity skips whatever part of a frame is over its per-frame cap, so after one long frame (the one that respawns every player for a faceoff, for instance) the stamps are behind for good. Clients run their playback on real time and correct by at most 4%, so until they have eased back they draw every moving object coasting past its newest update, sticks most visibly: "sticks go ultra fast for a second or two after a faceoff". The skipped time is put back on the stamp on the next tick; a server that falls behind some other way for more than 0.3 s is corrected the same way. The simulation itself is untouched. Silent by default; with `Dashfall.EnableDebugLogs` on, every correction and every server frame over 50 ms is logged as `[SyncClock]` (at most one line per 5 s), and one line reports the simulation mode, step rate and frame cap.
 
 ## Repository layout
 
@@ -149,7 +153,7 @@ Targets `netstandard2.1`. The output DLL is auto-copied to the configured deploy
 References (resolved from `libs/`):
 
 - `0Harmony.dll`
-- `Puck.dll`, `Assembly-CSharp-firstpass.dll`
+- `Puck.dll`, `Puck.Core.dll`, `Puck.UI.dll`, `Assembly-CSharp-firstpass.dll`
 - Unity engine modules: `Core`, `Physics`, `Cloth`, `Audio`, `JSONSerialize`, `UIElements`, `UI`, `TextRendering`, `AssetBundle`
 - `Unity.Netcode.Runtime`, `Unity.Collections`, `Unity.InputSystem`, `Unity.TextMeshPro`
 - `DOTween`, `AYellowpaper.SerializedCollections`, `System.Memory`, `System.Text.Json`
@@ -157,6 +161,42 @@ References (resolved from `libs/`):
 ### Asset bundles
 
 `assets/compassets` and `assets/groin` are Unity-built AssetBundles consumed at plugin load. The `CompAssets/` directory contains the Unity project that produces them. Rebuild via *Assets > Build CompAssets Bundle* in Unity. The build target then copies the result to the deploy folder.
+
+## Game beta branch
+
+This branch (`oomtm-dev-claude-beta`) targets the Steam **beta** branch of Puck. `libs/` holds the beta's `Managed` assemblies and the project additionally references `Puck.Core.dll` and `Puck.UI.dll`, which the beta split out of `Puck.dll`. It does not build against B897/B1231 any more; the pre-beta mod stays on `oomtm-dev-claude`.
+
+The beta is a restructuring of the game code more than a behaviour change, so the port is a mapping:
+
+| Up to B1231 | Beta | Where the mod handles it |
+| --- | --- | --- |
+| `Manager.Instance` singletons | private static `instance` on `MonoBehaviourSingleton<T>` / `NetworkBehaviourSingleton<T>` | `MonoSingleton<T>.Instance`, `NetSingleton<T>.Instance` in [GameAccess.cs](src/GameAccess.cs) |
+| `PlayerManager.GetPlayers()`, `PuckManager.GetPucks()` | static `PlayerRegistry`, `PuckRegistry` | called directly; `GameAccess.GetSpawnedPlayers()` |
+| `EventManager.AddEventListener("Event_...", dict)` | `EventManager.Subscribe<T>(Action<T>)` with typed messages (`LevelSpawned`, `PlayerBodySpawned`, `PlayerGameStateChanged`, `ClientConnectedToServer`, ...) | each subscriber |
+| `body.Stamina.Value`, `body.IsSliding.Value` (public network variables) | get-only properties over private variables | reads use the property, writes use `SetStamina` / `SetSpeed` / `SetIsExtendedLeft` / `SetIsExtendedRight` |
+| `DashLeft()` / `DashRight()`, `TwistLeft()` / `TwistRight()`, `OnSlip`, `OnFall`, `OnStandUp`, `HandleInputs` | private `Dash(float)`, `Twist(float)` (-1 left, +1 right), `Slip`, `Fall`, `StandUp`, `ApplyInputs` | patches retargeted; calls go through `GameAccess` |
+| `Server_OnCollisionDeferred` | `Server_OnImpactReported` | [StickOnBodyCollisions.cs](src/StickOnBodyCollisions.cs) |
+| `GetInstanceID()` (int) | `GetEntityId()` (`EntityId`) | every id table in the mod |
+| `GoalController.Awake`, `PuckManager.Server_SpawnPucksForPhase`, `PuckManager.AddPuck` | `Goal.Awake`, `PuckManager.OnPucksForPhaseSpawnRequested`, `PuckRegistry.Add` (from `Puck.OnNetworkPostSpawn`) | [SmallPatches.cs](src/SmallPatches.cs) |
+| `BaseGameMode.OnGameStateChanged(old, new)`, `StandardGameMode.OnGoalScored` | `HandleGameStateChanged`, `HandleGoalScored` | [GoalNetTweaks.cs](src/GoalNetTweaks.cs), [GoalScoredSpeedPatch.cs](src/GoalScoredSpeedPatch.cs) |
+| `ReplayPlayer`, string replay event names | `ReplayPlayback`, `ReplayEventType` enum | [ReplayLegPads.cs](src/ReplayLegPads.cs) |
+| `UIManager.UIDocument`, `.Chat`, `.MainMenu`, `.PauseMenu` | `UIManager.RootVisualElement`; views are components on the UIManager object | `GetView<T>()` in `GameAccess` |
+| writing `UIState.IsMouseRequired` | `UIState` is rebuilt by UIManager every frame | `UiInputHold` (a prefix on the `GlobalStateManager.UIState` setter) |
+| `UIManager.OnAllChatActionPerformed` / `OnTeamChatActionPerformed` | `UINavigator.RequestChatInput` | [DashFall.ChatSuppress.cs](src/DashFall.ChatSuppress.cs) |
+| `NetworkingUtils` | `NetworkUtils` | `src/Net/` |
+| `AdminManager.IsSteamIdAdmin(steamId)` | `IsServerAdmin(clientId, steamId)` | [AdminConfigEditor.cs](src/AdminConfigEditor.cs) |
+| `Stick.Server_Teleport` | removed, nothing teleports | patch removed |
+| stamina rounded to its replicated byte on every change | stamina kept exact on the server | `StaminaRounding` in `GameAccess`, [StaminaPatch.cs](src/StaminaPatch.cs) |
+
+**Events for other mods.** The beta has no string-keyed events, so named events shared between mods (`Event_OnDive`, `oomtm450_ruleset`, `Event_CompetitiveAdjustments_OnArenaSync`) travel as `KeyValuePair<string, Dictionary<string, object>>`: the key is the old event name, the value the old payload. `ModEvents` in [GameAccess.cs](src/GameAccess.cs) wraps this with `TriggerEvent`, `AddEventListener` and `RemoveEventListener`, and is the same helper on the same channel as `Codebase.ModEvents` in the `beta` branch of the Ruleset mods, whose Ruleset and Stats mods listen for `oomtm450_ruleset` (`dive` + `duration`) and `Event_CompetitiveAdjustments_OnArenaSync` (`ArenaScaleWorldX/Y/Z`, `ArenaOffsetX/Y/Z`) through it.
+
+**What has been checked.** The mod compiles against the beta assemblies, every Harmony patch in the built DLL resolves against them (target method declared on the patched type, parameter names and types, `___field` injections), and every name looked up by reflection exists. Each patched game method was compared with its B1231 body. None of it has been run in the game, so prefab-level assumptions (child object names such as `Goal Post Collider`, the UI root's layout, the asset bundles built with the older Unity) still need an in-game pass.
+
+**Crouch trace.** `DebugCrouchTrace` (CompTweaks, off by default) is a diagnostic for a crouch that is slow to stand back up. It changes nothing in play. When on, the server logs lines tagged `[COMPADJUST][CrouchTrace]` for each player: every slide input change with how long it was held, how long the body then took to reach standing height again (`standing again`, or `STILL LOW` if it has not after 0.6 s), a `STOPPED RISING` line when the body stops short of standing, listing every collider around it, whose it is and whether physics lets the two touch, a `rise profile` line after every slide release, with the height, vertical speed, flat speed, drag, the vertical acceleration the game's hover and gravity do not account for (`extra`), held keys, body state, the puck and anything the body touches every 0.05 s for 1.2 s or until the next slide input, every tilt past the upright threshold, every slip with the call chain that asked for it, and how long balance took to recover ([CrouchTrace.cs](src/CrouchTrace.cs)).
+
+**Stamina trace.** `DebugStaminaTrace` (CompTweaks, off by default) is a diagnostic for a stamina regeneration rate that seems to have no effect. It changes nothing in play. When on, the server logs lines tagged `[COMPADJUST][StaminaTrace]`: `rates written` each time the stamina values go onto a body (at spawn, and on `/reload` or an admin edit), with which prefab the body is, the rate asked for, the rate the body then really holds, and whether the CompTweaks section is on; and `recovered` for every stretch of a second or more in which a player is not sprinting and the bar is not full, with how far the bar moved, in how much game time and real time, what the body's rate should have added, what was added, and what drains took off in the same stretch ([StaminaTrace.cs](src/StaminaTrace.cs)).
+
+**Speed trace.** `DebugSpeedTrace` (CompTweaks, off by default) is a diagnostic for a skater that loses too much speed after letting go of sprint. It changes nothing in play. When on, the server logs lines tagged `[COMPADJUST][SpeedTrace]`: `sprint OFF` the tick a player stops sprinting, with the speed, the inputs the server holds and every value the game's movement runs on for that body (caps, acceleration, drags, rigidbody damping); then one line every half second for four seconds with the speed, its change, how much of the change the game's own drag and acceleration account for, and how much they do not ([SpeedTrace.cs](src/SpeedTrace.cs)).
 
 ## Configuration
 

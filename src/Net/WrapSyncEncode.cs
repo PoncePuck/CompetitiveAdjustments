@@ -517,9 +517,9 @@ namespace DashFallMod.Net
                 // unmodded server would have sent for this pose, saturation included.
                 WrapSync.TxDowngraded++;
                 WarnIfDowngradeWillSaturate(trueWorld);
-                __instance.X = NetworkingUtils.CompressFloatToShort(trueWorld.x, MinX, MaxX);
-                __instance.Y = NetworkingUtils.CompressFloatToShort(trueWorld.y, MinY, MaxY);
-                __instance.Z = NetworkingUtils.CompressFloatToShort(trueWorld.z, MinZ, MaxZ);
+                __instance.X = NetworkUtils.CompressFloatToShort(trueWorld.x, MinX, MaxX);
+                __instance.Y = NetworkUtils.CompressFloatToShort(trueWorld.y, MinY, MaxY);
+                __instance.Z = NetworkUtils.CompressFloatToShort(trueWorld.z, MinZ, MaxZ);
             }
             catch (Exception ex) { Disarm("SynchronizedObjectData.Write prefix", ex); }
         }

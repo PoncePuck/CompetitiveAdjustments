@@ -55,12 +55,10 @@ namespace CompetitiveAdjustments
             if (nm != null && nm.IsHost && clientId == NetworkManager.ServerClientId)
                 return true;
 
-            var pm = PlayerManager.Instance;
-            if (pm == null) return false;
-            Player player = pm.GetPlayerByClientId(clientId);
+            Player player = PlayerRegistry.GetPlayerByClientId(clientId);
             if (player == null) return false;
 
-            if (player.AdminLevel.Value > 0) return true;
+            if (player.AdminLevel > 0) return true;
 
             return IsSteamIdAdmin(player);
         }
@@ -75,16 +73,18 @@ namespace CompetitiveAdjustments
         {
             try
             {
-                AdminManager admins = ServerManager.Instance != null
-                    ? ServerManager.Instance.AdminManager
+                AdminManager admins = NetSingleton<ServerManager>.Instance != null
+                    ? NetSingleton<ServerManager>.Instance.AdminManager
                     : null;
-                if (admins == null) admins = AdminManager.Instance;
+                if (admins == null) admins = MonoSingleton<AdminManager>.Instance;
                 if (admins == null) return false;
 
-                string steamId = player.SteamId.Value.ToString();
+                string steamId = player.SteamId.ToString();
                 if (string.IsNullOrEmpty(steamId)) return false;
 
-                return admins.IsSteamIdAdmin(steamId);
+                // The beta folds the host into the same call (client id 0 is always an
+                // admin). IsAdmin has already answered for the host by the time it gets here.
+                return admins.IsServerAdmin(player.OwnerClientId, steamId);
             }
             catch (Exception e)
             {
@@ -194,7 +194,7 @@ namespace CompetitiveAdjustments
 
             try
             {
-                var players = PlayerManager.Instance?.GetPlayers();
+                var players = PlayerRegistry.GetPlayers();
                 if (players != null)
                     foreach (Player player in players)
                         CompetitivePuckTweaks.src.PluginCore.ManualSync(player.OwnerClientId);

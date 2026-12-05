@@ -62,9 +62,6 @@ namespace CompetitivePuckTweaks.src {
                 if (!enabled && _goalieIgnoredBodies.Count == 0)
                     return;
 
-                if (PlayerManager.Instance == null)
-                    return;
-
                 // Forget sticks that were destroyed without going through the despawn hook.
                 List<Stick> dead = null;
                 foreach (var key in _goalieIgnoredBodies.Keys) {
@@ -76,7 +73,7 @@ namespace CompetitivePuckTweaks.src {
                         _goalieIgnoredBodies.Remove(key);
                 }
 
-                foreach (Player player in PlayerManager.Instance.GetSpawnedPlayers()) {
+                foreach (Player player in GameAccess.GetSpawnedPlayers()) {
                     if (player == null || player.PlayerBody == null)
                         continue;
 
@@ -96,9 +93,8 @@ namespace CompetitivePuckTweaks.src {
         }
 
         /// <summary>Event listener: a player's team / role / phase changed.</summary>
-        public static void OnPlayerGameStateChanged(Dictionary<string, object> msg) {
-            if (msg == null) return;
-            var p = msg["player"] as Player;
+        public static void OnPlayerGameStateChanged(PlayerGameStateChanged msg) {
+            Player p = msg.Player;
             if (p?.PlayerBody == null) return;
 
             // only the player whose team or role changed
@@ -122,7 +118,7 @@ namespace CompetitivePuckTweaks.src {
 
             PlayerBody ownBody = stick.PlayerBody;
 
-            foreach (Player other in PlayerManager.Instance.GetSpawnedPlayers()) {
+            foreach (Player other in GameAccess.GetSpawnedPlayers()) {
                 if (other == null)
                     continue;
 
@@ -170,8 +166,8 @@ namespace CompetitivePuckTweaks.src {
         /// </summary>
         public static void RefreshStickBodyIgnores() {
             try {
-                if (CompetitiveAdjustments.ConfigManager.CompAdjustEffective?.StickBodyCollision == true && PlayerManager.Instance != null) {
-                    foreach (Player player in PlayerManager.Instance.GetSpawnedPlayers()) {
+                if (CompetitiveAdjustments.ConfigManager.CompAdjustEffective?.StickBodyCollision == true) {
+                    foreach (Player player in GameAccess.GetSpawnedPlayers()) {
                         if (player == null || player.PlayerBody == null)
                             continue;
                         StickPatch.UnapplySelfStickOnBodyCollisions(player.PlayerBody.Stick);
@@ -226,8 +222,8 @@ namespace CompetitivePuckTweaks.src {
             public static void Postfix(PlayerBodyV2 __instance) {
                 // own stick vs own body, then every goalie stick vs this one new body
                 StickPatch.UnapplySelfStickOnBodyCollisions(__instance.Stick);
-                if (GoalieStickIgnoreEnabled && PlayerManager.Instance != null) {
-                    foreach (Player player in PlayerManager.Instance.GetSpawnedPlayers()) {
+                if (GoalieStickIgnoreEnabled) {
+                    foreach (Player player in GameAccess.GetSpawnedPlayers()) {
                         if (player == null || player.PlayerBody == null || player.Role != PlayerRole.Goalie)
                             continue;
 
@@ -244,7 +240,7 @@ namespace CompetitivePuckTweaks.src {
             }
         }
 
-        [HarmonyPatch(typeof(PlayerBodyV2), "Server_OnCollisionDeferred")]
+        [HarmonyPatch(typeof(PlayerBodyV2), "Server_OnImpactReported")]
         public class PlayerBodyV2_Server_OnCollisionDeferred_Patch {
             [HarmonyPrefix]
             public static bool Prefix(GameObject gameObject, float force) {
@@ -293,7 +289,7 @@ namespace CompetitivePuckTweaks.src {
                             // is held back by a body and let go, and a log write costs far
                             // more than the check itself.
                             if (DebugLogs)
-                                CompetitiveAdjustments.ConfigManager.Log($"Stick is UNstuck ! Distance to PlayerBody ({__instance.Player.Username.Value}) : {stickToBodyDistance}");
+                                CompetitiveAdjustments.ConfigManager.Log($"Stick is UNstuck ! Distance to PlayerBody ({__instance.Player.Username}) : {stickToBodyDistance}");
                             __instance.Rigidbody.excludeLayers = layerMask;
                             _currentlyIgnoredStickCollisions.Remove(__instance.Rigidbody);
                         }
@@ -302,7 +298,7 @@ namespace CompetitivePuckTweaks.src {
 
                     if (stickToBodyDistance > 2.675f) {
                         if (DebugLogs)
-                            CompetitiveAdjustments.ConfigManager.Log($"Stick is stuck ! Distance to PlayerBody ({__instance.Player.Username.Value}) : {stickToBodyDistance}");
+                            CompetitiveAdjustments.ConfigManager.Log($"Stick is stuck ! Distance to PlayerBody ({__instance.Player.Username}) : {stickToBodyDistance}");
                         _currentlyIgnoredStickCollisions.Add(__instance.Rigidbody, __instance.Rigidbody.excludeLayers);
                         __instance.Rigidbody.excludeLayers = -1; // Everything == -1;
                     }

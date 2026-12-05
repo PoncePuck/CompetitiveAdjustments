@@ -74,11 +74,11 @@ namespace CompetitivePuckTweaks.src {
         // ice Y — works the same regardless of rink level or arena rescale
         // (CA's own ArenaTweaks feature), since it is built from wherever
         // THIS puck actually was the last time it was genuinely grounded.
-        private static readonly LockDictionary<int, float> _lastGroundedY = new LockDictionary<int, float>();
+        private static readonly LockDictionary<EntityId, float> _lastGroundedY = new LockDictionary<EntityId, float>();
 
         internal static void ForgetPuck(Puck puck) {
             if (puck == null) return;
-            _lastGroundedY.Remove(puck.GetInstanceID());
+            _lastGroundedY.Remove(puck.GetEntityId());
         }
 
         [HarmonyPostfix]
@@ -97,7 +97,7 @@ namespace CompetitivePuckTweaks.src {
             var rb = puck.Rigidbody;
             if (rb == null) return;
 
-            int id = puck.GetInstanceID();
+            EntityId id = puck.GetEntityId();
             if (puck.IsGrounded) _lastGroundedY[id] = puck.transform.position.y;
 
             float multiplier = PluginCore.config.PuckGravityMultiplier;
