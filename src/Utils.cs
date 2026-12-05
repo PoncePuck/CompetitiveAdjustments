@@ -28,6 +28,8 @@ namespace CompetitivePuckTweaks.src {
                 // LINQ's: it boxes the array and walks every element, and it sat in the loop
                 // condition, so a batch of n pairs cost n allocations and n*n steps before
                 // any pair was looked at. Every pair with a modifiable collider is in here.
+                // The two collider IDs are read once per pair for a similar reason: each
+                // read is a call into the engine.
                 int pairCount = pairs.Length;
                 for (int j = 0; j < pairCount; j++) {
                     ModifiableContactPair pair = pairs[j];

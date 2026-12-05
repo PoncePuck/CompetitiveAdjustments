@@ -25,6 +25,10 @@ namespace CompetitivePuckTweaks.src {
 
         private static readonly LockDictionary<Rigidbody, LayerMask> _currentlyIgnoredStickCollisions = [];
 
+        // Checked before the message is built, so nothing is formatted while it is off.
+        private static bool DebugLogs =>
+            CompetitiveAdjustments.ConfigManager.Config?.Dashfall?.EnableDebugLogs == true;
+
         // ---- DisableGoalieStickBodyCollision -------------------------------------------
         //
         // StickBodyCollision opens the stick layer against the body layers for everybody, so
@@ -285,7 +289,11 @@ namespace CompetitivePuckTweaks.src {
 
                     if (_currentlyIgnoredStickCollisions.TryGetValue(__instance.Rigidbody, out LayerMask layerMask)) {
                         if (stickToBodyDistance < 2.52f) {
-                            CompetitiveAdjustments.ConfigManager.Log($"Stick is UNstuck ! Distance to PlayerBody ({__instance.Player.Username.Value}) : {stickToBodyDistance}");
+                            // Debug only, like the line below: this fires every time a stick
+                            // is held back by a body and let go, and a log write costs far
+                            // more than the check itself.
+                            if (DebugLogs)
+                                CompetitiveAdjustments.ConfigManager.Log($"Stick is UNstuck ! Distance to PlayerBody ({__instance.Player.Username.Value}) : {stickToBodyDistance}");
                             __instance.Rigidbody.excludeLayers = layerMask;
                             _currentlyIgnoredStickCollisions.Remove(__instance.Rigidbody);
                         }
@@ -293,7 +301,8 @@ namespace CompetitivePuckTweaks.src {
                     }
 
                     if (stickToBodyDistance > 2.675f) {
-                        CompetitiveAdjustments.ConfigManager.Log($"Stick is stuck ! Distance to PlayerBody ({__instance.Player.Username.Value}) : {stickToBodyDistance}");
+                        if (DebugLogs)
+                            CompetitiveAdjustments.ConfigManager.Log($"Stick is stuck ! Distance to PlayerBody ({__instance.Player.Username.Value}) : {stickToBodyDistance}");
                         _currentlyIgnoredStickCollisions.Add(__instance.Rigidbody, __instance.Rigidbody.excludeLayers);
                         __instance.Rigidbody.excludeLayers = -1; // Everything == -1;
                     }
