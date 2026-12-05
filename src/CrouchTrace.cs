@@ -40,6 +40,9 @@ namespace DashFallMod
             // with no integral term), so the target itself is never reached.
             public float StandHeight;
 
+            // Since when the body has been at rest and standing, or -1.
+            public float RestSince = -1f;
+
             // A rise that has stopped short: since when, and whether it was reported.
             public float StallSince = -1f;
             public bool StallLogged;
@@ -166,6 +169,12 @@ namespace DashFallMod
 
         // A stand-up still unfinished after this long is reported once while it lasts.
         private const float RiseOverdueSeconds = 0.6f;
+
+        // The standing height is only taken after the body has been still this long.
+        // One still tick is not enough: the top of the bounce that ends every stand-up
+        // is still for a tick, 9 cm above where the body settles, and so is a body
+        // resting in its crouch on the tick the input goes off.
+        private const float RestSeconds = 0.3f;
 
         // Slower than this, up or down, is not moving.
         private const float StillSpeed = 0.05f;
@@ -358,9 +367,13 @@ namespace DashFallMod
                 float vy = __instance.Rigidbody.linearVelocity.y;
 
                 // Standing at rest: this is the height a stand-up has to get back to.
-                if (height > 0f && !slideInput && !state.Rising && !__instance.IsSliding && !low
+                if (height > 0f && !slideInput && state.Seen && !state.SlideInput && !__instance.IsSliding && !low
                     && __instance.IsGrounded && !__instance.HasFallen && Mathf.Abs(vy) < StillSpeed)
-                    state.StandHeight = height;
+                {
+                    if (state.RestSince < 0f) state.RestSince = Time.time;
+                    else if (Time.time - state.RestSince >= RestSeconds) state.StandHeight = height;
+                }
+                else state.RestSince = -1f;
 
                 if (state.Seen)
                 {
