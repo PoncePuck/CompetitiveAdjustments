@@ -43,6 +43,122 @@ namespace DashFallMod
             // A rise that has stopped short: since when, and whether it was reported.
             public float StallSince = -1f;
             public bool StallLogged;
+
+            // When the slide input last went off, for the gap before the next ON.
+            public float LastOffAt = -1f;
+
+            // The rise, sampled: one entry every ProfileStep until the body stands.
+            public StringBuilder Profile;
+            public int ProfileSamples;
+            public float NextSampleAt;
+        }
+
+        // The rise is sampled this often, at most this many times, and the samples are
+        // only written out when the stand-up took at least ProfileWorthSeconds.
+        private const float ProfileStep = 0.05f;
+        private const int ProfileLimit = 30;
+        private const float ProfileWorthSeconds = 0.4f;
+
+        private static AccessTools.FieldRef<T, float> TryFloat<T>(string name)
+        {
+            try { return AccessTools.FieldRefAccess<T, float>(name); }
+            catch { return null; }
+        }
+
+        private static readonly AccessTools.FieldRef<Hover, float> HoverP = TryFloat<Hover>("proportionalGain");
+        private static readonly AccessTools.FieldRef<Hover, float> HoverD = TryFloat<Hover>("derivativeGain");
+        private static readonly AccessTools.FieldRef<Hover, float> HoverMax = TryFloat<Hover>("maxForce");
+        private static readonly AccessTools.FieldRef<PlayerBody, float> GravityMultiplier = TryFloat<PlayerBody>("gravityMultiplier");
+
+        private static string Num<T>(AccessTools.FieldRef<T, float> field, T on) =>
+            field != null ? field(on).ToString("F1") : "n/a";
+
+        // The names of what physics lets the body touch right now, or null.
+        private static string Touching(PlayerBody body)
+        {
+            try
+            {
+                Collider[] own = body.GetComponentsInChildren<Collider>();
+                bool any = false;
+                Bounds box = default;
+                foreach (Collider c in own)
+                {
+                    if (c == null || !c.enabled || c.isTrigger) continue;
+                    if (any) box.Encapsulate(c.bounds);
+                    else { box = c.bounds; any = true; }
+                }
+                if (!any) return null;
+
+                StringBuilder names = null;
+                int listed = 0;
+                foreach (Collider other in Physics.OverlapBox(box.center, box.extents + Vector3.one * 0.05f,
+                             Quaternion.identity, ~0, QueryTriggerInteraction.Ignore))
+                {
+                    if (other == null || System.Array.IndexOf(own, other) >= 0) continue;
+                    if (other.attachedRigidbody != null && other.attachedRigidbody == body.Rigidbody) continue;
+                    bool collides = false;
+                    foreach (Collider mine in own)
+                        if (mine != null && mine.enabled && !mine.isTrigger && CanCollide(mine, other)) { collides = true; break; }
+                    if (!collides) continue;
+                    if (names == null) names = new StringBuilder();
+                    else names.Append('+');
+                    names.Append(Owner(other) ?? other.name);
+                    if (++listed >= 3) break;
+                }
+                return names?.ToString();
+            }
+            catch { return null; }
+        }
+
+        // One sample of the rise: height, vertical and flat speed, the drag the game
+        // has on the body, then what is being held and what state the body is in.
+        private static void Sample(PlayerBody body, Player player, State state, float waited, float height, float vy)
+        {
+            if (state.Profile == null || state.ProfileSamples >= ProfileLimit) return;
+            state.ProfileSamples++;
+            state.NextSampleAt = Time.time + ProfileStep;
+
+            Movement movement = body.Movement;
+            Vector3 v = body.Rigidbody.linearVelocity;
+            float flat = new Vector3(v.x, 0f, v.z).magnitude;
+            StringBuilder p = state.Profile;
+            if (p.Length > 0) p.Append(" | ");
+            p.Append($"+{waited:F2} h{height:F2} vy{vy:+0.00;-0.00} spd{flat:F1} drag{(movement != null ? movement.AmbientDrag : 0f):F2}");
+
+            var input = player.PlayerInput;
+            if (input != null)
+            {
+                float moveY = input.MoveInput.ServerValue.y;
+                if (moveY > 0.05f) p.Append(" fwd");
+                else if (moveY < -0.05f) p.Append(" back");
+                if (input.StopInput.ServerValue) p.Append(" stopKey");
+                if (input.SprintInput.ServerValue) p.Append(" sprintKey");
+            }
+            if (body.IsStopping) p.Append(" stopping");
+            if (body.IsSliding) p.Append(" sliding");
+            if (body.IsJumping) p.Append(" jumping");
+            if (body.HasDashed) p.Append(" dashed");
+            if (!body.IsGrounded) p.Append(" airborne");
+            if (!body.IsUpright) p.Append(" tilted");
+            if (body.Rigidbody.isKinematic) p.Append(" kinematic");
+            if (body.Rigidbody.constraints != RigidbodyConstraints.None) p.Append(" frozen:").Append(body.Rigidbody.constraints);
+            string touching = Touching(body);
+            if (touching != null) p.Append(" touching:").Append(touching);
+        }
+
+        private static void WriteProfile(PlayerBody body, State state, float waited)
+        {
+            if (state.Profile == null) return;
+            StringBuilder profile = state.Profile;
+            state.Profile = null;
+            if (waited < ProfileWorthSeconds || profile.Length == 0) return;
+            Rigidbody rb = body.Rigidbody;
+            UnityEngine.Debug.Log(
+                $"[COMPADJUST][CrouchTrace] t={Time.time:F2} rise profile (time since slide OFF, height, vertical speed, "
+                + $"flat speed, ambient drag, then what is held and the body's state): {profile} || hover gains "
+                + $"P {Num(HoverP, body.Hover)} D {Num(HoverD, body.Hover)} max {Num(HoverMax, body.Hover)}, "
+                + $"gravity x{Num(GravityMultiplier, body)} (rigidbody gravity {(rb.useGravity ? "on" : "off")}), "
+                + $"mass {rb.mass:F1}, damping {rb.linearDamping:F2}, tick {Time.fixedDeltaTime * 1000f:F1} ms");
         }
 
         // Within this of the standing height counts as standing again.
@@ -253,8 +369,14 @@ namespace DashFallMod
                         if (slideInput)
                         {
                             state.SlideSince = Time.time;
+                            // Crouched again before standing: the rise so far is still
+                            // worth a line if it had been going on for a while.
+                            if (state.Rising) WriteProfile(__instance, state, Time.time - state.RiseSince);
                             state.Rising = false;
-                            Log(__instance, "slide input ON");
+                            state.Profile = null;
+                            Log(__instance, state.LastOffAt >= 0f
+                                ? $"slide input ON, {Time.time - state.LastOffAt:F2}s after the last OFF"
+                                : "slide input ON");
                         }
                         else
                         {
@@ -263,6 +385,10 @@ namespace DashFallMod
                             state.RiseOverdue = false;
                             state.StallSince = -1f;
                             state.StallLogged = false;
+                            state.LastOffAt = Time.time;
+                            state.Profile = state.Rising ? new StringBuilder() : null;
+                            state.ProfileSamples = 0;
+                            state.NextSampleAt = 0f;
                             Log(__instance, $"slide input OFF after {Time.time - state.SlideSince:F2}s held");
                         }
                     }
@@ -274,6 +400,7 @@ namespace DashFallMod
                         Hover hover = __instance.Hover;
                         float waited = Time.time - state.RiseSince;
                         float goal = state.StandHeight > 0f ? state.StandHeight : hover.TargetDistance - AssumedHoverSag;
+                        if (Time.time >= state.NextSampleAt) Sample(__instance, player, state, waited, height, vy);
                         string heights = $"height {height:F2}, standing is {goal:F2}"
                                          + (state.StandHeight > 0f ? "" : " (assumed, not measured yet)");
                         // Not while the game still has the body sliding or short on
@@ -283,6 +410,7 @@ namespace DashFallMod
                         {
                             state.Rising = false;
                             Log(__instance, $"standing again {waited:F2}s after slide input OFF ({heights})");
+                            WriteProfile(__instance, state, waited);
                         }
                         else
                         {
