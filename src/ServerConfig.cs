@@ -292,6 +292,16 @@ namespace CompetitiveAdjustments {
         // moved with a body that teleports. Server only. See src/StickTeleportFollow.cs.
         public bool StickFollowsBodyTeleport = true;
 
+        // When one server frame takes too long (the frame that respawns everyone for a
+        // faceoff, for one), Unity skips the simulated time over its per-frame cap, and
+        // the time stamped on object updates falls that far behind real time for good.
+        // Clients then run ahead of their newest data and draw every moving object, the
+        // sticks above all, coasting past where it is, for 25 times as long as the time
+        // skipped. True: the skipped time is put back on the stamp, so clients are in
+        // step again on the first update after the stall. Nothing in the simulation
+        // changes. False still measures and logs. Server only. See src/SyncClockGuard.cs.
+        public bool SyncClockCatchUp = true;
+
         // --- Player Body ---
         public float SlideTurnMultiplier = 2f;
         public float StopDrag = 2.5f;
@@ -547,7 +557,7 @@ namespace CompetitiveAdjustments {
         // Single source of truth for the config schema version.  Bump this
         // whenever fields are added or removed so existing files are migrated
         // (merged onto the current defaults) on the next load.
-        public const int CURRENT_VERSION = 28;
+        public const int CURRENT_VERSION = 29;
         public int ConfigVersion = CURRENT_VERSION;
         // Top-level section enables.  Each gates a whole feature category so
         // a user who only wants one category can disable the others without
@@ -1199,7 +1209,9 @@ namespace CompetitiveAdjustments {
                 || !clean.Contains("\"LegacyStaminaRecoveryRounding\"")
                 || !clean.Contains("\"DebugCrouchTrace\"")
                 // v28: a stick follows a teleported body.
-                || !clean.Contains("\"StickFollowsBodyTeleport\"");
+                || !clean.Contains("\"StickFollowsBodyTeleport\"")
+                // v29: the object sync clock catches up after a server stall.
+                || !clean.Contains("\"SyncClockCatchUp\"");
         }
 
         // Read the integer ConfigVersion, or -1 if absent/unparseable.  Parsing

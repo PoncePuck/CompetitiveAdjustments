@@ -303,6 +303,10 @@ namespace PoncePuck.Keybinds
                 // and idempotent -- it returns on the first comparison once bound.
                 CompetitivePuckTweaks.src.PluginCore.EnsureSyncRequestHandler();
 
+                // This frame's own timings, for the object sync clock. Has to be read
+                // from an Update: inside the physics step Unity reports the step's.
+                try { CompetitivePuckTweaks.src.SyncClockGuard.FrameTick(); } catch { }
+
                 // Announce our build as a client, and sweep for silent ones as a server.
                 // Hung off this Update rather than a new runner because this is the object
                 // that already owns _cmm and already ticks on every role.
