@@ -42,11 +42,12 @@ namespace CompetitivePuckTweaks.src {
         /// its own set: overwriting a goalie with the skater values (dashStaminaDrain above
         /// all) made goalie dashes cost less than in the base game.
         /// </summary>
-        public static void ApplyTo(PlayerBody body) {
+        public static void ApplyTo(PlayerBody body, string when = "at spawn") {
             if (body == null || CompetitiveAdjustments.ConfigManager.Config == null) return;
 
             var tweaks = CompetitiveAdjustments.ConfigManager.CompTweaksEffective;
-            if (IsGoaliePrefab(body)) {
+            bool goalie = IsGoaliePrefab(body);
+            if (goalie) {
                 _regenerationRate?.SetValue(body, tweaks.GoalieStaminaRegenerationRate);
                 _sprintDrainRate?.SetValue(body, tweaks.GoalieSprintStaminaDrainRate);
                 _jumpDrain?.SetValue(body, tweaks.GoalieJumpStaminaDrain);
@@ -60,7 +61,17 @@ namespace CompetitivePuckTweaks.src {
                 _twistDrain?.SetValue(body, tweaks.TwistStaminaDrain);
                 _dashDrain?.SetValue(body, tweaks.DashStaminaDrain);
             }
+
+            if (StaminaTrace.Enabled)
+                StaminaTrace.Written(body, goalie, goalie ? tweaks.GoalieStaminaRegenerationRate : tweaks.StaminaRegenerationRate, when);
         }
+
+        /// <summary>
+        /// The regeneration rate the body itself holds right now, which is the one the
+        /// game divides by. NaN when the field is not on this build.
+        /// </summary>
+        public static float RegenerationRateOf(PlayerBody body) =>
+            _regenerationRate != null && body != null ? (float)_regenerationRate.GetValue(body) : float.NaN;
 
         /// <summary>
         /// The same for every body on the ice. The values used to be written at spawn and
@@ -71,7 +82,7 @@ namespace CompetitivePuckTweaks.src {
             if (CompetitiveAdjustments.ConfigManager.Config == null) return;
             try {
                 foreach (PlayerBody body in UnityEngine.Object.FindObjectsByType<PlayerBody>(FindObjectsSortMode.None))
-                    ApplyTo(body);
+                    ApplyTo(body, "on config apply");
             }
             catch (Exception e) {
                 Debug.LogWarning("[COMPADJUST] Could not re-apply stamina values to live bodies: " + e.Message);

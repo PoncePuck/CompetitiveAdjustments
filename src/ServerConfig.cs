@@ -283,6 +283,12 @@ namespace CompetitiveAdjustments {
         // slip with what called it, and how long balance took to recover. For chasing a
         // crouch that is slow to stand back up. See CrouchTrace.cs.
         public bool DebugCrouchTrace = false;
+        // Diagnostic only, changes nothing in play. True makes the server log the
+        // regeneration rate each body is given (and the one it then really holds), and for
+        // every stretch of recovery of a second or more how much stamina came back, in how
+        // long, against what the rate should have added. For chasing a
+        // StaminaRegenerationRate that seems to do nothing. See StaminaTrace.cs.
+        public bool DebugStaminaTrace = false;
 
         // B1231's PlayerBody.Server_Teleport took the stick along with the body (same
         // place, velocity zeroed, PID controllers reset). The beta has no teleport, so a
@@ -558,7 +564,7 @@ namespace CompetitiveAdjustments {
         // Single source of truth for the config schema version.  Bump this
         // whenever fields are added or removed so existing files are migrated
         // (merged onto the current defaults) on the next load.
-        public const int CURRENT_VERSION = 29;
+        public const int CURRENT_VERSION = 30;
         public int ConfigVersion = CURRENT_VERSION;
         // Top-level section enables.  Each gates a whole feature category so
         // a user who only wants one category can disable the others without
@@ -1212,7 +1218,9 @@ namespace CompetitiveAdjustments {
                 // v28: a stick follows a teleported body.
                 || !clean.Contains("\"StickFollowsBodyTeleport\"")
                 // v29: the object sync clock catches up after a server stall.
-                || !clean.Contains("\"SyncClockCatchUp\"");
+                || !clean.Contains("\"SyncClockCatchUp\"")
+                // v30: stamina trace.
+                || !clean.Contains("\"DebugStaminaTrace\"");
         }
 
         // Read the integer ConfigVersion, or -1 if absent/unparseable.  Parsing
