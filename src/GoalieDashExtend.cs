@@ -1195,8 +1195,8 @@ namespace DashFallMod
         [HarmonyTargetMethods]
         public static IEnumerable<MethodBase> TargetMethods()
         {
-            yield return AccessTools.Method(typeof(PlayerBodyV2), nameof(PlayerBodyV2.DashLeft));
-            yield return AccessTools.Method(typeof(PlayerBodyV2), nameof(PlayerBodyV2.DashRight));
+            // DashLeft and DashRight are one private Dash(float direction) in the beta.
+            yield return AccessTools.Method(typeof(PlayerBodyV2), "Dash", new[] { typeof(float) });
         }
         
         [HarmonyPrefix]
@@ -1206,7 +1206,7 @@ namespace DashFallMod
         }
 
         [HarmonyPostfix]
-        public static void Postfix(PlayerBodyV2 __instance, MethodBase __originalMethod)
+        public static void Postfix(PlayerBodyV2 __instance, float direction)
         {
             if (!GoalieDashExtend.Enabled) return;
             if (NetworkManager.Singleton == null || !NetworkManager.Singleton.IsServer) return;
@@ -1215,7 +1215,7 @@ namespace DashFallMod
 
             // Always revert dash-extend network var while sliding goalies to avoid
             // default dash extend visual sneaking through and causing jitter.
-            bool isDashLeft = __originalMethod.Name.Contains("Left");
+            bool isDashLeft = direction < 0f;
             if (isDashLeft)
                 __instance.SetIsExtendedRight(false);
             else

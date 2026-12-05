@@ -44,14 +44,12 @@ namespace DashFallMod.Net
 
         private static FieldInfo _bandsField;
         private static FieldInfo _cullField;
-        private static PropertyInfo _instanceProp;
         private static FieldInfo _minDistField;
         private static bool _resolved;
 
         private static bool Resolve()
         {
-            if (_resolved) return _bandsField != null && _cullField != null
-                                   && _instanceProp != null && _minDistField != null;
+            if (_resolved) return _bandsField != null && _cullField != null && _minDistField != null;
             _resolved = true;
             try
             {
@@ -61,25 +59,19 @@ namespace DashFallMod.Net
                 _bandsField = mgr.GetField("serverLodBands", inst);
                 _cullField = mgr.GetField("serverCulling", inst);
                 _minDistField = typeof(SynchronizedObjectBandSettings).GetField("MinDistance");
-
-                // NetworkBehaviourSingleton<T>.Instance, declared on the base type.
-                for (var t = mgr; t != null; t = t.BaseType)
-                {
-                    _instanceProp = t.GetProperty("Instance",
-                        BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
-                    if (_instanceProp != null) break;
-                }
             }
             catch (Exception ex)
             {
                 Debug.LogWarning("[COMPADJUST] WrapSyncLod could not resolve LOD fields: " + ex.Message);
             }
-            return _bandsField != null && _cullField != null && _instanceProp != null && _minDistField != null;
+            return _bandsField != null && _cullField != null && _minDistField != null;
         }
 
         private static object Manager()
         {
-            try { return _instanceProp?.GetValue(null); }
+            // The beta's NetworkBehaviourSingleton<T> has no public Instance property to
+            // reflect; NetSingleton reads the private field it keeps instead.
+            try { return NetSingleton<SynchronizedObjectManager>.Instance; }
             catch { return null; }
         }
 

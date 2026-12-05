@@ -942,7 +942,7 @@ namespace DashFallMod
     ///   - Force slide on, suppress extends
     ///   - Pre-mark controlled legs with transitions
     /// </summary>
-    [HarmonyPatch(typeof(PlayerBodyV2), "HandleInputs")]
+    [HarmonyPatch(typeof(PlayerBodyV2), "ApplyInputs")]
     public static class HandleInputs_HalfButterfly_Patch
     {
         [ThreadStatic] private static bool _origSlideServer;

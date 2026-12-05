@@ -26,7 +26,7 @@ namespace DashFallMod.Client
         // and closed with F4 only (see TickPanelHotkeys), so nothing here has to survive
         // a menu rebuild except the UIDocument root the panel is parented to.
         private UITK.VisualElement _lastRoot;
-        private UITK.UIDocument _doc;
+        private UIManager _ui;   // owner of the UI root; the beta's UIManager exposes the root itself (no UIDocument)
         private UIManager _cachedUIManager; // Cache to avoid expensive lookups
 
         private float _nextUIProbeAt = 0f;
@@ -92,7 +92,7 @@ namespace DashFallMod.Client
             PoncePuck.Keybinds.ServerBridge.OnFullConfigReceived += OnFullConfigReceived;
             PoncePuck.Keybinds.ServerBridge.OnAdminAuthResult += OnAdminAuthResult;
 
-            EventManager.AddEventListener("Event_Everyone_OnLevelSpawned", OnLevelSpawnedForMinimap);
+            EventManager.Subscribe<LevelSpawned>(OnLevelSpawnedForMinimap);
             // OnClientStopped is bound lazily in Update (TryBindClientStopped): the runner is
             // created at mod-enable, when NetworkManager.Singleton may not exist yet, so a
             // one-shot null-gated subscribe here would silently skip disconnect cleanup.
@@ -124,7 +124,7 @@ namespace DashFallMod.Client
             OnJoinedModdedServer();
         }
 
-        private void OnLevelSpawnedForMinimap(System.Collections.Generic.Dictionary<string, object> _)
+        private void OnLevelSpawnedForMinimap(LevelSpawned _)
         {
             // One-shot scene-hierarchy dump for planning the base-game arena+hangar resize.
             CompetitiveAdjustments.ArenaHierarchyDiag.ResetOneShot();
@@ -423,7 +423,7 @@ namespace DashFallMod.Client
                 PoncePuck.Keybinds.ServerBridge.OnFeaturesReceived -= OnServerFeaturesReceived;
                 PoncePuck.Keybinds.ServerBridge.OnFullConfigReceived -= OnFullConfigReceived;
                 PoncePuck.Keybinds.ServerBridge.OnAdminAuthResult -= OnAdminAuthResult;
-                EventManager.RemoveEventListener("Event_Everyone_OnLevelSpawned", OnLevelSpawnedForMinimap);
+                EventManager.Unsubscribe<LevelSpawned>(OnLevelSpawnedForMinimap);
                 if (_clientStoppedSubscribedNm != null)
                     _clientStoppedSubscribedNm.OnClientStopped -= OnClientStopped;
                 _clientStoppedSubscribedNm = null;
@@ -606,7 +606,7 @@ namespace DashFallMod.Client
                 // The panel is built against the UIDocument root that the 0.5s probe resolves,
                 // so a press in the window right after a root swap would be a silent no-op.
                 // Probe now instead of losing the press.
-                if (!panelOpen && _doc == null) TryWireButtonIfNeeded();
+                if (!panelOpen && _ui == null) TryWireButtonIfNeeded();
 
                 ToggleDashFallPanel();
                 ConfigManager.Dbg(panelOpen ? "F4 - closing the config panel" : "F4 - opening the config panel");
@@ -623,13 +623,10 @@ namespace DashFallMod.Client
                 return;
             }
 
-            // Hold the mouse-required flag rather than re-asserting the cursor. The cursor was
-            // never re-locking itself: ApplicationManager.SetMouseVisibility is the only writer of
-            // Cursor.lockState in the game and it only ever reacts to this flag changing. What was
-            // actually happening is that UIManager recomputed the flag off whenever one of its own
-            // views opened or closed, and the cursor followed. Fixing the flag fixes the cursor,
-            // and it also stops the skater receiving the keystrokes meant for the panel.
-            HoldPlayerInputSuppressed();
+            // The cursor is not re-asserted here. ApplicationManager.SetMouseVisibility is the
+            // only writer of Cursor.lockState in the game and it only reacts to the UI state
+            // changing, and the panel holds that state through UiInputHold for as long as it is
+            // open, which also stops the skater receiving the keystrokes meant for the panel.
         }
 
         // Writes the keybind edits made in the panel and rebuilds the dispatch tables from
@@ -773,8 +770,8 @@ namespace DashFallMod.Client
                 // Cache UIManager lookup
                 if (_cachedUIManager == null)
                     _cachedUIManager = UnityEngine.Object.FindFirstObjectByType<UIManager>(UnityEngine.FindObjectsInactive.Include);
-                _doc = _cachedUIManager != null ? _cachedUIManager.UIDocument : UnityEngine.Object.FindFirstObjectByType<UITK.UIDocument>(UnityEngine.FindObjectsInactive.Include);
-                var root = _doc != null ? _doc.rootVisualElement : null;
+                _ui = _cachedUIManager;
+                var root = _ui != null ? _ui.RootVisualElement : null;
                 if (root == null) return;
 
                 if (_lastRoot != root)

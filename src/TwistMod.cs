@@ -104,19 +104,13 @@ namespace DashFallMod
         }
     }
 
-    [HarmonyPatch(typeof(PlayerBodyV2), nameof(PlayerBodyV2.TwistLeft))]
-    public static class TwistLeft_Patch
+    // TwistLeft and TwistRight are one private Twist(float direction) in the beta,
+    // -1 for left and +1 for right.
+    [HarmonyPatch(typeof(PlayerBodyV2), "Twist")]
+    public static class Twist_Patch
     {
         [HarmonyPrefix]
-        public static bool Prefix(PlayerBodyV2 __instance) =>
-            TwistMod.ProcessSlideTwistPrefix(__instance, left: true);
-    }
-
-    [HarmonyPatch(typeof(PlayerBodyV2), nameof(PlayerBodyV2.TwistRight))]
-    public static class TwistRight_Patch
-    {
-        [HarmonyPrefix]
-        public static bool Prefix(PlayerBodyV2 __instance) =>
-            TwistMod.ProcessSlideTwistPrefix(__instance, left: false);
+        public static bool Prefix(PlayerBodyV2 __instance, float direction) =>
+            TwistMod.ProcessSlideTwistPrefix(__instance, left: direction < 0f);
     }
 }

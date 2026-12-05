@@ -475,7 +475,7 @@ namespace DashFallMod
             // way round) is how one of these silently goes missing for a whole session.
             try
             {
-                EventManager.AddEventListener("Event_Everyone_OnLevelSpawned", OnLevelSpawnedResetBaselines);
+                EventManager.Subscribe<LevelSpawned>(OnLevelSpawnedResetBaselines);
             }
             catch (Exception ex)
             {
@@ -541,7 +541,7 @@ namespace DashFallMod
 
             try
             {
-                EventManager.RemoveEventListener("Event_Everyone_OnLevelSpawned", OnLevelSpawnedResetBaselines);
+                EventManager.Unsubscribe<LevelSpawned>(OnLevelSpawnedResetBaselines);
             }
             catch (Exception ex)
             {
@@ -565,7 +565,7 @@ namespace DashFallMod
             _forceNextRefresh = true;
         }
 
-        private static void OnLevelSpawnedResetBaselines(Dictionary<string, object> _) => ResetCapturedBaselines();
+        private static void OnLevelSpawnedResetBaselines(LevelSpawned _) => ResetCapturedBaselines();
 
         /// <summary>
         /// Drops every transform baseline this feature has captured, so a freshly spawned
@@ -920,7 +920,7 @@ namespace DashFallMod
                 };
             }
 
-            EventManager.TriggerEvent("Event_CompetitiveAdjustments_OnArenaSync", message);
+            ModEvents.Trigger("Event_CompetitiveAdjustments_OnArenaSync", message);
         }
 
         /// <summary>
@@ -1438,7 +1438,9 @@ namespace DashFallMod
         }
     }
 
-    [HarmonyPatch(typeof(BaseGameMode<BaseGameModeConfig>), "OnGameStateChanged")]
+    // HandleGameStateChanged is what OnGameStateChanged(old, new) was up to B1231. The beta's
+    // OnGameStateChanged is the event handler in front of it and takes the message instead.
+    [HarmonyPatch(typeof(BaseGameMode<BaseGameModeConfig>), "HandleGameStateChanged")]
     public static class RefreshOnPregame {
         [HarmonyPrefix]
         public static bool Prefix(GameState oldGameState, GameState newGameState) {

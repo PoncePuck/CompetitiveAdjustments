@@ -175,7 +175,7 @@ namespace DashFallMod.Client
         
         private void BuildHUD()
         {
-            var root = _doc?.rootVisualElement ?? _lastRoot;
+            var root = _ui?.RootVisualElement ?? _lastRoot;
             if (root == null) return;
             
             // Container in bottom-left

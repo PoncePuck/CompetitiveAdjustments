@@ -180,19 +180,9 @@ namespace CompetitivePuckTweaks.src {
         }
     }
 
-    [HarmonyPatch(typeof(Stick), nameof(Stick.Server_Teleport))]
-    [HarmonyPriority(Priority.High)]
-    public class StickTeleportPatch {
-        [HarmonyPostfix]
-        public static void Postfix(Stick __instance, Vector3 position, Quaternion rotation) {
-            if (__instance == null) {
-                PluginCore.LogError($"Stick null on Server_Teleport");
-                return;
-            }
-
-            StickPatch.UnapplySelfStickOnBodyCollisions(__instance);
-        }
-    }
+    // StickTeleportPatch is gone with Stick.Server_Teleport. It re-applied the stick/body
+    // collision setup after a teleport; the beta has no teleport on Stick or PlayerBody,
+    // so the spawn postfix above is the only place that setup is needed.
 
     [HarmonyPatch(typeof(Stick), nameof(Stick.OnNetworkDespawn))]
     public class StickDespawnPatch {

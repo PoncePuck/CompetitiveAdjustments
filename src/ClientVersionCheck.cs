@@ -423,7 +423,7 @@ namespace CompetitiveAdjustments
 
             try
             {
-                var chat = NetworkBehaviourSingleton<ChatManager>.Instance;
+                var chat = NetSingleton<ChatManager>.Instance;
                 if (chat == null) return;
 
                 if (WarnPublicly)
@@ -452,13 +452,10 @@ namespace CompetitiveAdjustments
         {
             try
             {
-                var pm = PlayerManager.Instance;
-                if (pm == null) return false;
-
-                var player = pm.GetPlayerByClientId(clientId);
+                var player = PlayerRegistry.GetPlayerByClientId(clientId);
                 if (player == null) return false;
 
-                var name = player.Username.Value;
+                var name = player.Username;
                 return !string.IsNullOrEmpty(name.ToString());
             }
             catch

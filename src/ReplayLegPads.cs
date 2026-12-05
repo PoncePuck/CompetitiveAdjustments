@@ -17,8 +17,13 @@
 // version. (Before B1231 this was ReplayRecorder.EventMap, a
 // SortedList<int, List<(string, object)>>; the storage moved, the property did not.)
 // Server_ReplayEvent is a switch with no default case, so vanilla silently ignores our
-// event name. Our payload is per-tick absolute state rather than cumulative, so
+// event type. Our payload is per-tick absolute state rather than cumulative, so
 // skipping it during the replay pre-roll loses nothing.
+//
+// The beta keys replay events by the ReplayEventType enum instead of a string, and the
+// playback half moved from ReplayPlayer to ReplayPlayback. Ours is an enum value outside
+// the range the game defines, which both of its switches (Server_ReplayEvent and
+// Server_CollectSurvivorEvent) fall through on.
 //
 // Deliberately in the DashFallMod namespace, which DashFallGameMod patches
 // unconditionally on every role. Both patched methods are IsServer-gated by vanilla,
@@ -47,7 +52,8 @@ namespace DashFallMod
     [HarmonyPatch]
     internal static class ReplayLegPadPatches
     {
-        internal const string EventName = "CA/LegPads";
+        // 'C','A': far outside ReplayEventType's own values (0..9).
+        internal const ReplayEventType EventType = (ReplayEventType)0x4341;
 
         // Both paths run at the recorder's tick rate, and recording runs for the whole
         // match on a dedicated server, so an unlatched warning here is 15 lines a second
@@ -85,7 +91,7 @@ namespace DashFallMod
         /// </summary>
         private static int SampleStride()
         {
-            var physicsManager = MonoBehaviourSingleton<PhysicsManager>.Instance;
+            var physicsManager = MonoSingleton<PhysicsManager>.Instance;
             if (physicsManager == null) return 1;
             return Mathf.Max(1, Mathf.RoundToInt(physicsManager.TickRate / TargetSampleHz));
         }
@@ -107,11 +113,8 @@ namespace DashFallMod
             int stride = SampleStride();
             if (stride > 1 && (__instance.Tick % stride) != 0) return;
 
-            var pm = PlayerManager.Instance;
-            if (pm == null) return;
-
             System.Collections.Generic.List<Player> players;
-            try { players = pm.GetSpawnedPlayers(); }
+            try { players = GameAccess.GetSpawnedPlayers(); }
             catch (Exception e) { WarnOnce(ref _loggedRecordFailure, "leg pad record failed", e); return; }
 
             // GetSpawnedPlayers defaults to includeReplay:false, so a replay running
@@ -133,7 +136,7 @@ namespace DashFallMod
                     GoalieDashExtend.TryGetBodyExtensions(body, out float left, out float right);
                     var st = Stances.GetState(body);
 
-                    __instance.Server_AddReplayEvent(EventName, new ReplayLegPadState
+                    __instance.Server_AddReplayEventAtTick(__instance.Tick, EventType, new ReplayLegPadState
                     {
                         OwnerClientId = p.OwnerClientId,
                         LeftExtension = left,
@@ -151,15 +154,15 @@ namespace DashFallMod
         /// PlayerBodyMove (IsSliding / IsExtendedLeft / IsExtendedRight, which drive the
         /// pad's vanilla state enum) before we push our pose on top of it.
         /// </summary>
-        [HarmonyPatch(typeof(ReplayPlayer), "Server_ReplayEvent")]
+        [HarmonyPatch(typeof(ReplayPlayback), "Server_ReplayEvent")]
         [HarmonyPostfix]
-        public static void Server_ReplayEvent_Postfix(string eventName, object eventData)
+        public static void Server_ReplayEvent_Postfix(ReplayEventType eventType, object eventData)
         {
-            if (eventName != EventName) return;
+            if (eventType != EventType) return;
 
-            // An escape from here would abort the foreach in ReplayPlayer.Server_Tick and
-            // drop the rest of this tick's PlayerBodyMove and PuckMove events, so the
-            // whole replay would stall on one bad frame. Swallow everything.
+            // An escape from here would abort the loop in ReplayPlayback.Server_ApplyEvents
+            // and, with it, this tick's state samples and poses, so the whole replay would
+            // stall on one bad frame. Swallow everything.
             try
             {
                 if (!(eventData is ReplayLegPadState d)) return;
@@ -167,11 +170,8 @@ namespace DashFallMod
                 var nm = NetworkManager.Singleton;
                 if (nm == null || !nm.IsServer) return;
 
-                var pm = PlayerManager.Instance;
-                if (pm == null) return;
-
                 // Replay players own client id + 1337; the ghost may already be gone.
-                var rp = pm.GetReplayPlayerByClientId(d.OwnerClientId);
+                var rp = PlayerRegistry.GetReplayPlayerByClientId(d.OwnerClientId);
                 if (rp == null) return;
 
                 var body = rp.PlayerBody;

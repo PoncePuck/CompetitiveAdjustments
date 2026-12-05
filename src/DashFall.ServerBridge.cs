@@ -571,8 +571,7 @@ namespace PoncePuck.Keybinds
             var features = BuildCurrentFeaturesOrNull();
             if (features == null) return;
 
-            var pm = PlayerManager.Instance;
-            var players = pm != null ? pm.GetPlayers() : null;
+            var players = PlayerRegistry.GetPlayers();
             if (players == null || players.Count == 0)
             {
                 CompetitiveAdjustments.ConfigManager.LogWarning("No players to send features to");
@@ -664,8 +663,7 @@ namespace PoncePuck.Keybinds
             var nm = NetworkManager.Singleton;
             if (nm == null || !nm.IsServer || _cmm == null) return;
 
-            var pm = PlayerManager.Instance;
-            var players = pm != null ? pm.GetPlayers() : null;
+            var players = PlayerRegistry.GetPlayers();
             if (players == null) return;
 
             foreach (var player in players)
@@ -765,8 +763,7 @@ namespace PoncePuck.Keybinds
             var nm = NetworkManager.Singleton;
             if (nm == null || !nm.IsServer || _cmm == null) return;
 
-            var pm = PlayerManager.Instance;
-            var players = pm != null ? pm.GetPlayers() : null;
+            var players = PlayerRegistry.GetPlayers();
             if (players == null) return;
 
             var cfg = CompetitiveAdjustments.ConfigManager.Config;

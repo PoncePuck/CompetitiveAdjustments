@@ -377,7 +377,7 @@ namespace CompetitiveCompanion
             var cfg = DashFallMod.ConfigManager.CompAdjustEffective;
             if (!cfg.FreeBladeEnabled) return true;
 
-            if (GlobalStateManager.UIState.IsMouseRequired) return false;
+            if (GlobalStateManager.UIState.IsGameMouseInputBlocked) return false;   // the game's own gate on the blade angle actions
             Stick stick = input.Player?.Stick;
             if (stick == null) return false;
 

@@ -1,6 +1,6 @@
 # CompetitiveAdjustments
 
-Server-side and client-side gameplay, physics, visual, and network adjustments for **Puck (B897)**.
+Server-side and client-side gameplay, physics, visual, and network adjustments for **Puck** (this branch: the Steam beta branch; see [Game beta branch](#game-beta-branch)).
 
 Built as a BepInEx-style plugin DLL loaded from `Puck/Plugins/CompetitiveAdjustments/`. Server config is a single nested JSON; client preferences are stored per-user. Clients joining a server without this mod stay fully inert. No Harmony patches install and no visuals change.
 
@@ -149,7 +149,7 @@ Targets `netstandard2.1`. The output DLL is auto-copied to the configured deploy
 References (resolved from `libs/`):
 
 - `0Harmony.dll`
-- `Puck.dll`, `Assembly-CSharp-firstpass.dll`
+- `Puck.dll`, `Puck.Core.dll`, `Puck.UI.dll`, `Assembly-CSharp-firstpass.dll`
 - Unity engine modules: `Core`, `Physics`, `Cloth`, `Audio`, `JSONSerialize`, `UIElements`, `UI`, `TextRendering`, `AssetBundle`
 - `Unity.Netcode.Runtime`, `Unity.Collections`, `Unity.InputSystem`, `Unity.TextMeshPro`
 - `DOTween`, `AYellowpaper.SerializedCollections`, `System.Memory`, `System.Text.Json`
@@ -157,6 +157,35 @@ References (resolved from `libs/`):
 ### Asset bundles
 
 `assets/compassets` and `assets/groin` are Unity-built AssetBundles consumed at plugin load. The `CompAssets/` directory contains the Unity project that produces them. Rebuild via *Assets > Build CompAssets Bundle* in Unity. The build target then copies the result to the deploy folder.
+
+## Game beta branch
+
+This branch (`oomtm-dev-claude-beta`) targets the Steam **beta** branch of Puck. `libs/` holds the beta's `Managed` assemblies and the project additionally references `Puck.Core.dll` and `Puck.UI.dll`, which the beta split out of `Puck.dll`. It does not build against B897/B1231 any more; the pre-beta mod stays on `oomtm-dev-claude`.
+
+The beta is a restructuring of the game code more than a behaviour change, so the port is a mapping:
+
+| Up to B1231 | Beta | Where the mod handles it |
+| --- | --- | --- |
+| `Manager.Instance` singletons | private static `instance` on `MonoBehaviourSingleton<T>` / `NetworkBehaviourSingleton<T>` | `MonoSingleton<T>.Instance`, `NetSingleton<T>.Instance` in [GameAccess.cs](src/GameAccess.cs) |
+| `PlayerManager.GetPlayers()`, `PuckManager.GetPucks()` | static `PlayerRegistry`, `PuckRegistry` | called directly; `GameAccess.GetSpawnedPlayers()` |
+| `EventManager.AddEventListener("Event_...", dict)` | `EventManager.Subscribe<T>(Action<T>)` with typed messages (`LevelSpawned`, `PlayerBodySpawned`, `PlayerGameStateChanged`, `ClientConnectedToServer`, ...) | each subscriber |
+| `body.Stamina.Value`, `body.IsSliding.Value` (public network variables) | get-only properties over private variables | reads use the property, writes use `SetStamina` / `SetSpeed` / `SetIsExtendedLeft` / `SetIsExtendedRight` |
+| `DashLeft()` / `DashRight()`, `TwistLeft()` / `TwistRight()`, `OnSlip`, `OnFall`, `OnStandUp`, `HandleInputs` | private `Dash(float)`, `Twist(float)` (-1 left, +1 right), `Slip`, `Fall`, `StandUp`, `ApplyInputs` | patches retargeted; calls go through `GameAccess` |
+| `Server_OnCollisionDeferred` | `Server_OnImpactReported` | [StickOnBodyCollisions.cs](src/StickOnBodyCollisions.cs) |
+| `GetInstanceID()` (int) | `GetEntityId()` (`EntityId`) | every id table in the mod |
+| `GoalController.Awake`, `PuckManager.Server_SpawnPucksForPhase`, `PuckManager.AddPuck` | `Goal.Awake`, `PuckManager.OnPucksForPhaseSpawnRequested`, `PuckRegistry.Add` (from `Puck.OnNetworkPostSpawn`) | [SmallPatches.cs](src/SmallPatches.cs) |
+| `BaseGameMode.OnGameStateChanged(old, new)`, `StandardGameMode.OnGoalScored` | `HandleGameStateChanged`, `HandleGoalScored` | [GoalNetTweaks.cs](src/GoalNetTweaks.cs), [GoalScoredSpeedPatch.cs](src/GoalScoredSpeedPatch.cs) |
+| `ReplayPlayer`, string replay event names | `ReplayPlayback`, `ReplayEventType` enum | [ReplayLegPads.cs](src/ReplayLegPads.cs) |
+| `UIManager.UIDocument`, `.Chat`, `.MainMenu`, `.PauseMenu` | `UIManager.RootVisualElement`; views are components on the UIManager object | `GetView<T>()` in `GameAccess` |
+| writing `UIState.IsMouseRequired` | `UIState` is rebuilt by UIManager every frame | `UiInputHold` (a prefix on the `GlobalStateManager.UIState` setter) |
+| `UIManager.OnAllChatActionPerformed` / `OnTeamChatActionPerformed` | `UINavigator.RequestChatInput` | [DashFall.ChatSuppress.cs](src/DashFall.ChatSuppress.cs) |
+| `NetworkingUtils` | `NetworkUtils` | `src/Net/` |
+| `AdminManager.IsSteamIdAdmin(steamId)` | `IsServerAdmin(clientId, steamId)` | [AdminConfigEditor.cs](src/AdminConfigEditor.cs) |
+| `Stick.Server_Teleport` | removed, nothing teleports | patch removed |
+
+**Events for other mods.** The beta has no string-keyed events, so the events this mod publishes for others (`Event_OnDive`, `oomtm450_ruleset`, `Event_CompetitiveAdjustments_OnArenaSync`) now travel as `KeyValuePair<string, Dictionary<string, object>>`: the key is the old event name, the value the old payload. A listener subscribes with `EventManager.Subscribe<KeyValuePair<string, Dictionary<string, object>>>(handler)` and checks `Key`. Any mod that listened for these by name has to be updated to match.
+
+**What has been checked.** The mod compiles against the beta assemblies, every Harmony patch in the built DLL resolves against them (target method declared on the patched type, parameter names and types, `___field` injections), and every name looked up by reflection exists. Each patched game method was compared with its B1231 body. None of it has been run in the game, so prefab-level assumptions (child object names such as `Goal Post Collider`, the UI root's layout, the asset bundles built with the older Unity) still need an in-game pass.
 
 ## Configuration
 

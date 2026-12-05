@@ -181,8 +181,7 @@ namespace CompetitiveAdjustments
         {
             try
             {
-                if (PuckManager.Instance == null) return;
-                var pucks = PuckManager.Instance.GetPucks();
+                var pucks = PuckRegistry.GetPucks();
                 if (pucks == null) return;
 
                 // Re-assert puck transform scale on every refresh so a ball-mode

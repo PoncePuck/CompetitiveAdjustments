@@ -95,7 +95,7 @@ namespace DashFallMod
             private static readonly HashSet<EntityId> _hidden = new HashSet<EntityId>();
 
             internal static Transform ManagerTransform =>
-                CrowdManager.Instance != null ? CrowdManager.Instance.transform : null;
+                MonoSingleton<CrowdManager>.Instance != null ? MonoSingleton<CrowdManager>.Instance.transform : null;
 
             private static FieldInfo ResolveMapField()
             {
@@ -119,7 +119,7 @@ namespace DashFallMod
 
             internal static void Sync(bool hide)
             {
-                var manager = CrowdManager.Instance;
+                var manager = MonoSingleton<CrowdManager>.Instance;
                 if (manager == null) return;
 
                 var field = ResolveMapField();
@@ -162,7 +162,7 @@ namespace DashFallMod
             {
                 if (_hidden.Count == 0) return;
 
-                var manager = CrowdManager.Instance;
+                var manager = MonoSingleton<CrowdManager>.Instance;
                 var field = manager != null ? ResolveMapField() : null;
                 if (field != null && field.GetValue(manager) is IDictionary map)
                 {

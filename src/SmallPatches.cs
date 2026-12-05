@@ -261,17 +261,9 @@ namespace DashFallMod
 
 namespace CompetitiveCompanion
 {
-    [HarmonyPatch(typeof(PuckManager), "AddPuck")]
-    public class PuckPatch
-    {
-        [HarmonyPostfix]
-        public static void Postfix(PuckManager __instance, Puck puck)
-        {
-            puck.transform.localScale = CompetitivePuckTweaks.src.PuckPatch.GetSyncedPuckScaleVector();
-            if (CompetitiveAdjustments.BallModeHelper.IsBallModeEnabled)
-                CompetitiveAdjustments.BallModeHelper.TransformPuckToBall(puck);
-        }
-    }
+    // The PuckManager.AddPuck postfix that used to sit here is gone with the method: the
+    // beta registers a puck from Puck.OnNetworkPostSpawn (PuckRegistry.Add), and the
+    // postfix below already does the same scale and ball-mode work at that point.
 
     [HarmonyPatch(typeof(Puck), "OnNetworkPostSpawn")]
     public class PuckPostSpawnPatch
@@ -329,22 +321,21 @@ namespace CompetitivePuckTweaks.src
         public float value { get; set; } = 0f;
     }
 
-    // b1117 GoalController is a plain MonoBehaviour with no OnNetworkSpawn (b897
-    // had one); patching the missing method threw at patch time and silently
-    // dropped the goal-post bounciness tweak. Retarget to Awake, which sets the
-    // private `goal` field on its first line, so ___goal is valid in this postfix.
-    [HarmonyPatch(typeof(GoalController), "Awake")]
+    // The beta has no GoalController; Goal.Awake is where a goal now sets itself up, and
+    // it runs once per goal as the controller's Awake did, so the goal-post bounciness
+    // tweak hangs off that instead.
+    [HarmonyPatch(typeof(Goal), "Awake")]
     public class GoalControllerPatch
     {
         [HarmonyPostfix]
-        public static void Postfix(GoalController __instance, ref Goal ___goal)
+        public static void Postfix(Goal __instance)
         {
-            if (___goal == null) return;
+            if (__instance == null) return;
 
             Transform postCollider = null;
-            for (int i = 0; i < ___goal.transform.childCount; i++)
+            for (int i = 0; i < __instance.transform.childCount; i++)
             {
-                Transform child = ___goal.transform.GetChild(i);
+                Transform child = __instance.transform.GetChild(i);
                 if (child.name.Contains("Goal Post Collider"))
                 {
                     postCollider = child;
@@ -364,12 +355,16 @@ namespace CompetitivePuckTweaks.src
         }
     }
 
-    [HarmonyPatch(typeof(PuckManager), nameof(PuckManager.Server_SpawnPucksForPhase))]
+    // Server_SpawnPucksForPhase(phase) is the private handler of the beta's
+    // PucksForPhaseSpawnRequested message. It still spawns the phase's pucks before it
+    // returns, so a postfix sees them as it did.
+    [HarmonyPatch(typeof(PuckManager), "OnPucksForPhaseSpawnRequested")]
     public class PuckManagerPatch
     {
         [HarmonyPostfix]
-        public static void Postfix(PuckManager __instance, GamePhase phase) {
+        public static void Postfix(PuckManager __instance, PucksForPhaseSpawnRequested message) {
             try {
+                GamePhase phase = message.Phase;
                 if (NetworkManager.Singleton == null || !NetworkManager.Singleton.IsServer)
                     return;
 
@@ -377,7 +372,7 @@ namespace CompetitivePuckTweaks.src
                 // across a phase transition (warmup -> play) otherwise keep vanilla
                 // mass/drag and fall out of PuckIDs, which is why the feel is right
                 // in a fresh warmup but "breaks" once a game is played.
-                foreach (Puck puck in __instance.GetPucks())
+                foreach (Puck puck in PuckRegistry.GetPucks())
                     PuckPatch.ApplyPuckPhysics(puck);
 
                 // Scale warm-up puck spawns with the arena sizing, matching the player
@@ -387,7 +382,7 @@ namespace CompetitivePuckTweaks.src
                 // phases drop the puck at centre ice (world origin), where scaling is a
                 // no-op, so we gate to Warm-up to leave face-off/replay pucks untouched.
                 if (phase == GamePhase.Warmup) {
-                    foreach (Puck puck in __instance.GetPucks()) {
+                    foreach (Puck puck in PuckRegistry.GetPucks()) {
                         if (puck == null) continue;
                         var raw = puck.transform.position;
                         var scaled = DashFallMod.GoalNetTweaks.ScaleSpawnPositionWithArena(raw);
@@ -403,7 +398,7 @@ namespace CompetitivePuckTweaks.src
 
                 // Random drop only overrides the Play phase; keep other phases vanilla.
                 if (PluginCore.config.RandomPuckDrop && phase == GamePhase.Play) {
-                    foreach (Puck puck in __instance.GetPucks())
+                    foreach (Puck puck in PuckRegistry.GetPucks())
                         puck.Rigidbody.AddForce(Vector3.down * UnityEngine.Random.Range(5.5f, 9f), ForceMode.VelocityChange);
                 }
             }
@@ -461,12 +456,12 @@ namespace CompetitivePuckTweaks.src
             switch (command)
             {
                 case "/resetserver":
-                    if (GameManager.Instance == null)
+                    if (NetSingleton<GameManager>.Instance == null)
                     {
                         SendSystemMessage(clientId, "<color=#ff9900>No active game to reset.</color>");
                         return false;
                     }
-                    GameManager.Instance.Server_SetGameState(
+                    NetSingleton<GameManager>.Instance.Server_SetGameState(
                         phase: GamePhase.Warmup,
                         tick: 0,
                         period: 1,
@@ -483,7 +478,7 @@ namespace CompetitivePuckTweaks.src
                 case "/forcesync":
                 case "/fs":
                 {
-                    var players = PlayerManager.Instance?.GetPlayers();
+                    var players = PlayerRegistry.GetPlayers();
                     if (players != null)
                     {
                         foreach (Player player in players)
@@ -508,7 +503,7 @@ namespace CompetitivePuckTweaks.src
 
         private static void SendSystemMessage(ulong clientId, string message)
         {
-            var chatMgr = NetworkBehaviourSingleton<ChatManager>.Instance;
+            var chatMgr = NetSingleton<ChatManager>.Instance;
             if (chatMgr != null)
             {
                 chatMgr.Server_SendChatMessage(message, "#b8b8b8", new ulong[] { clientId });

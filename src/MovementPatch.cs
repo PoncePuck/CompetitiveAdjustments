@@ -10,10 +10,10 @@ namespace CompetitivePuckTweaks.src
         public static void Postfix(Movement __instance, ref float ___turnAcceleration, ref float ___turnBrakeAcceleration, ref float ___turnMaxSpeed, ref float ___turnDrag,
                                     ref float ___maxBackwardsSpeed, ref float ___maxBackwardsSprintSpeed, ref float ___maxForwardsSpeed, ref float ___maxForwardsSprintSpeed)
         {
-            if (__instance.PlayerBody.Player.IsReplay.Value) return;
+            if (__instance.GetPlayerBody().Player.IsReplay) return;
             ___turnDrag = PluginCore.config.TurnDrag;
 
-            if (__instance.PlayerBody.Player.PlayerPosition.Role == PlayerRole.Attacker)
+            if (__instance.GetPlayerBody().Player.PlayerPosition.Role == PlayerRole.Attacker)
             {
                 ___maxBackwardsSpeed = PluginCore.config.MaxBackwardsSpeed;
                 ___maxBackwardsSprintSpeed = PluginCore.config.MaxBackwardsSprintSpeed;
@@ -22,7 +22,7 @@ namespace CompetitivePuckTweaks.src
                 __instance.gameObject.AddComponent<FloatComponent>();
             }
             
-            else if (__instance.PlayerBody.Player.PlayerPosition.Role == PlayerRole.Goalie)
+            else if (__instance.GetPlayerBody().Player.PlayerPosition.Role == PlayerRole.Goalie)
             {
                 ___maxBackwardsSpeed = PluginCore.config.GoalieMaxBackwardsSpeed;
                 ___maxBackwardsSprintSpeed = PluginCore.config.GoalieMaxBackwardsSprintSpeed;
@@ -43,8 +43,8 @@ namespace CompetitivePuckTweaks.src
         public static void Prefix(Movement __instance, ref float ___turnAcceleration, ref float ___turnBrakeAcceleration, ref float ___turnMaxSpeed,
             ref float ___forwardsAcceleration, ref float ___forwardsSprintAcceleration, ref float ___backwardsAcceleration, ref float ___backwardsSprintAcceleration)
         {
-            if (__instance.PlayerBody.Player.IsReplay.Value) return;
-            if (__instance.PlayerBody.Player.PlayerPosition.Role == PlayerRole.Goalie) return;
+            if (__instance.GetPlayerBody().Player.IsReplay) return;
+            if (__instance.GetPlayerBody().Player.PlayerPosition.Role == PlayerRole.Goalie) return;
             float speed = __instance.Speed;
             ___forwardsAcceleration = Mathf.Max(PluginCore.config.ForwardsAccelerationBase -
                     speed * PluginCore.config.ForwardsAccelerationScaling, PluginCore.config.ForwardsAccelerationMin);
@@ -57,7 +57,7 @@ namespace CompetitivePuckTweaks.src
 
             FloatComponent slideTime = __instance.gameObject.GetComponent<FloatComponent>();
             if (slideTime == null) return;
-            if (__instance.PlayerBody.IsSliding.Value)
+            if (__instance.GetPlayerBody().IsSliding)
             {
                 ___turnAcceleration = PluginCore.config.TurnAccelerationBase - speed * PluginCore.config.TurnAccelerationScaling;
                 ___turnBrakeAcceleration = PluginCore.config.TurnBrakeAccelerationBase - speed * PluginCore.config.TurnBrakeAccelerationScaling;
