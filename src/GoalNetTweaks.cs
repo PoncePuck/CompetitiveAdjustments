@@ -920,7 +920,7 @@ namespace DashFallMod
                 };
             }
 
-            ModEvents.Trigger("Event_CompetitiveAdjustments_OnArenaSync", message);
+            ModEvents.TriggerEvent("Event_CompetitiveAdjustments_OnArenaSync", message);
         }
 
         /// <summary>

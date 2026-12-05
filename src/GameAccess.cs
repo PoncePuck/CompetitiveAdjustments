@@ -212,17 +212,60 @@ internal static class UiInputHold
 }
 
 /// <summary>
-/// Events this mod publishes for other mods (the ruleset's dive notice, the arena sync).
+/// Named events shared between mods (the ruleset's dive notice, the arena sync).
 ///
 /// Up to B1231 these went through <c>EventManager.TriggerEvent(name, dictionary)</c>, which
 /// any mod could listen to by name. The beta's events are keyed by message TYPE instead,
 /// and two mods share no type of their own, so the name and payload travel together on
-/// one channel made only of framework types. A listener subscribes with
-/// <c>EventManager.Subscribe&lt;KeyValuePair&lt;string, Dictionary&lt;string, object&gt;&gt;&gt;(handler)</c>
-/// and checks <c>Key</c> for the event name.
+/// one channel made only of framework types:
+/// <c>KeyValuePair&lt;string, Dictionary&lt;string, object&gt;&gt;</c>, the key being the event name.
+///
+/// This is the same helper, with the same three methods and the same channel, as
+/// <c>Codebase.ModEvents</c> in the Ruleset mods' beta branch, which is what makes the two
+/// sides meet: Ruleset and Stats listen for <c>oomtm450_ruleset</c> and
+/// <c>Event_CompetitiveAdjustments_OnArenaSync</c> through it. Keep the two in step.
 /// </summary>
 internal static class ModEvents
 {
-    public static void Trigger(string name, Dictionary<string, object> message) =>
-        EventManager.Trigger(new KeyValuePair<string, Dictionary<string, object>>(name, message));
+    // The listeners this assembly registered, each with the wrapper that is actually
+    // subscribed to the game's EventManager, so it can be unsubscribed again.
+    private static readonly Dictionary<(string EventName, Action<Dictionary<string, object>> Listener), Action<KeyValuePair<string, Dictionary<string, object>>>> Wrappers =
+        new Dictionary<(string, Action<Dictionary<string, object>>), Action<KeyValuePair<string, Dictionary<string, object>>>>();
+
+    private static readonly object Locker = new object();
+
+    /// <summary>Calls <paramref name="listener"/> whenever the named event is triggered, by any mod.</summary>
+    public static void AddEventListener(string eventName, Action<Dictionary<string, object>> listener)
+    {
+        Action<KeyValuePair<string, Dictionary<string, object>>> wrapper;
+        lock (Locker)
+        {
+            if (Wrappers.ContainsKey((eventName, listener))) return;
+
+            wrapper = namedEvent =>
+            {
+                if (namedEvent.Key == eventName) listener(namedEvent.Value);
+            };
+            Wrappers.Add((eventName, listener), wrapper);
+        }
+
+        EventManager.Subscribe(wrapper);
+    }
+
+    /// <summary>Removes a listener added with <see cref="AddEventListener"/>.</summary>
+    public static void RemoveEventListener(string eventName, Action<Dictionary<string, object>> listener)
+    {
+        Action<KeyValuePair<string, Dictionary<string, object>>> wrapper;
+        lock (Locker)
+        {
+            if (!Wrappers.TryGetValue((eventName, listener), out wrapper)) return;
+            Wrappers.Remove((eventName, listener));
+        }
+
+        EventManager.Unsubscribe(wrapper);
+    }
+
+    /// <summary>Triggers a named event. A null message is sent as an empty dictionary.</summary>
+    public static void TriggerEvent(string eventName, Dictionary<string, object> message = null) =>
+        EventManager.Trigger(new KeyValuePair<string, Dictionary<string, object>>(eventName, message ?? new Dictionary<string, object>()));
 }

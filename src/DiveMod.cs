@@ -49,9 +49,9 @@ namespace DashFallMod
             body.Rigidbody.AddForce(dir * Config.DiveVelocity, ForceMode.VelocityChange);
             body.Rigidbody.AddTorque(Vector3.Cross(Vector3.up, dir).normalized * Config.DiveTorque, ForceMode.VelocityChange);
             
-            ModEvents.Trigger("Event_OnDive",
+            ModEvents.TriggerEvent("Event_OnDive",
                 new Dictionary<string, object> { { "player", player }, { "duration", int.MaxValue.ToString() } });
-            ModEvents.Trigger("oomtm450_ruleset",
+            ModEvents.TriggerEvent("oomtm450_ruleset",
                 new Dictionary<string, object> { { "dive", player.SteamId.ToString() }, { "duration", int.MaxValue.ToString() } });
             
             // reset legacy timestamps so it won't instantly retrigger
@@ -65,9 +65,9 @@ namespace DashFallMod
             
             if (DiveToggled.Remove(id) | DiveStartedAt.Remove(id))
             {
-                ModEvents.Trigger("Event_OnDive",
+                ModEvents.TriggerEvent("Event_OnDive",
                     new Dictionary<string, object> { { "player", player }, { "duration", int.MinValue.ToString() } });
-                ModEvents.Trigger("oomtm450_ruleset",
+                ModEvents.TriggerEvent("oomtm450_ruleset",
                     new Dictionary<string, object> { { "dive", player.SteamId.ToString() }, { "duration", int.MinValue.ToString() } });
             }
         }
@@ -115,9 +115,9 @@ namespace DashFallMod
                 DiveMod.DiveToggled.Remove(id);
                 DiveMod.DiveStartedAt.Remove(id);
                 
-                ModEvents.Trigger("Event_OnDive",
+                ModEvents.TriggerEvent("Event_OnDive",
                     new Dictionary<string, object> { { "player", player }, { "duration", int.MinValue.ToString() } });
-                ModEvents.Trigger("oomtm450_ruleset",
+                ModEvents.TriggerEvent("oomtm450_ruleset",
                     new Dictionary<string, object> { { "dive", player.SteamId.ToString() }, { "duration", int.MinValue.ToString() } });
             }
         }
