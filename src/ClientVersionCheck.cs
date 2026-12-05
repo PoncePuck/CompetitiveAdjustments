@@ -543,6 +543,17 @@ namespace CompetitiveAdjustments
         /// dictionaries grow for the process lifetime on a long-running dedicated server, and
         /// worse, a reconnecting client would inherit its old _lastNotified and stay quiet.
         /// </summary>
+        /// <summary>
+        /// Drops every client's record. For the end of a hosting session, where no
+        /// disconnect callback is guaranteed for the clients that were still connected.
+        /// </summary>
+        internal static void ForgetAll()
+        {
+            _firstSeen.Clear();
+            _reportedBuild.Clear();
+            _lastNotified.Clear();
+        }
+
         internal static void ForgetClient(ulong clientId)
         {
             _firstSeen.Remove(clientId);

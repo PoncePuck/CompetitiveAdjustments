@@ -29,7 +29,9 @@ namespace CompetitivePuckTweaks.src {
 
             foreach (MeshCollider mC in newMeshColliders) {
                 mC.hasModifiableContacts = true;
-                PluginCore.StickMeshes.Add(mC.GetInstanceID(), __instance);
+                // Indexer, not Add: Add throws on a key that is already there, which
+                // would abandon the rest of this postfix for a stick spawned twice.
+                PluginCore.StickMeshes[mC.GetInstanceID()] = __instance;
             }
 
             __instance.Rigidbody.mass = PluginCore.config.StickMass;
@@ -44,7 +46,7 @@ namespace CompetitivePuckTweaks.src {
                 boxCollider.size = new UnityEngine.Vector3(0.029f, 0.14f, 1.21f);
                 boxCollider.center += new UnityEngine.Vector3(0, 0, 0.145f);
                 boxCollider.hasModifiableContacts = true;
-                PluginCore.StickMeshes.Add(boxCollider.GetInstanceID(), __instance);
+                PluginCore.StickMeshes[boxCollider.GetInstanceID()] = __instance;
 
                 foreach (Puck puck in UnityEngine.Object.FindObjectsByType<Puck>(FindObjectsSortMode.None)) {
                     Physics.IgnoreCollision(puck.IceCollider, boxCollider);
@@ -54,6 +56,12 @@ namespace CompetitivePuckTweaks.src {
 
             foreach (Stick stick in UnityEngine.Object.FindObjectsByType<Stick>(FindObjectsSortMode.None)) {
                 StickMesh oldStickMesh = stick.gameObject.GetComponentInChildren<StickMesh>();
+                if (oldStickMesh == null) continue;
+
+                // Null on a stick that spawned while EnableMidStickCollider was off, which
+                // is every stick already on the ice when the flag is turned on. Physics
+                // .IgnoreCollision throws on a null collider, and that used to take the
+                // rest of this postfix with it.
                 BoxCollider oldHandleCollider = stick.GetComponent<BoxCollider>();
 
                 Physics.IgnoreCollision(newStickMesh.BladeCollider, oldStickMesh.ShaftCollider);
@@ -62,8 +70,10 @@ namespace CompetitivePuckTweaks.src {
                 if (PluginCore.config.EnableMidStickCollider) {
                     Physics.IgnoreCollision(oldStickMesh.ShaftCollider, boxCollider);
                     Physics.IgnoreCollision(newStickMesh.ShaftCollider, boxCollider);
-                    Physics.IgnoreCollision(newStickMesh.ShaftCollider, oldHandleCollider);
-                    Physics.IgnoreCollision(oldStickMesh.ShaftCollider, oldHandleCollider);
+                    if (oldHandleCollider != null) {
+                        Physics.IgnoreCollision(newStickMesh.ShaftCollider, oldHandleCollider);
+                        Physics.IgnoreCollision(oldStickMesh.ShaftCollider, oldHandleCollider);
+                    }
                 }
 
                 foreach (MeshCollider collider in oldStickMesh.gameObject.GetComponentsInChildren<MeshCollider>()) {
@@ -76,11 +86,11 @@ namespace CompetitivePuckTweaks.src {
                         if (PluginCore.config.EnableMidStickCollider) {
                             if (collider.gameObject.tag.Contains("Stick Shaft")) {
                                 Physics.IgnoreCollision(collider, boxCollider);
-                                Physics.IgnoreCollision(collider, oldHandleCollider);
+                                if (oldHandleCollider != null) Physics.IgnoreCollision(collider, oldHandleCollider);
                             }
                             if (newCollider.gameObject.tag.Contains("Stick Shaft")) {
                                 Physics.IgnoreCollision(newCollider, boxCollider);
-                                Physics.IgnoreCollision(newCollider, oldHandleCollider);
+                                if (oldHandleCollider != null) Physics.IgnoreCollision(newCollider, oldHandleCollider);
                             }
                         }
                     }
@@ -197,23 +207,32 @@ namespace CompetitivePuckTweaks.src {
             // OnValueChanged handler was never unsubscribed, and NGO's own
             // OnNetworkDespawn bookkeeping never ran.  BananaMode has no other
             // effect anywhere in the mod, so that leak was all it did.
-            if (PluginCore.config.BananaMode) return true;
-            if (!PluginCore.config.UsePhysicsModificationEvents) return true;
+            //
+            // The bookkeeping itself is no longer skipped for either flag. The spawn
+            // postfix fills StickMeshes whatever the config says, so with BananaMode on
+            // or UsePhysicsModificationEvents off (the default) nothing ever took an
+            // entry out again and the table grew by a few entries, each holding a
+            // destroyed Stick, for every stick spawned over the life of the server.
             if (__instance == null) return true;
 
-            // BoxCollider may or may not be attached. The mid-stick collider is
-            // only added in the spawn postfix when EnableMidStickCollider was
-            // true at that time, so flipping the config later means the
-            // BoxCollider doesn't exist on this stick. Just guard for null.
-            BoxCollider thisBoxCol = __instance.GetComponent<BoxCollider>();
-            if (thisBoxCol != null && PluginCore.StickMeshes.ContainsKey(thisBoxCol.GetInstanceID()))
-                PluginCore.StickMeshes.Remove(thisBoxCol.GetInstanceID());
+            try {
+                // BoxCollider may or may not be attached. The mid-stick collider is
+                // only added in the spawn postfix when EnableMidStickCollider was
+                // true at that time, so flipping the config later means the
+                // BoxCollider doesn't exist on this stick. Just guard for null.
+                BoxCollider thisBoxCol = __instance.GetComponent<BoxCollider>();
+                if (thisBoxCol != null)
+                    PluginCore.StickMeshes.Remove(thisBoxCol.GetInstanceID());
 
-            StickMesh thisStickMesh = __instance.gameObject.GetComponentInChildren<StickMesh>();
-            if (thisStickMesh != null) {
-                foreach (MeshCollider col in thisStickMesh.GetComponentsInChildren<MeshCollider>())
-                    if (col != null && PluginCore.StickMeshes.ContainsKey(col.GetInstanceID()))
-                        PluginCore.StickMeshes.Remove(col.GetInstanceID());
+                StickMesh thisStickMesh = __instance.gameObject.GetComponentInChildren<StickMesh>();
+                if (thisStickMesh != null) {
+                    foreach (MeshCollider col in thisStickMesh.GetComponentsInChildren<MeshCollider>())
+                        if (col != null) PluginCore.StickMeshes.Remove(col.GetInstanceID());
+                }
+            }
+            catch (System.Exception e) {
+                // Never let our bookkeeping stop the vanilla despawn.
+                PluginCore.LogError("Stick despawn bookkeeping failed: " + e.Message);
             }
             return true;
         }

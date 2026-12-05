@@ -226,11 +226,19 @@ namespace CompetitivePuckTweaks.src {
             public static void Postfix(PlayerBodyV2 __instance) {
                 // own stick vs own body, then every goalie stick vs this one new body
                 StickPatch.UnapplySelfStickOnBodyCollisions(__instance.Stick);
-                if (GoalieStickIgnoreEnabled) {
+                if (GoalieStickIgnoreEnabled && PlayerManager.Instance != null) {
                     foreach (Player player in PlayerManager.Instance.GetSpawnedPlayers()) {
                         if (player == null || player.PlayerBody == null || player.Role != PlayerRole.Goalie)
                             continue;
-                        IgnoreBody(player.Stick, __instance);
+
+                        // A goalie between sticks, which is every goalie at a faceoff while
+                        // bodies respawn ahead of their sticks. IgnoreBody keys a dictionary
+                        // on the stick, and a null key throws out of this postfix. The stick's
+                        // own spawn hook applies the rule for it once it exists.
+                        Stick goalieStick = player.Stick;
+                        if (goalieStick == null) continue;
+
+                        IgnoreBody(goalieStick, __instance);
                     }
                 }
             }
@@ -254,7 +262,26 @@ namespace CompetitivePuckTweaks.src {
         public class Stick_FixedUpdate_Patch {
             [HarmonyPrefix]
             public static void Postfix(Stick __instance) {
-                if (_disablePatch || !__instance.Player)
+                Rigidbody stickBody = __instance.Rigidbody;
+
+                if (_disablePatch) {
+                    // Switched off while this stick was in the stuck state. It was left
+                    // excluding every layer, the puck included, until it despawned.
+                    if (_currentlyIgnoredStickCollisions.Count > 0 && stickBody != null
+                        && _currentlyIgnoredStickCollisions.TryGetValue(stickBody, out LayerMask saved)) {
+                        stickBody.excludeLayers = saved;
+                        _currentlyIgnoredStickCollisions.Remove(stickBody);
+                    }
+                    return;
+                }
+
+                if (!__instance.Player)
+                    return;
+
+                // Checked here rather than left to the catch below, which logs an error
+                // with a stack trace, on every tick, for as long as either is missing.
+                PlayerBody ownBody = __instance.PlayerBody;
+                if (stickBody == null || ownBody == null || ownBody.Rigidbody == null)
                     return;
 
                 try {

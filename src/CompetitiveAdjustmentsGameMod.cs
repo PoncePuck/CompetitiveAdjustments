@@ -146,6 +146,14 @@ public sealed class CompetitiveAdjustmentsGameMod : IPuckPlugin
             _skating?.OnDisable();
             _tweaks?.OnDisable();
             _companion?.OnDisable();
+            // Dropped, not kept. ApplySubModEnables only enables a sub-mod whose field is
+            // null, so a disable followed by an enable on this same instance used to
+            // bring back Tweaks alone: no DashFall, no skating, no companion, and with
+            // them no message handlers and no sync.
+            _dashFall = null;
+            _skating = null;
+            _tweaks = null;
+            _companion = null;
             _instance = null;
             CompetitiveAdjustments.ConfigManager.Log("Disabled.");
             return true;

@@ -74,7 +74,8 @@ The enable flag rides a spare bit of `ConfigSyncPackage.BoolFlags` rather than o
 - Forwards, backwards, and sprint acceleration curves with scaling factors.
 - Post-slide turn curve.
 - Solver iterations, fixed delta time.
-- Soft boards, board bounce tweak.
+- Soft boards (`EnableSoftBoards`).
+- Board bounce tweak (`EnableJohnBoardBounceTweak`, off by default). A stick pressed against the boards pushes its player away from them and turns them; with this on, `JohnBoardBounceLinearReduction` (default `0.15`) of the push is cancelled and the turn is left as it is. The flag used not to be read at all and the reduction was always applied, so a server that wants to keep that behaviour has to set the flag to `true`.
 
 ### Skating (CompetitiveSkating)
 

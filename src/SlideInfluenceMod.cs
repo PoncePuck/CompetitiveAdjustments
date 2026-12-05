@@ -137,7 +137,7 @@ namespace DashFallMod
                     // here is DashfallEffective, so a server with the section master off hands
                     // back the all-features-disabled sentinel and every flag below reads false
                     // no matter what the operator wrote next to it in the file.
-                    DiagOnce("gate-off",
+                    if (!Diagged("gate-off")) DiagOnce("gate-off",
                         $"Slide influence is OFF for a {(isGoalie ? "goalie" : "skater")}: "
                         + $"EnableDashfall={CompetitiveAdjustments.ConfigManager.Config?.EnableDashfall} "
                         + $"EnableSlideInfluence={Config.EnableSlideInfluence} "
@@ -159,6 +159,12 @@ namespace DashFallMod
             Debug.Log($"[COMPADJUST] {message}");
         }
 
+        // Ask this BEFORE building a DiagOnce message. The callers sit in the per-tick path
+        // of every sliding player, and an interpolated string is built whether or not it
+        // is then thrown away: the "no-input" one alone was five keybind lookups and a
+        // formatted string, on every physics tick, for every slide after the first.
+        private static bool Diagged(string key) => _diagged.Contains(key);
+
         private static void ApplySlideInfluence(PlayerBodyV2 body, Player player)
         {
             var input = player.PlayerInput;
@@ -175,7 +181,7 @@ namespace DashFallMod
             bool slideRightHeldEarly = PoncePuck.Keybinds.ServerBridge.IsActionHeld(clientId, "slideinfluenceright");
             bool anyHeld = slideForwardHeld || slideBackwardHeld || slideLeftHeldEarly || slideRightHeldEarly;
 
-            if (!anyHeld)
+            if (!anyHeld && !Diagged("no-input"))
             {
                 // Separates "the server never heard the key" from "the server refused it".
                 // IsBound reports what the client declared in PPKB/Hello, so a client that
@@ -194,7 +200,7 @@ namespace DashFallMod
             // Stamina check - need minimum stamina to use influence
             if (body.Stamina.Value < Config.SlideInfluenceMinStamina)
             {
-                if (anyHeld)
+                if (anyHeld && !Diagged("stamina"))
                     DiagOnce("stamina",
                         $"Slide influence refused: stamina {body.Stamina.Value:F2} is under "
                         + $"SlideInfluenceMinStamina {Config.SlideInfluenceMinStamina:F2}.");
@@ -209,7 +215,7 @@ namespace DashFallMod
             // Speed cap check
             if (currentSpeed >= Config.SlideInfluenceMaxSpeed)
             {
-                if (anyHeld)
+                if (anyHeld && !Diagged("speed"))
                     DiagOnce("speed",
                         $"Slide influence refused: speed {currentSpeed:F2} m/s is at or over "
                         + $"SlideInfluenceMaxSpeed {Config.SlideInfluenceMaxSpeed:F2}.");
@@ -255,7 +261,7 @@ namespace DashFallMod
             // Apply combined force (smooth, continuous) and drain stamina
             if (totalForce.sqrMagnitude > 0.01f)
             {
-                DiagOnce("active",
+                if (!Diagged("active")) DiagOnce("active",
                     $"Slide influence ACTIVE for client {clientId}: force {totalForce.magnitude:F2} "
                     + $"at SlideInfluenceForce {Config.SlideInfluenceForce:F2}.");
                 body.Rigidbody.AddForce(totalForce, ForceMode.Force);

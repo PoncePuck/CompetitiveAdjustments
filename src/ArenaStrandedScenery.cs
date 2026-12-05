@@ -186,6 +186,8 @@ namespace DashFallMod
             // The follower runs even with no containers, because the crowd pass is driven
             // from its LateUpdate and the crowd no longer produces containers at all.
             EnsureSceneryFollower();
+            // Switched off by RestoreStrandedScenery; this is the only thing that feeds it.
+            if (!_sceneryFollower.enabled) _sceneryFollower.enabled = true;
             _sceneryFollower.Hide = ResolveHideArenaCrowd();
 
             if (containers == null || containers.Count == 0)
@@ -357,6 +359,19 @@ namespace DashFallMod
             // members the game itself disabled stay disabled.
             CrowdSeating.Release();
             _sceneryFollower?.ReleaseContainers();
+
+            // And stop the follower, with its Hide flag cleared. It is DontDestroyOnLoad and
+            // its LateUpdate runs the crowd pass on every frame from whatever Hide was last
+            // set to, so releasing the crowd above was undone one frame later: with
+            // HideArenaCrowd on, turning arena tweaks off or joining a vanilla server left
+            // the crowd hidden for good. Disabling it also ends that per-frame pass for as
+            // long as there is no resized arena to follow. SyncStrandedScenery switches it
+            // back on.
+            if (_sceneryFollower != null)
+            {
+                _sceneryFollower.Hide = false;
+                _sceneryFollower.enabled = false;
+            }
 
             _lastReportedScenery = -1;
         }

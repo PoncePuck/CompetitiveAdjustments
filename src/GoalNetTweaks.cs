@@ -376,10 +376,24 @@ namespace DashFallMod
             // It deliberately does NOT announce an arena change: nothing about the arena
             // moved because a player spawned, and telling subscribers otherwise is what
             // made the Ruleset re-place the barrier collider on every respawn.
-            _forceNextRefresh = true;
+            //
+            // Asked for here and run once by the runner, on its next Update. A faceoff
+            // respawns every body in the same frame, and each of those used to pay for
+            // the whole re-apply (two whole-scene scans among other things) on its own.
             EnsureRunner();
+            if (_runnerObject != null)
+            {
+                _spawnRefreshPending = true;
+                return;
+            }
+
+            // No runner to hand it to, so do it now as before.
+            _forceNextRefresh = true;
             RefreshAll();
         }
+
+        // Set by the body-spawn postfix above, cleared by the runner.
+        private static bool _spawnRefreshPending;
 
         private sealed class Runner : MonoBehaviour
         {
@@ -387,11 +401,24 @@ namespace DashFallMod
 
             private void Update()
             {
+                // One re-apply for however many bodies spawned since the last frame.
+                if (_spawnRefreshPending)
+                {
+                    _spawnRefreshPending = false;
+                    _forceNextRefresh = true;
+                    RefreshAll();
+                }
+
                 if (Time.unscaledTime < _nextRefreshAt)
                     return;
 
                 _nextRefreshAt = Time.unscaledTime + 1f;
-                if (HasUncompensatedGoal()) { _forceNextRefresh = true; RefreshAll(); }
+
+                // Two things the config hash cannot see: a goal SyncGoals has not handled
+                // yet (a level that respawned its goals), and an arena that was wanted
+                // before its root was in the scene. Either one needs the full pass. With
+                // neither, RefreshAll is left to its hash and does almost nothing.
+                if (HasUncompensatedGoal() || _loggedArenaRootMissing) _forceNextRefresh = true;
 
                 RefreshAll();
                 // Retry / re-scan the arena proxy independently of the config hash, so a
@@ -533,6 +560,7 @@ namespace DashFallMod
 
             _runnerObject = null;
             _runnerSpawned = false;
+            _spawnRefreshPending = false;
             _hasSyncedTweaks = false;
             _forceNextRefresh = true;
         }
@@ -804,6 +832,13 @@ namespace DashFallMod
 
                     SyncGoals(enabled, thicknessScale, scaleX, scaleY, scaleZ, goalBackOffset,
                               arenaEnabled, arenaWidth, arenaHeight, arenaLength);
+                }
+                catch
+                {
+                    // The hash above already says "applied". Without this a pass that threw
+                    // part way through would not be tried again until something else forced one.
+                    _forceNextRefresh = true;
+                    throw;
                 }
                 finally { EndNetClothHold(); }
             }
@@ -1116,6 +1151,10 @@ namespace DashFallMod
                 && !ApproxEqual(new Vector3(arenaWidth, arenaHeight, arenaLength), Vector3.one);
             var arenaWorld = new Vector3(arenaWidth, arenaHeight, arenaLength);
 
+            // Rebuilt on every pass, so it only ever lists goals that are alive and that
+            // this pass got through. HasUncompensatedGoal reads it.
+            _compensatedGoalIds.Clear();
+
             foreach (var goal in UnityEngine.Object.FindObjectsByType<Goal>(FindObjectsSortMode.None))
             {
                 if (goal == null) continue;
@@ -1287,6 +1326,10 @@ namespace DashFallMod
                     if (hadCloth) ReenableGoalNetCloth(new List<Cloth> { cloth });
                 }
 
+                // The goal is at its target scale and position: the runner no longer has
+                // to force a pass on its account.
+                _compensatedGoalIds.Add(goal.GetInstanceID());
+
                 // ── Post collider thickness ───────────────────────────────────────
                 // Goal Post Collider holds 3 CapsuleColliders for the physical posts.
                 var postColliderT = t.Find("Goal Post Collider");
@@ -1383,6 +1426,9 @@ namespace DashFallMod
             return false;
         }
 
+        // Goals the last SyncGoals pass brought to their target. Filled there; this set was
+        // declared and checked without ever being added to, which made every goal read as
+        // new and forced the full re-apply once a second for the whole session.
         private static readonly HashSet<int> _compensatedGoalIds = new HashSet<int>();
 
         private static bool HasUncompensatedGoal() {

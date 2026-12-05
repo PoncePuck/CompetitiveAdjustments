@@ -62,6 +62,14 @@ namespace CompetitivePuckTweaks.src
 
         private static bool _subscribed;
 
+        // A stick Register could not take: when Snapshot may try it again, and whether
+        // the reason has been logged. Without these a stick that cannot be measured was
+        // re-registered (a GetComponentsInChildren and an error line) on every physics
+        // tick for as long as it lived.
+        private static readonly Dictionary<int, float> _retryRegisterAt = new Dictionary<int, float>();
+        private static readonly HashSet<int> _loggedUnmeasurable = new HashSet<int>();
+        private const float RegisterRetrySeconds = 1f;
+
         private static bool IsServer => NetworkManager.Singleton != null && NetworkManager.Singleton.IsServer;
 
         /// <summary>
@@ -95,7 +103,8 @@ namespace CompetitivePuckTweaks.src
 
             if (!TryMeasure(stick, colliders, out Vector3 knobLocal, out Vector3 tipLocal))
             {
-                PluginCore.LogError("Slash: could not measure a stick, so slash does not apply to it.");
+                if (_loggedUnmeasurable.Add(stick.GetInstanceID()))
+                    PluginCore.LogError("Slash: could not measure a stick, so slash does not apply to it.");
                 return;
             }
 
@@ -116,6 +125,15 @@ namespace CompetitivePuckTweaks.src
             _byStick[stick.GetInstanceID()] = info;
 
             Subscribe();
+        }
+
+        /// <summary>Unregister, and drop the retry bookkeeping too. For a stick that is going away.</summary>
+        internal static void Forget(Stick stick)
+        {
+            if (stick == null) return;
+            Unregister(stick);
+            _retryRegisterAt.Remove(stick.GetInstanceID());
+            _loggedUnmeasurable.Remove(stick.GetInstanceID());
         }
 
         internal static void Unregister(Stick stick)
@@ -213,12 +231,21 @@ namespace CompetitivePuckTweaks.src
             _active = active;
             if (!active) return;
 
-            if (!_byStick.TryGetValue(stick.GetInstanceID(), out var info))
+            int stickId = stick.GetInstanceID();
+            if (!_byStick.TryGetValue(stickId, out var info))
             {
                 // A stick that spawned before the server role was known, or before the
-                // feature was switched on.
+                // feature was switched on. Tried again at intervals rather than every
+                // tick, in case whatever stopped it (no colliders yet) has changed.
+                if (_retryRegisterAt.TryGetValue(stickId, out float retryAt) && Time.fixedTime < retryAt) return;
+
                 Register(stick);
-                if (!_byStick.TryGetValue(stick.GetInstanceID(), out info)) return;
+                if (!_byStick.TryGetValue(stickId, out info))
+                {
+                    _retryRegisterAt[stickId] = Time.fixedTime + RegisterRetrySeconds;
+                    return;
+                }
+                _retryRegisterAt.Remove(stickId);
             }
 
             Transform t = stick.transform;
@@ -249,6 +276,8 @@ namespace CompetitivePuckTweaks.src
             _active = false;
             _byCollider.Clear();
             _byStick.Clear();
+            _retryRegisterAt.Clear();
+            _loggedUnmeasurable.Clear();
         }
 
         /// <summary>
@@ -333,7 +362,7 @@ namespace CompetitivePuckTweaks.src
     public static class SlashStickDespawnPatch
     {
         [HarmonyPrefix]
-        public static void Prefix(Stick __instance) => Slash.Unregister(__instance);
+        public static void Prefix(Stick __instance) => Slash.Forget(__instance);
     }
 
     [HarmonyPatch(typeof(Stick), "FixedUpdate")]

@@ -204,8 +204,12 @@ namespace CompetitivePuckTweaks.src {
 
             if (PluginCore.config.EnableMidStickCollider) {
                 foreach (Stick stick in UnityEngine.Object.FindObjectsByType<Stick>(FindObjectsSortMode.None)) {
-                    Physics.IgnoreCollision(puck.StickCollider, stick.GetComponent<BoxCollider>());
-                    Physics.IgnoreCollision(puck.IceCollider, stick.GetComponent<BoxCollider>());
+                    // Only a stick that spawned while the flag was on has the box, and
+                    // Physics.IgnoreCollision throws on a null collider.
+                    BoxCollider midStick = stick.GetComponent<BoxCollider>();
+                    if (midStick == null) continue;
+                    Physics.IgnoreCollision(puck.StickCollider, midStick);
+                    Physics.IgnoreCollision(puck.IceCollider, midStick);
                 }
             }
         }

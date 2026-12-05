@@ -437,8 +437,46 @@ namespace DashFallMod.Client
             }
         }
 
+        // ---- Deferred save, for the settings panel ----
+        //
+        // Every row in the panel saved the whole client config the moment its value moved:
+        // a JSON serialize and a synchronous File.WriteAllText on the main thread. For a
+        // toggle that is one write. For a slider or the colour picker it is one write per
+        // change event, and a drag raises one every frame, so dragging wrote the file
+        // dozens of times a second and stuttered on a slow disk. The panel now says "this
+        // changed" and the file is written once the changes have stopped for a moment, or
+        // at once when the panel closes or the mod shuts down.
+        private static DashFallClientConfig _pendingClientSave;
+        private static float _pendingClientSaveAt;
+        private const float ClientSaveDelaySeconds = 0.4f;
+
+        /// <summary>
+        /// Notes a change to the client config. The object is live straight away, as it is
+        /// after <see cref="SaveClientConfig"/>; only the write to disk is put off.
+        /// </summary>
+        public static void SaveClientConfigSoon(DashFallClientConfig config)
+        {
+            if (config == null) return;
+            _clientConfig = config;
+            _pendingClientSave = config;
+            _pendingClientSaveAt = Time.unscaledTime + ClientSaveDelaySeconds;
+        }
+
+        /// <summary>
+        /// Writes a noted change once it is due, or now with <paramref name="force"/>.
+        /// Cheap to call every frame: one null check when nothing is waiting.
+        /// </summary>
+        public static void FlushClientConfig(bool force = false)
+        {
+            if (_pendingClientSave == null) return;
+            if (!force && Time.unscaledTime < _pendingClientSaveAt) return;
+            SaveClientConfig(_pendingClientSave);
+        }
+
         public static void SaveClientConfig(DashFallClientConfig config)
         {
+            // Whatever was waiting is covered by this write, or superseded by it.
+            _pendingClientSave = null;
             try
             {
                 EnsureConfigDir();
@@ -454,6 +492,8 @@ namespace DashFallMod.Client
 
         public static SkaterKeybindConfig LoadSkaterConfig()
         {
+            // Set once the file is known to hold something. See KeepUnreadableFile.
+            bool hasContent = false;
             try
             {
                 EnsureConfigDir();
@@ -464,6 +504,7 @@ namespace DashFallMod.Client
                 if (File.Exists(SkaterPath))
                 {
                     var json = File.ReadAllText(SkaterPath);
+                    hasContent = !string.IsNullOrWhiteSpace(json);
                     var cfg = JsonUtility.FromJson<SkaterKeybindConfig>(json);
                     
                     // Ensure all lists are initialized (old configs may be missing new fields)
@@ -516,12 +557,34 @@ namespace DashFallMod.Client
             defaultConfig.slideinfluencerightkey.Add("C");
             defaultConfig.slideinfluenceforwardkey.Add("W");
             defaultConfig.slideinfluencebackwardkey.Add("S");
-            SaveSkaterConfig(defaultConfig);
+            if (!KeepUnreadableFile(hasContent, SkaterPath)) SaveSkaterConfig(defaultConfig);
             return defaultConfig;
+        }
+
+        /// <summary>
+        /// True when a keybind file must NOT be replaced with defaults: it is there, it
+        /// has something in it, and it could not be read.
+        /// </summary>
+        /// <remarks>
+        /// Both loaders used to fall through to "write the defaults" on any failure at
+        /// all. These files are meant to be edited by hand, and a watcher reloads them half
+        /// a second after every save, so one stray comma in a text editor had every bind
+        /// overwritten with the defaults on disk while the file was still open. The
+        /// defaults are used for this run instead and the file is left for its owner to
+        /// fix; the watcher picks the fix up. A file that is missing or empty has nothing
+        /// to lose and still gets the defaults written, as before.
+        /// </remarks>
+        private static bool KeepUnreadableFile(bool hasContent, string path)
+        {
+            if (!hasContent) return false;
+            Debug.LogWarning($"[COMPADJUST] {Path.GetFileName(path)} could not be read and has been left as it is. " +
+                             "The default keybinds are in use until it is fixed.");
+            return true;
         }
 
         public static GoalieKeybindConfig LoadGoalieConfig()
         {
+            bool hasContent = false;
             try
             {
                 EnsureConfigDir();
@@ -532,6 +595,7 @@ namespace DashFallMod.Client
                 if (File.Exists(GoaliePath))
                 {
                     var json = File.ReadAllText(GoaliePath);
+                    hasContent = !string.IsNullOrWhiteSpace(json);
                     var cfg = JsonUtility.FromJson<GoalieKeybindConfig>(json);
                     // Ensure all lists are initialized (old configs may be missing new fields)
                     cfg.divekey = cfg.divekey ?? new List<string>();
@@ -580,7 +644,7 @@ namespace DashFallMod.Client
             defaultConfig.slideinfluencerightkey.Add("C");
             defaultConfig.slideinfluenceforwardkey.Add("W");
             defaultConfig.slideinfluencebackwardkey.Add("S");
-            SaveGoalieConfig(defaultConfig);
+            if (!KeepUnreadableFile(hasContent, GoaliePath)) SaveGoalieConfig(defaultConfig);
             return defaultConfig;
         }
 

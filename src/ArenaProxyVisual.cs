@@ -815,18 +815,30 @@ namespace DashFallMod
             return Mathf.Clamp(materialCount, 1, Mathf.Max(1, limit - first));
         }
 
+        private static readonly int[] _noBatchStarts = new int[0];
+
         private static int[] GetBatchStarts(Mesh mesh)
         {
             if (_batchStartsFrame != Time.frameCount)
             {
                 _batchStartsFrame = Time.frameCount;
-                _batchStarts.Clear();
+                RebuildBatchStarts();
             }
 
-            int meshId = mesh.GetInstanceID();
-            if (_batchStarts.TryGetValue(meshId, out int[] cached)) return cached;
+            return _batchStarts.TryGetValue(mesh.GetInstanceID(), out int[] cached) ? cached : _noBatchStarts;
+        }
 
-            var starts = new List<int>();
+        /// <summary>
+        /// Where every batched renderer starts in its combined mesh, for all combined
+        /// meshes at once. This was done one mesh at a time, each with its own scan of
+        /// every MeshRenderer in the scene, so a rink baked into several combined meshes
+        /// paid for that many whole-scene scans on every pass that asked.
+        /// </summary>
+        private static void RebuildBatchStarts()
+        {
+            _batchStarts.Clear();
+
+            var byMesh = new Dictionary<int, List<int>>();
             var all = UnityEngine.Object.FindObjectsByType<MeshRenderer>(
                 FindObjectsInactive.Include, FindObjectsSortMode.None);
             for (int i = 0; i < all.Length; i++)
@@ -835,17 +847,26 @@ namespace DashFallMod
                 if (mr == null || !mr.isPartOfStaticBatch) continue;
 
                 var filter = mr.GetComponent<MeshFilter>();
-                if (filter == null || filter.sharedMesh == null) continue;
-                if (filter.sharedMesh.GetInstanceID() != meshId) continue;
+                if (filter == null) continue;
+                Mesh shared = filter.sharedMesh;
+                if (shared == null) continue;
+
+                int meshId = shared.GetInstanceID();
+                if (!byMesh.TryGetValue(meshId, out List<int> starts))
+                {
+                    starts = new List<int>();
+                    byMesh[meshId] = starts;
+                }
 
                 int start = mr.subMeshStartIndex;
                 if (!starts.Contains(start)) starts.Add(start);
             }
 
-            starts.Sort();
-            int[] result = starts.ToArray();
-            _batchStarts[meshId] = result;
-            return result;
+            foreach (var kv in byMesh)
+            {
+                kv.Value.Sort();
+                _batchStarts[kv.Key] = kv.Value.ToArray();
+            }
         }
 
         // ── helpers ──────────────────────────────────────────────────────────────

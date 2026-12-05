@@ -79,10 +79,12 @@ namespace DashFallMod
             = new Dictionary<ulong, LastSent>();
 
         // Reflection fields
-        private static FieldInfo _localPositionField;
-        private static FieldInfo _localPositionTweenField;
-        private static FieldInfo _localRotationField;
-        private static FieldInfo _localRotationTweenField;
+        // Typed ref accessors rather than FieldInfo: see LegPadField. _positionsField is
+        // only read when a pad's marker positions are cached, so it stays as it was.
+        private static LegPadField<Vector3> _localPositionField;
+        private static LegPadField<Tween> _localPositionTweenField;
+        private static LegPadField<Quaternion> _localRotationField;
+        private static LegPadField<Tween> _localRotationTweenField;
         private static FieldInfo _positionsField;
 
         private static bool _enabled = false;
@@ -102,14 +104,10 @@ namespace DashFallMod
 
         static Stances()
         {
-            _localPositionField = typeof(PlayerLegPad).GetField("localPosition",
-                BindingFlags.NonPublic | BindingFlags.Instance);
-            _localPositionTweenField = typeof(PlayerLegPad).GetField("localPositionTween",
-                BindingFlags.NonPublic | BindingFlags.Instance);
-            _localRotationField = typeof(PlayerLegPad).GetField("localRotation",
-                BindingFlags.NonPublic | BindingFlags.Instance);
-            _localRotationTweenField = typeof(PlayerLegPad).GetField("localRotationTween",
-                BindingFlags.NonPublic | BindingFlags.Instance);
+            _localPositionField = LegPadField<Vector3>.Find("localPosition");
+            _localPositionTweenField = LegPadField<Tween>.Find("localPositionTween");
+            _localRotationField = LegPadField<Quaternion>.Find("localRotation");
+            _localRotationTweenField = LegPadField<Tween>.Find("localRotationTween");
             _positionsField = typeof(PlayerLegPad).GetField("positions",
                 BindingFlags.NonPublic | BindingFlags.Instance);
         }
@@ -523,8 +521,9 @@ namespace DashFallMod
                 }
             }
 
-            // Notify clients
-            var netObj = body.GetComponent<NetworkObject>();
+            // Notify clients. The NetworkObject Netcode already holds for this body, not a
+            // component lookup: this is reached every tick for a goalie in a stance.
+            var netObj = body.NetworkObject;
             if (netObj != null) NotifyClients(netObj.NetworkObjectId, extLeft, extRight);
         }
 
@@ -1081,14 +1080,10 @@ namespace DashFallMod
         }
 
         // Cache fields for Update prefix
-        private static FieldInfo _updateLocalPositionField = typeof(PlayerLegPad).GetField("localPosition",
-            BindingFlags.NonPublic | BindingFlags.Instance);
-        private static FieldInfo _updateLocalRotationField = typeof(PlayerLegPad).GetField("localRotation",
-            BindingFlags.NonPublic | BindingFlags.Instance);
-        private static FieldInfo _updateTweenField = typeof(PlayerLegPad).GetField("localPositionTween",
-            BindingFlags.NonPublic | BindingFlags.Instance);
-        private static FieldInfo _updateRotTweenField = typeof(PlayerLegPad).GetField("localRotationTween",
-            BindingFlags.NonPublic | BindingFlags.Instance);
+        private static LegPadField<Vector3> _updateLocalPositionField = LegPadField<Vector3>.Find("localPosition");
+        private static LegPadField<Quaternion> _updateLocalRotationField = LegPadField<Quaternion>.Find("localRotation");
+        private static LegPadField<Tween> _updateTweenField = LegPadField<Tween>.Find("localPositionTween");
+        private static LegPadField<Tween> _updateRotTweenField = LegPadField<Tween>.Find("localRotationTween");
 
         /// <summary>
         /// Re-apply idle position AND rotation after DOTween overwrites.

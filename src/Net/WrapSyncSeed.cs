@@ -75,7 +75,14 @@ namespace DashFallMod.Net
         /// rather than silently decoding every position a whole period out. Positions are
         /// the one thing where disagreeing quietly is worse than not working.
         /// </summary>
-        public static uint Fingerprint()
+        public static uint Fingerprint() => _fingerprint;
+
+        // Every input below is a compile-time constant, so the result is one value for the
+        // life of the process. It was recomputed, with five small arrays and a closure, for
+        // every seed batch sent to every client and twice more on a mismatched receive.
+        private static readonly uint _fingerprint = ComputeFingerprint();
+
+        private static uint ComputeFingerprint()
         {
             unchecked
             {
