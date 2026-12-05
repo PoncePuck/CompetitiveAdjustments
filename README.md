@@ -15,6 +15,7 @@ Built as a BepInEx-style plugin DLL loaded from `Puck/Plugins/CompetitiveAdjustm
 ### Stamina
 - Separate skater and goalie regeneration and drain curves.
 - `SprintStaminaDrainRateOffset` corrects floating point drift on sprint drain.
+- `LegacyStaminaRounding` (CompTweaks, on by default) keeps the stamina arithmetic of B1231 on the beta. Stamina replicates as one byte, and up to B1231 the server rounded its own value down to that byte's step whenever the step changed, so every drain cost a whole number of 1/255 steps, rounded up. The beta keeps the value exact, which on its own makes sprint last about 10% longer at the stock rate and small continuous drains (the skating costs) up to twice as long. Every stamina value in the config was tuned on the old arithmetic; set this to `false` for the beta's own.
 
 ### Visuals
 - Arena rescale, offset, and rotation, with a custom arena prefab and collider clone.
@@ -182,6 +183,7 @@ The beta is a restructuring of the game code more than a behaviour change, so th
 | `NetworkingUtils` | `NetworkUtils` | `src/Net/` |
 | `AdminManager.IsSteamIdAdmin(steamId)` | `IsServerAdmin(clientId, steamId)` | [AdminConfigEditor.cs](src/AdminConfigEditor.cs) |
 | `Stick.Server_Teleport` | removed, nothing teleports | patch removed |
+| stamina rounded to its replicated byte on every change | stamina kept exact on the server | `StaminaRounding` in `GameAccess`, [StaminaPatch.cs](src/StaminaPatch.cs) |
 
 **Events for other mods.** The beta has no string-keyed events, so named events shared between mods (`Event_OnDive`, `oomtm450_ruleset`, `Event_CompetitiveAdjustments_OnArenaSync`) travel as `KeyValuePair<string, Dictionary<string, object>>`: the key is the old event name, the value the old payload. `ModEvents` in [GameAccess.cs](src/GameAccess.cs) wraps this with `TriggerEvent`, `AddEventListener` and `RemoveEventListener`, and is the same helper on the same channel as `Codebase.ModEvents` in the `beta` branch of the Ruleset mods, whose Ruleset and Stats mods listen for `oomtm450_ruleset` (`dive` + `duration`) and `Event_CompetitiveAdjustments_OnArenaSync` (`ArenaScaleWorldX/Y/Z`, `ArenaOffsetX/Y/Z`) through it.
 

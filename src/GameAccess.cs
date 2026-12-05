@@ -56,7 +56,32 @@ internal static class GameAccess
     private static readonly AccessTools.FieldRef<PlayerBody, NetworkVariable<bool>> IsExtendedRightRef =
         AccessTools.FieldRefAccess<PlayerBody, NetworkVariable<bool>>("isExtendedRight");
 
-    public static void SetStamina(this PlayerBody body, float value) => StaminaRef(body).Value = value;
+    /// <summary>
+    /// Writes stamina the way B1231 stored it; see <see cref="StaminaRounding"/>.
+    /// </summary>
+    public static void SetStamina(this PlayerBody body, float value)
+    {
+        CompressedNetworkVariable<float, byte> stamina = StaminaRef(body);
+        if (!StaminaRounding.Enabled)
+        {
+            stamina.Value = value;
+            return;
+        }
+
+        byte before = StaminaRounding.ByteOf(stamina);
+        stamina.Value = value;
+        StaminaRounding.RoundIfByteChanged(stamina, before);
+    }
+
+    /// <summary>The 0..255 step the body's stamina currently replicates as.</summary>
+    public static byte StaminaByte(this PlayerBody body) => StaminaRounding.ByteOf(StaminaRef(body));
+
+    /// <summary>
+    /// Rounds the body's stamina down to its replicated step if that step is no longer
+    /// <paramref name="byteBefore"/>: what B1231 did after any write that moved it.
+    /// </summary>
+    public static void RoundStaminaIfByteChanged(this PlayerBody body, byte byteBefore) =>
+        StaminaRounding.RoundIfByteChanged(StaminaRef(body), byteBefore);
 
     public static void SetSpeed(this PlayerBody body, float value) => SpeedRef(body).Value = value;
 
@@ -159,6 +184,67 @@ internal static class GameAccess
             if (player != null && player.IsCharacterSpawned) spawned.Add(player);
         }
         return spawned;
+    }
+}
+
+/// <summary>
+/// The B1231 stamina arithmetic, which the beta changed and every stamina value in the
+/// mod's config was tuned on.
+///
+/// Stamina replicates as one byte (255 steps), and the server keeps a float beside it.
+/// Up to B1231 the variable overwrote that float with the byte's value whenever the byte
+/// changed, so every write that moved the byte also threw away the fraction of a step
+/// below it. A drain therefore always cost a whole number of steps, rounded UP: the stock
+/// sprint drain is 1.82 steps a tick at 100 Hz and cost 2, and a small drain of 0.2 steps
+/// cost 1. The beta's variable keeps the float exact, which makes sprint last about 10%
+/// longer at stock values and small continuous drains (the skating costs, which are
+/// applied a few thousandths at a time) last close to twice as long.
+///
+/// With <c>CompTweaks.LegacyStaminaRounding</c> on (the default) the mod puts the old
+/// behaviour back on the server: after any stamina write that moves the byte, the float is
+/// set to the byte's value. The mod's own writes do it in <c>SetStamina</c>; the game's
+/// writes (sprint drain and regeneration, jump, twist, dash) are covered by the patch in
+/// StaminaPatch.cs. Clients only ever see the byte, so nothing changes for them.
+/// </summary>
+internal static class StaminaRounding
+{
+    // The variable's own private setter for the float, so its change event still fires.
+    private static readonly Action<CompressedNetworkVariable<float, byte>, float> SetRaw;
+
+    static StaminaRounding()
+    {
+        try
+        {
+            SetRaw = AccessTools.MethodDelegate<Action<CompressedNetworkVariable<float, byte>, float>>(
+                AccessTools.Method(typeof(CompressedNetworkVariable<float, byte>), "SetRawValue"));
+        }
+        catch (Exception e)
+        {
+            Debug.LogWarning("[COMPADJUST] Legacy stamina rounding is unavailable on this build, stamina keeps the "
+                             + "game's own precision: " + e.Message);
+        }
+    }
+
+    /// <summary>
+    /// Read from the section itself rather than through CompTweaksEffective, so the switch
+    /// is honoured whether or not the CompTweaks section as a whole is enabled.
+    /// </summary>
+    public static bool Enabled
+    {
+        get
+        {
+            if (SetRaw == null) return false;
+            var config = CompetitiveAdjustments.ConfigManager.Config;
+            return config == null || config.CompTweaks == null || config.CompTweaks.LegacyStaminaRounding;
+        }
+    }
+
+    public static byte ByteOf(CompressedNetworkVariable<float, byte> stamina) => ((NetworkVariable<byte>)stamina).Value;
+
+    public static void RoundIfByteChanged(CompressedNetworkVariable<float, byte> stamina, byte byteBefore)
+    {
+        byte now = ByteOf(stamina);
+        if (now != byteBefore && SetRaw != null) SetRaw(stamina, now / 255f);
     }
 }
 

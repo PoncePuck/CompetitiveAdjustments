@@ -264,6 +264,13 @@ namespace CompetitiveAdjustments {
         public float GoalieJumpStaminaDrain = 0.125f;
         public float GoalieTwistStaminaDrain = 0.125f;
         public float GoalieDashStaminaDrain = 0.25f;
+        // Up to B1231 the game rounded stamina down to the 1/255 step it replicates as
+        // whenever that step changed, so every drain cost a whole number of steps, rounded
+        // up. The beta keeps full precision, which makes sprint last about 10% longer at
+        // the stock rate and small continuous drains far longer. True puts the B1231
+        // arithmetic back, which is what every stamina value in this file was tuned on;
+        // false is the beta's own. Read whether or not EnableCompTweaks is on.
+        public bool LegacyStaminaRounding = true;
 
         // --- Player Body ---
         public float SlideTurnMultiplier = 2f;

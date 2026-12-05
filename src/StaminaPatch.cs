@@ -92,6 +92,39 @@ namespace CompetitivePuckTweaks.src {
             }
         }
 
+        /// <summary>
+        /// Applies the B1231 stamina rounding (see StaminaRounding in GameAccess.cs) to the
+        /// game's own stamina writes: sprint drain and regeneration in FixedUpdate, and the
+        /// jump, twist and dash costs. The mod's writes round themselves in SetStamina.
+        ///
+        /// The prefix runs after every other prefix and the postfix before every other
+        /// postfix, so the pair brackets the game's write alone and the mod's own writes on
+        /// either side of it are each rounded on their own, in the order B1231 did it.
+        /// The state is the stamina step plus one; zero means the prefix did not run.
+        /// </summary>
+        [HarmonyPatch]
+        public static class LegacyStaminaRounding_Patch {
+            [HarmonyTargetMethods]
+            public static IEnumerable<MethodBase> TargetMethods() {
+                yield return AccessTools.Method(typeof(PlayerBody), "FixedUpdate");
+                yield return AccessTools.Method(typeof(PlayerBody), "Jump");
+                yield return AccessTools.Method(typeof(PlayerBody), "Twist", new[] { typeof(float) });
+                yield return AccessTools.Method(typeof(PlayerBody), "Dash", new[] { typeof(float) });
+            }
+
+            [HarmonyPrefix]
+            [HarmonyPriority(Priority.Last)]
+            public static void Prefix(PlayerBody __instance, out int __state) {
+                __state = __instance.IsServer && StaminaRounding.Enabled ? __instance.StaminaByte() + 1 : 0;
+            }
+
+            [HarmonyPostfix]
+            [HarmonyPriority(Priority.First)]
+            public static void Postfix(PlayerBody __instance, int __state) {
+                if (__state != 0) __instance.RoundStaminaIfByteChanged((byte)(__state - 1));
+            }
+        }
+
         [HarmonyPatch(typeof(PlayerBody), nameof(PlayerBody.OnNetworkDespawn))]
         public static class PlayerBody_OnNetworkDespawn_Patch {
             [HarmonyPrefix]
