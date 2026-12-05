@@ -19,7 +19,9 @@
 //
 //   body jumped   Between two physics ticks the body moved further (or turned more)
 //                 than physics can do. The stick is moved by the same rigid motion, so
-//                 it ends up exactly where it was relative to the body.
+//                 it ends up exactly where it was relative to the body. A stick that
+//                 jumped in the same tick was already moved by the same hand and is
+//                 left alone, so a teleport that takes the stick along is not doubled.
 //   stick lost    The stick is further from its body than play can put it, for a move
 //                 the first rule had no "before" for. It is put where the game spawns
 //                 a stick.
@@ -53,11 +55,17 @@ namespace CompetitivePuckTweaks.src
         // "stick is stuck" rule in StickOnBodyCollisions fires at 2.675).
         private const float LostDistance = 5f;
 
+        // A stick that is itself this far from where it was a tick ago was moved by
+        // whoever moved the body (a teleport that takes the stick along, as B1231's did),
+        // and is left where they put it. One tick of real stick movement is far less.
+        private const float StickJumpDistance = 1f;
+
         private sealed class State
         {
             public PlayerBody Body;
             public Vector3 BodyPosition;
             public Quaternion BodyRotation;
+            public Vector3 StickPosition;
         }
 
         private static readonly ConditionalWeakTable<Stick, State> _states = new ConditionalWeakTable<Stick, State>();
@@ -93,6 +101,7 @@ namespace CompetitivePuckTweaks.src
             state.Body = body;
             state.BodyPosition = body.transform.position;
             state.BodyRotation = body.transform.rotation;
+            if (stick.Rigidbody != null) state.StickPosition = stick.Rigidbody.position;
         }
 
         /// <summary>Once per physics tick per stick, before the stick's own FixedUpdate.</summary>
@@ -132,7 +141,8 @@ namespace CompetitivePuckTweaks.src
             {
                 float moved = (bodyPosition - state.BodyPosition).magnitude;
                 float turned = Quaternion.Angle(state.BodyRotation, bodyRotation);
-                if (moved > BodyJumpDistance || turned > BodyJumpAngle)
+                bool stickMovedToo = (stickRb.position - state.StickPosition).magnitude > StickJumpDistance;
+                if ((moved > BodyJumpDistance || turned > BodyJumpAngle) && !stickMovedToo)
                 {
                     // The body's own rigid motion, applied to the stick.
                     Quaternion delta = bodyRotation * Quaternion.Inverse(state.BodyRotation);
@@ -157,6 +167,7 @@ namespace CompetitivePuckTweaks.src
             state.Body = body;
             state.BodyPosition = bodyPosition;
             state.BodyRotation = bodyRotation;
+            state.StickPosition = stickRb.position;
         }
 
         // What B1231's Stick.Server_Teleport did, plus the transform so nothing reads the
