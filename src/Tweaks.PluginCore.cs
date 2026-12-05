@@ -385,6 +385,10 @@ namespace CompetitivePuckTweaks.src {
             // Pick up DisableGoalieStickBodyCollision (or StickBodyCollision) edits on /reload.
             StickOnBodyCollisions.RefreshStickBodyIgnores();
 
+            // Stamina rates and costs live on each body and were only written at spawn,
+            // so an edit did nothing until every player had respawned.
+            StaminaPatch.ApplyToAllBodies();
+
             // Re-apply free blade / high sticking to existing players on /reload.
             StickAngleRefs.RefreshFreeBladeForAllPlayers();
         }

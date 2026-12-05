@@ -25,6 +25,59 @@ namespace CompetitivePuckTweaks.src {
         private static bool IsGoaliePrefab(PlayerBody body) =>
             body.name.IndexOf("goalie", StringComparison.OrdinalIgnoreCase) >= 0;
 
+        // PlayerBody's own stamina settings, resolved once. Null when the field is not on
+        // this build, and that value is then left as the prefab has it.
+        private static readonly FieldInfo _regenerationRate = StaminaField("staminaRegenerationRate");
+        private static readonly FieldInfo _sprintDrainRate = StaminaField("sprintStaminaDrainRate");
+        private static readonly FieldInfo _jumpDrain = StaminaField("jumpStaminaDrain");
+        private static readonly FieldInfo _twistDrain = StaminaField("twistStaminaDrain");
+        private static readonly FieldInfo _dashDrain = StaminaField("dashStaminaDrain");
+
+        private static FieldInfo StaminaField(string name) =>
+            typeof(PlayerBody).GetField(name, BindingFlags.NonPublic | BindingFlags.Instance);
+
+        /// <summary>
+        /// Writes the configured stamina values onto one body. Goalie and attacker ship as
+        /// separate prefabs with their own [SerializeField] stamina values, and each gets
+        /// its own set: overwriting a goalie with the skater values (dashStaminaDrain above
+        /// all) made goalie dashes cost less than in the base game.
+        /// </summary>
+        public static void ApplyTo(PlayerBody body) {
+            if (body == null || CompetitiveAdjustments.ConfigManager.Config == null) return;
+
+            var tweaks = CompetitiveAdjustments.ConfigManager.CompTweaksEffective;
+            if (IsGoaliePrefab(body)) {
+                _regenerationRate?.SetValue(body, tweaks.GoalieStaminaRegenerationRate);
+                _sprintDrainRate?.SetValue(body, tweaks.GoalieSprintStaminaDrainRate);
+                _jumpDrain?.SetValue(body, tweaks.GoalieJumpStaminaDrain);
+                _twistDrain?.SetValue(body, tweaks.GoalieTwistStaminaDrain);
+                _dashDrain?.SetValue(body, tweaks.GoalieDashStaminaDrain);
+            }
+            else {
+                _regenerationRate?.SetValue(body, tweaks.StaminaRegenerationRate);
+                _sprintDrainRate?.SetValue(body, tweaks.SprintStaminaDrainRate);
+                _jumpDrain?.SetValue(body, tweaks.JumpStaminaDrain);
+                _twistDrain?.SetValue(body, tweaks.TwistStaminaDrain);
+                _dashDrain?.SetValue(body, tweaks.DashStaminaDrain);
+            }
+        }
+
+        /// <summary>
+        /// The same for every body on the ice. The values used to be written at spawn and
+        /// nowhere else, so a rate changed by /reload or the admin editor did nothing until
+        /// each player next respawned.
+        /// </summary>
+        public static void ApplyToAllBodies() {
+            if (CompetitiveAdjustments.ConfigManager.Config == null) return;
+            try {
+                foreach (PlayerBody body in UnityEngine.Object.FindObjectsByType<PlayerBody>(FindObjectsSortMode.None))
+                    ApplyTo(body);
+            }
+            catch (Exception e) {
+                Debug.LogWarning("[COMPADJUST] Could not re-apply stamina values to live bodies: " + e.Message);
+            }
+        }
+
         [HarmonyPatch(typeof(PlayerBody), nameof(PlayerBody.OnNetworkSpawn))]
         public static class PlayerBody_OnNetworkSpawn_Patch {
             [HarmonyPrefix]
@@ -32,31 +85,7 @@ namespace CompetitivePuckTweaks.src {
                 if (CompetitiveAdjustments.ConfigManager.Config == null)
                     return true;
 
-                Type playerBodyType = typeof(PlayerBody);
-
-                FieldInfo staminaRegenerationRateField = playerBodyType.GetField("staminaRegenerationRate", BindingFlags.NonPublic | BindingFlags.Instance);
-                FieldInfo sprintStaminaDrainRateField = playerBodyType.GetField("sprintStaminaDrainRate", BindingFlags.NonPublic | BindingFlags.Instance);
-                FieldInfo jumpStaminaDrainField = playerBodyType.GetField("jumpStaminaDrain", BindingFlags.NonPublic | BindingFlags.Instance);
-                FieldInfo twistStaminaDrainField = playerBodyType.GetField("twistStaminaDrain", BindingFlags.NonPublic | BindingFlags.Instance);
-                FieldInfo dashStaminaDrainField = playerBodyType.GetField("dashStaminaDrain", BindingFlags.NonPublic | BindingFlags.Instance);
-
-                // Goalie and attacker ship as separate prefabs with their own [SerializeField]
-                // stamina values. Overwriting them on goalies forces them to skater values
-                // (notably dashStaminaDrain), which makes goalie dashes cost less than base game.
-                if (IsGoaliePrefab(__instance)) {
-                    staminaRegenerationRateField?.SetValue(__instance, CompetitiveAdjustments.ConfigManager.CompTweaksEffective.GoalieStaminaRegenerationRate);
-                    sprintStaminaDrainRateField?.SetValue(__instance, CompetitiveAdjustments.ConfigManager.CompTweaksEffective.GoalieSprintStaminaDrainRate);
-                    jumpStaminaDrainField?.SetValue(__instance, CompetitiveAdjustments.ConfigManager.CompTweaksEffective.GoalieJumpStaminaDrain);
-                    twistStaminaDrainField?.SetValue(__instance, CompetitiveAdjustments.ConfigManager.CompTweaksEffective.GoalieTwistStaminaDrain);
-                    dashStaminaDrainField?.SetValue(__instance, CompetitiveAdjustments.ConfigManager.CompTweaksEffective.GoalieDashStaminaDrain);
-                }
-                else {
-                    staminaRegenerationRateField?.SetValue(__instance, CompetitiveAdjustments.ConfigManager.CompTweaksEffective.StaminaRegenerationRate);
-                    sprintStaminaDrainRateField?.SetValue(__instance, CompetitiveAdjustments.ConfigManager.CompTweaksEffective.SprintStaminaDrainRate);
-                    jumpStaminaDrainField?.SetValue(__instance, CompetitiveAdjustments.ConfigManager.CompTweaksEffective.JumpStaminaDrain);
-                    twistStaminaDrainField?.SetValue(__instance, CompetitiveAdjustments.ConfigManager.CompTweaksEffective.TwistStaminaDrain);
-                    dashStaminaDrainField?.SetValue(__instance, CompetitiveAdjustments.ConfigManager.CompTweaksEffective.DashStaminaDrain);
-                }
+                ApplyTo(__instance);
 
                 CompetitiveAdjustments.ConfigManager.Dbg($"Adjusted stamina related values on PlayerBody {__instance.name}");
 
