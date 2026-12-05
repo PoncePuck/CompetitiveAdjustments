@@ -289,6 +289,12 @@ namespace CompetitiveAdjustments {
         // long, against what the rate should have added. For chasing a
         // StaminaRegenerationRate that seems to do nothing. See StaminaTrace.cs.
         public bool DebugStaminaTrace = false;
+        // Diagnostic only, changes nothing in play. True makes the server log, each time a
+        // player stops sprinting, the values the game moves that body on and then every
+        // half second for four seconds the speed, and how much of its change the game's
+        // own drag and acceleration account for. For chasing a skater that loses too much
+        // speed after a sprint. See SpeedTrace.cs.
+        public bool DebugSpeedTrace = false;
 
         // B1231's PlayerBody.Server_Teleport took the stick along with the body (same
         // place, velocity zeroed, PID controllers reset). The beta has no teleport, so a
@@ -564,7 +570,7 @@ namespace CompetitiveAdjustments {
         // Single source of truth for the config schema version.  Bump this
         // whenever fields are added or removed so existing files are migrated
         // (merged onto the current defaults) on the next load.
-        public const int CURRENT_VERSION = 30;
+        public const int CURRENT_VERSION = 31;
         public int ConfigVersion = CURRENT_VERSION;
         // Top-level section enables.  Each gates a whole feature category so
         // a user who only wants one category can disable the others without
@@ -1220,7 +1226,9 @@ namespace CompetitiveAdjustments {
                 // v29: the object sync clock catches up after a server stall.
                 || !clean.Contains("\"SyncClockCatchUp\"")
                 // v30: stamina trace.
-                || !clean.Contains("\"DebugStaminaTrace\"");
+                || !clean.Contains("\"DebugStaminaTrace\"")
+                // v31: speed trace.
+                || !clean.Contains("\"DebugSpeedTrace\"");
         }
 
         // Read the integer ConfigVersion, or -1 if absent/unparseable.  Parsing

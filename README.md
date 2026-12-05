@@ -196,6 +196,8 @@ The beta is a restructuring of the game code more than a behaviour change, so th
 
 **Stamina trace.** `DebugStaminaTrace` (CompTweaks, off by default) is a diagnostic for a stamina regeneration rate that seems to have no effect. It changes nothing in play. When on, the server logs lines tagged `[COMPADJUST][StaminaTrace]`: `rates written` each time the stamina values go onto a body (at spawn, and on `/reload` or an admin edit), with which prefab the body is, the rate asked for, the rate the body then really holds, and whether the CompTweaks section is on; and `recovered` for every stretch of a second or more in which a player is not sprinting and the bar is not full, with how far the bar moved, in how much game time and real time, what the body's rate should have added, what was added, and what drains took off in the same stretch ([StaminaTrace.cs](src/StaminaTrace.cs)).
 
+**Speed trace.** `DebugSpeedTrace` (CompTweaks, off by default) is a diagnostic for a skater that loses too much speed after letting go of sprint. It changes nothing in play. When on, the server logs lines tagged `[COMPADJUST][SpeedTrace]`: `sprint OFF` the tick a player stops sprinting, with the speed, the inputs the server holds and every value the game's movement runs on for that body (caps, acceleration, drags, rigidbody damping); then one line every half second for four seconds with the speed, its change, how much of the change the game's own drag and acceleration account for, and how much they do not ([SpeedTrace.cs](src/SpeedTrace.cs)).
+
 ## Configuration
 
 ### Server config
