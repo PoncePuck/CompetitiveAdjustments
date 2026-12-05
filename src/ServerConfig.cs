@@ -270,7 +270,7 @@ namespace CompetitiveAdjustments {
         // the stock rate and small continuous drains far longer. True puts the B1231
         // arithmetic back, which is what every stamina value in this file was tuned on;
         // false is the beta's own. Read whether or not EnableCompTweaks is on.
-        public bool LegacyStaminaRounding = true;
+        public bool LegacyStaminaRounding = false;
 
         // --- Player Body ---
         public float SlideTurnMultiplier = 2f;
