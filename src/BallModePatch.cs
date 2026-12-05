@@ -7,7 +7,7 @@ namespace CompetitiveAdjustments
 {
     public static class BallModeHelper
     {
-        private static readonly HashSet<int> _modifiedPucks = new HashSet<int>();
+        private static readonly HashSet<EntityId> _modifiedPucks = new HashSet<EntityId>();
 
         public static bool IsBallModeEnabled =>
             ConfigManager.CompAdjustEffective?.BallMode == true;
@@ -15,7 +15,7 @@ namespace CompetitiveAdjustments
         public static void TransformPuckToBall(Puck puck)
         {
             if (puck == null) return;
-            int id = puck.GetInstanceID();
+            EntityId id = puck.GetEntityId();
             if (_modifiedPucks.Contains(id)) return;
 
             // Find puck material (skip shadows, prefer textured)
@@ -141,7 +141,7 @@ namespace CompetitiveAdjustments
         public static void RestorePuckFromBall(Puck puck)
         {
             if (puck == null) return;
-            int id = puck.GetInstanceID();
+            EntityId id = puck.GetEntityId();
             if (!_modifiedPucks.Contains(id)) return;
 
             // Remove ball mesh. Destroy (not DestroyImmediate) so we don't yank
@@ -224,7 +224,7 @@ namespace CompetitiveAdjustments
         public static void OnPuckDespawned(Puck puck)
         {
             if (puck != null)
-                _modifiedPucks.Remove(puck.GetInstanceID());
+                _modifiedPucks.Remove(puck.GetEntityId());
         }
     }
 }

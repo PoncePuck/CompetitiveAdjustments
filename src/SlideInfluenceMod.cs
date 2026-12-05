@@ -74,7 +74,7 @@ namespace DashFallMod
             // suppressed, so the pads would flicker instead of holding the recorded pose.
             // The recorded pose reaches the same client dictionaries through the CMM
             // channels instead.
-            if (player.IsReplay.Value)
+            if (player.IsReplay)
             {
                 // A host renders its own replay; a dedicated server has nothing to draw.
                 if (NetworkManager.Singleton.IsClient)
@@ -86,7 +86,7 @@ namespace DashFallMod
             }
 
             var id = player.NetworkObjectId;
-            bool isSliding = __instance.IsSliding.Value;
+            bool isSliding = __instance.IsSliding;
             
             // Track slide end for dash cooldown
             bool wasSliding = DashMod.WasSlidingLastFrame.TryGetValue(id, out var ws) && ws;
@@ -198,11 +198,11 @@ namespace DashFallMod
             }
 
             // Stamina check - need minimum stamina to use influence
-            if (body.Stamina.Value < Config.SlideInfluenceMinStamina)
+            if (body.Stamina < Config.SlideInfluenceMinStamina)
             {
                 if (anyHeld && !Diagged("stamina"))
                     DiagOnce("stamina",
-                        $"Slide influence refused: stamina {body.Stamina.Value:F2} is under "
+                        $"Slide influence refused: stamina {body.Stamina:F2} is under "
                         + $"SlideInfluenceMinStamina {Config.SlideInfluenceMinStamina:F2}.");
                 return;
             }
@@ -268,7 +268,7 @@ namespace DashFallMod
 
                 // Drain stamina (cost per second * fixedDeltaTime)
                 float staminaCost = Config.SlideInfluenceStaminaCostPerSecond * Time.fixedDeltaTime;
-                body.Stamina.Value = Mathf.Max(0f, body.Stamina.Value - staminaCost);
+                body.SetStamina(Mathf.Max(0f, body.Stamina - staminaCost));
             }
         }
     }

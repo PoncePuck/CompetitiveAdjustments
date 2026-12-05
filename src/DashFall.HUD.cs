@@ -249,7 +249,7 @@ namespace DashFallMod.Client
                 return PlayerStateIcon.Fallen;
             
             // Check if sliding
-            if (body.IsSliding.Value)
+            if (body.IsSliding)
             {
                 // Check if twisting while sliding (show briefly after twist)
                 if (now < _twistIconEndTime)

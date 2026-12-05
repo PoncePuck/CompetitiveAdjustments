@@ -36,7 +36,7 @@ namespace CompetitivePuckTweaks.src
         private sealed class StickInfo
         {
             public Stick Stick;
-            public int[] ColliderIds;
+            public EntityId[] ColliderIds;
 
             // Fixed at registration, in the stick's own space.
             public Vector3 KnobLocal;
@@ -52,8 +52,8 @@ namespace CompetitivePuckTweaks.src
         // The contact callback is handed collider IDs and may not run on the main thread,
         // so it never touches a Unity object: everything it reads is in these two maps,
         // written from FixedUpdate before the simulation step that raises the callback.
-        private static readonly Dictionary<int, StickInfo> _byCollider = new Dictionary<int, StickInfo>();
-        private static readonly Dictionary<int, StickInfo> _byStick = new Dictionary<int, StickInfo>();
+        private static readonly Dictionary<EntityId, StickInfo> _byCollider = new Dictionary<EntityId, StickInfo>();
+        private static readonly Dictionary<EntityId, StickInfo> _byStick = new Dictionary<EntityId, StickInfo>();
 
         // Copied out of the config each tick for the same reason.
         private static volatile bool _active;
@@ -66,8 +66,8 @@ namespace CompetitivePuckTweaks.src
         // the reason has been logged. Without these a stick that cannot be measured was
         // re-registered (a GetComponentsInChildren and an error line) on every physics
         // tick for as long as it lived.
-        private static readonly Dictionary<int, float> _retryRegisterAt = new Dictionary<int, float>();
-        private static readonly HashSet<int> _loggedUnmeasurable = new HashSet<int>();
+        private static readonly Dictionary<EntityId, float> _retryRegisterAt = new Dictionary<EntityId, float>();
+        private static readonly HashSet<EntityId> _loggedUnmeasurable = new HashSet<EntityId>();
         private const float RegisterRetrySeconds = 1f;
 
         private static bool IsServer => NetworkManager.Singleton != null && NetworkManager.Singleton.IsServer;
@@ -103,7 +103,7 @@ namespace CompetitivePuckTweaks.src
 
             if (!TryMeasure(stick, colliders, out Vector3 knobLocal, out Vector3 tipLocal))
             {
-                if (_loggedUnmeasurable.Add(stick.GetInstanceID()))
+                if (_loggedUnmeasurable.Add(stick.GetEntityId()))
                     PluginCore.LogError("Slash: could not measure a stick, so slash does not apply to it.");
                 return;
             }
@@ -113,16 +113,16 @@ namespace CompetitivePuckTweaks.src
                 Stick = stick,
                 KnobLocal = knobLocal,
                 TipLocal = tipLocal,
-                ColliderIds = new int[colliders.Count],
+                ColliderIds = new EntityId[colliders.Count],
             };
             for (int i = 0; i < colliders.Count; i++)
             {
                 // Without this flag PhysX never offers the pair for modification.
                 colliders[i].hasModifiableContacts = true;
-                info.ColliderIds[i] = colliders[i].GetInstanceID();
+                info.ColliderIds[i] = colliders[i].GetEntityId();
                 _byCollider[info.ColliderIds[i]] = info;
             }
-            _byStick[stick.GetInstanceID()] = info;
+            _byStick[stick.GetEntityId()] = info;
 
             Subscribe();
         }
@@ -132,17 +132,17 @@ namespace CompetitivePuckTweaks.src
         {
             if (stick == null) return;
             Unregister(stick);
-            _retryRegisterAt.Remove(stick.GetInstanceID());
-            _loggedUnmeasurable.Remove(stick.GetInstanceID());
+            _retryRegisterAt.Remove(stick.GetEntityId());
+            _loggedUnmeasurable.Remove(stick.GetEntityId());
         }
 
         internal static void Unregister(Stick stick)
         {
             if (stick == null) return;
-            if (!_byStick.TryGetValue(stick.GetInstanceID(), out var info)) return;
+            if (!_byStick.TryGetValue(stick.GetEntityId(), out var info)) return;
 
-            _byStick.Remove(stick.GetInstanceID());
-            foreach (int id in info.ColliderIds)
+            _byStick.Remove(stick.GetEntityId());
+            foreach (EntityId id in info.ColliderIds)
             {
                 if (_byCollider.TryGetValue(id, out var owner) && owner == info) _byCollider.Remove(id);
             }
@@ -231,7 +231,7 @@ namespace CompetitivePuckTweaks.src
             _active = active;
             if (!active) return;
 
-            int stickId = stick.GetInstanceID();
+            EntityId stickId = stick.GetEntityId();
             if (!_byStick.TryGetValue(stickId, out var info))
             {
                 // A stick that spawned before the server role was known, or before the
@@ -312,8 +312,8 @@ namespace CompetitivePuckTweaks.src
                     int count = pair.contactCount;
                     if (count == 0) continue;
 
-                    if (!_byCollider.TryGetValue(pair.colliderInstanceID, out var a)) continue;
-                    if (!_byCollider.TryGetValue(pair.otherColliderInstanceID, out var b)) continue;
+                    if (!_byCollider.TryGetValue(pair.colliderEntityId, out var a)) continue;
+                    if (!_byCollider.TryGetValue(pair.otherColliderEntityId, out var b)) continue;
                     if (a == b || !a.HasPose || !b.HasPose) continue;
 
                     // One mass scale per pair, so a contact patch counts as its centre.

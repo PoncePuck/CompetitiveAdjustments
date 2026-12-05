@@ -179,7 +179,7 @@ namespace DashFallMod
 
             _sceneryBaseParent = null;
             _sceneryBaseSiblingIndex = -1;
-            _lastReportedSceneryLoader = 0;
+            _lastReportedSceneryLoader = EntityId.None;
         }
 
         private static Transform FindSceneryLoaderRoot()
@@ -247,11 +247,11 @@ namespace DashFallMod
             return true;
         }
 
-        private static int _lastReportedSceneryLoader;
+        private static EntityId _lastReportedSceneryLoader;
 
         private static void ReportSceneryLoaderOnce(Transform root)
         {
-            int id = root.GetInstanceID();
+            EntityId id = root.GetEntityId();
             if (id == _lastReportedSceneryLoader) return;
             _lastReportedSceneryLoader = id;
 

@@ -19,7 +19,7 @@ namespace CompetitivePuckTweaks.src {
         // are removed when the body despawns (and all of them at GameOver, as before), so
         // this no longer grows across faceoffs on a server that never reaches GameOver.
         // A plain dictionary: every caller is on the main thread.
-        private static readonly Dictionary<int, SprintState> _states = new Dictionary<int, SprintState>();
+        private static readonly Dictionary<EntityId, SprintState> _states = new Dictionary<EntityId, SprintState>();
 
         // Goalie and attacker ship as separate prefabs, told apart by name.
         private static bool IsGoaliePrefab(PlayerBody body) =>
@@ -71,18 +71,18 @@ namespace CompetitivePuckTweaks.src {
                 if (CompetitiveAdjustments.ConfigManager.Config == null)
                     return true;
 
-                int id = __instance.GetInstanceID();
+                EntityId id = __instance.GetEntityId();
                 if (!_states.TryGetValue(id, out SprintState state)) {
                     state = new SprintState { IsGoalie = IsGoaliePrefab(__instance) };
                     _states.Add(id, state);
                 }
 
-                if (__instance.IsSprinting.Value) {
+                if (__instance.IsSprinting) {
                     state.Frame++;
                     if (state.Frame % 2 == 0) {
                         var tweaks = CompetitiveAdjustments.ConfigManager.CompTweaksEffective;
                         float offset = state.IsGoalie ? tweaks.GoalieSprintStaminaDrainRateOffset : tweaks.SprintStaminaDrainRateOffset;
-                        __instance.Stamina.Value += Time.fixedDeltaTime * offset * 2;
+                        __instance.SetStamina(__instance.Stamina + Time.fixedDeltaTime * offset * 2);
                     }
                 }
                 else
@@ -96,7 +96,7 @@ namespace CompetitivePuckTweaks.src {
         public static class PlayerBody_OnNetworkDespawn_Patch {
             [HarmonyPrefix]
             public static void Prefix(PlayerBody __instance) {
-                if (__instance != null) _states.Remove(__instance.GetInstanceID());
+                if (__instance != null) _states.Remove(__instance.GetEntityId());
             }
         }
 

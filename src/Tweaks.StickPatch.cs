@@ -31,7 +31,7 @@ namespace CompetitivePuckTweaks.src {
                 mC.hasModifiableContacts = true;
                 // Indexer, not Add: Add throws on a key that is already there, which
                 // would abandon the rest of this postfix for a stick spawned twice.
-                PluginCore.StickMeshes[mC.GetInstanceID()] = __instance;
+                PluginCore.StickMeshes[mC.GetEntityId()] = __instance;
             }
 
             __instance.Rigidbody.mass = PluginCore.config.StickMass;
@@ -46,7 +46,7 @@ namespace CompetitivePuckTweaks.src {
                 boxCollider.size = new UnityEngine.Vector3(0.029f, 0.14f, 1.21f);
                 boxCollider.center += new UnityEngine.Vector3(0, 0, 0.145f);
                 boxCollider.hasModifiableContacts = true;
-                PluginCore.StickMeshes[boxCollider.GetInstanceID()] = __instance;
+                PluginCore.StickMeshes[boxCollider.GetEntityId()] = __instance;
 
                 foreach (Puck puck in UnityEngine.Object.FindObjectsByType<Puck>(FindObjectsSortMode.None)) {
                     Physics.IgnoreCollision(puck.IceCollider, boxCollider);
@@ -146,12 +146,12 @@ namespace CompetitivePuckTweaks.src {
             return true;
         }
 
-        private static readonly HashSet<int> _loggedBodies = new HashSet<int>();
+        private static readonly HashSet<EntityId> _loggedBodies = new HashSet<EntityId>();
 
         // One debug dump per body, so a stick that still collides can be traced to the exact
         // collider (type, layer, whether it sits under the PlayerBody).  Debug logs only.
         private static void LogBodyCollidersOnce(PlayerBody body, HashSet<Collider> colliders) {
-            if (!_loggedBodies.Add(body.GetInstanceID())) return;
+            if (!_loggedBodies.Add(body.GetEntityId())) return;
             foreach (Collider c in colliders) {
                 if (c == null) continue;
                 PluginCore.Dbg($"[StickBodyIgnore] {body.name}: {c.GetType().Name} '{c.name}' layer={LayerMask.LayerToName(c.gameObject.layer)} " +
@@ -222,12 +222,12 @@ namespace CompetitivePuckTweaks.src {
                 // BoxCollider doesn't exist on this stick. Just guard for null.
                 BoxCollider thisBoxCol = __instance.GetComponent<BoxCollider>();
                 if (thisBoxCol != null)
-                    PluginCore.StickMeshes.Remove(thisBoxCol.GetInstanceID());
+                    PluginCore.StickMeshes.Remove(thisBoxCol.GetEntityId());
 
                 StickMesh thisStickMesh = __instance.gameObject.GetComponentInChildren<StickMesh>();
                 if (thisStickMesh != null) {
                     foreach (MeshCollider col in thisStickMesh.GetComponentsInChildren<MeshCollider>())
-                        if (col != null) PluginCore.StickMeshes.Remove(col.GetInstanceID());
+                        if (col != null) PluginCore.StickMeshes.Remove(col.GetEntityId());
                 }
             }
             catch (System.Exception e) {

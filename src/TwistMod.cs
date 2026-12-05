@@ -28,7 +28,7 @@ namespace DashFallMod
         public static void ProcessTwistFromBridge(PlayerBodyV2 body, bool left)
         {
             // Mod bind should ONLY do slide twist, not jump twist
-            if (!body.IsSliding.Value) return;
+            if (!body.IsSliding) return;
 
             // Block twist during power carve (both lateral inputs active = carving)
             var player = body.Player;
@@ -61,7 +61,7 @@ namespace DashFallMod
             if (player == null) return false;
 
             // Not sliding — let vanilla handle it (normal jump twist)
-            if (!__instance.IsSliding.Value) return true;
+            if (!__instance.IsSliding) return true;
 
             // Block twist during power carve
             var pi = player.PlayerInput;
@@ -85,14 +85,14 @@ namespace DashFallMod
             float twistVelocity = F_TwistVelocity != null ? (float)F_TwistVelocity.GetValue(__instance) : 5f;
             float twistStaminaDrain = F_TwistStaminaDrain != null ? (float)F_TwistStaminaDrain.GetValue(__instance) : 0.125f;
 
-            if (__instance.Stamina.Value < twistStaminaDrain) return false;
+            if (__instance.Stamina < twistStaminaDrain) return false;
 
             LastSlideTwistAt[id] = now;
 
             float scaledVelocity = twistVelocity * Config.SlideTwistForceScale;
             float direction = left ? -1f : 1f;
             __instance.Rigidbody.AddTorque(__instance.transform.up * (direction * scaledVelocity), ForceMode.VelocityChange);
-            __instance.Stamina.Value = Mathf.Max(0f, __instance.Stamina.Value - twistStaminaDrain);
+            __instance.SetStamina(Mathf.Max(0f, __instance.Stamina - twistStaminaDrain));
 
             ConfigManager.Dbg($"Slide Twist{(left ? "Left" : "Right")} applied: velocity={scaledVelocity:F2}");
             return false;

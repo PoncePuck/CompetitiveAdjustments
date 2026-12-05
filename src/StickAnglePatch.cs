@@ -44,11 +44,11 @@ namespace CompetitivePuckTweaks.src
         // alongside the blade limits below. Restoring goes through this rather than the
         // constant above, so switching the feature off can only ever put back a value the
         // game itself supplied.
-        private static readonly Dictionary<int, float> _savedMinStickAngleX = new Dictionary<int, float>();
+        private static readonly Dictionary<EntityId, float> _savedMinStickAngleX = new Dictionary<EntityId, float>();
 
         // Saved vanilla blade angle limits per player (captured before first modification)
-        private static readonly Dictionary<int, (int min, int max)> _savedBladeAngles =
-            new Dictionary<int, (int min, int max)>();
+        private static readonly Dictionary<EntityId, (int min, int max)> _savedBladeAngles =
+            new Dictionary<EntityId, (int min, int max)>();
 
         /// <summary>
         /// Save the vanilla blade angle limits for a player before any modification.
@@ -57,7 +57,7 @@ namespace CompetitivePuckTweaks.src
         internal static void SaveOriginals(Player player)
         {
             if (player?.PlayerInput == null) return;
-            int id = player.GetInstanceID();
+            EntityId id = player.GetEntityId();
             if (_savedBladeAngles.ContainsKey(id)) return;
             _savedBladeAngles[id] = (
                 minBladeRef(player.PlayerInput),
@@ -78,7 +78,7 @@ namespace CompetitivePuckTweaks.src
                 foreach (var player in UnityEngine.Object.FindObjectsByType<Player>(FindObjectsSortMode.None))
                 {
                     if (player?.PlayerInput == null) continue;
-                    int id = player.GetInstanceID();
+                    EntityId id = player.GetEntityId();
 
                     // Save originals on first encounter (for players who spawned before mod loaded)
                     if (!_savedBladeAngles.ContainsKey(id))

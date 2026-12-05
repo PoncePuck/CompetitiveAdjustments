@@ -60,7 +60,7 @@ namespace CompetitiveAdjustments
             Player player = pm.GetPlayerByClientId(clientId);
             if (player == null) return false;
 
-            if (player.AdminLevel.Value > 0) return true;
+            if (player.AdminLevel > 0) return true;
 
             return IsSteamIdAdmin(player);
         }
@@ -81,7 +81,7 @@ namespace CompetitiveAdjustments
                 if (admins == null) admins = AdminManager.Instance;
                 if (admins == null) return false;
 
-                string steamId = player.SteamId.Value.ToString();
+                string steamId = player.SteamId.ToString();
                 if (string.IsNullOrEmpty(steamId)) return false;
 
                 return admins.IsSteamIdAdmin(steamId);

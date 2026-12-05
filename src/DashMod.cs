@@ -106,7 +106,7 @@ namespace DashFallMod
             // SKATER DASH COMPLETELY DISABLED - only goalies can dash in this mod
             if (!isGoalie) return false;
             
-            bool isSliding = __instance.IsSliding.Value;
+            bool isSliding = __instance.IsSliding;
             
             // NOTE: Goalie standing dash and vanilla dash are SEPARATE actions:
             // - Vanilla dash = Q/E while sliding (game's built-in dash)
@@ -136,7 +136,7 @@ namespace DashFallMod
             bool airborne = !__instance.IsGrounded;
             
             // global early-outs
-            if (__instance.HasFallen.Value) return false;
+            if (__instance.HasFallen) return false;
             
             // Note: Goalie sliding dash is handled above (returns true for vanilla handling)
             // If we get here as goalie, we're doing standing dash (not sliding)
@@ -161,8 +161,8 @@ namespace DashFallMod
             if (Config.EnableGoalieScaling && isGoalie) cost *= Config.GoalieDashStaminaScale;
             
             // stamina gates
-            if (__instance.Stamina.Value < 0.25f) return false;
-            if (__instance.Stamina.Value < cost) return false;
+            if (__instance.Stamina < 0.25f) return false;
+            if (__instance.Stamina < cost) return false;
             
             // --- force build ---
             Vector3 dir = __instance.transform.right * (left ? -1 : 1);
@@ -173,7 +173,7 @@ namespace DashFallMod
             if (!airborne && isGoalie && !isSliding)
             {
                 __instance.Rigidbody.AddForce(dir * dashForce, ForceMode.VelocityChange);
-                if (!IsFaceOff()) __instance.Stamina.Value = Mathf.Max(0f, __instance.Stamina.Value - cost);
+                if (!IsFaceOff()) __instance.SetStamina(Mathf.Max(0f, __instance.Stamina - cost));
                 DashMod.LastDashAt[player.NetworkObjectId] = Time.time;
                 return false; // skip vanilla
             }

@@ -293,7 +293,7 @@ namespace CompetitivePuckTweaks.src {
                             // is held back by a body and let go, and a log write costs far
                             // more than the check itself.
                             if (DebugLogs)
-                                CompetitiveAdjustments.ConfigManager.Log($"Stick is UNstuck ! Distance to PlayerBody ({__instance.Player.Username.Value}) : {stickToBodyDistance}");
+                                CompetitiveAdjustments.ConfigManager.Log($"Stick is UNstuck ! Distance to PlayerBody ({__instance.Player.Username}) : {stickToBodyDistance}");
                             __instance.Rigidbody.excludeLayers = layerMask;
                             _currentlyIgnoredStickCollisions.Remove(__instance.Rigidbody);
                         }
@@ -302,7 +302,7 @@ namespace CompetitivePuckTweaks.src {
 
                     if (stickToBodyDistance > 2.675f) {
                         if (DebugLogs)
-                            CompetitiveAdjustments.ConfigManager.Log($"Stick is stuck ! Distance to PlayerBody ({__instance.Player.Username.Value}) : {stickToBodyDistance}");
+                            CompetitiveAdjustments.ConfigManager.Log($"Stick is stuck ! Distance to PlayerBody ({__instance.Player.Username}) : {stickToBodyDistance}");
                         _currentlyIgnoredStickCollisions.Add(__instance.Rigidbody, __instance.Rigidbody.excludeLayers);
                         __instance.Rigidbody.excludeLayers = -1; // Everything == -1;
                     }

@@ -68,7 +68,7 @@ namespace DashFallMod
             public Vector3 BoxExtents;
         }
 
-        private static readonly Dictionary<int, Entry> _entries = new Dictionary<int, Entry>();
+        private static readonly Dictionary<EntityId, Entry> _entries = new Dictionary<EntityId, Entry>();
 
         // What the server last told this client. Session scoped, see ResetSynced.
         private static Vector3 _synced = Vector3.one;
@@ -139,7 +139,7 @@ namespace DashFallMod
 
                 var e = new Entry { LegPad = __instance, Pad = pad, BaseScale = pad.localScale };
                 e.HasBox = TryComputeLocalBox(pad, out e.BoxCenter, out e.BoxExtents, out e.BoxSource);
-                _entries[__instance.GetInstanceID()] = e;
+                _entries[__instance.GetEntityId()] = e;
 
                 RefreshCurrent();
                 Apply(e);
@@ -155,7 +155,7 @@ namespace DashFallMod
         [HarmonyPostfix]
         public static void OnDestroy_Postfix(PlayerLegPad __instance)
         {
-            if (__instance != null) _entries.Remove(__instance.GetInstanceID());
+            if (__instance != null) _entries.Remove(__instance.GetEntityId());
         }
 
         /// <summary>
@@ -168,7 +168,7 @@ namespace DashFallMod
         public static void Update_Postfix(PlayerLegPad __instance)
         {
             if (!_scaled) return;
-            if (!_entries.TryGetValue(__instance.GetInstanceID(), out Entry e) || !e.HasBox) return;
+            if (!_entries.TryGetValue(__instance.GetEntityId(), out Entry e) || !e.HasBox) return;
 
             Transform pad = e.Pad;
             if (pad == null) return;
@@ -214,12 +214,12 @@ namespace DashFallMod
         {
             RefreshCurrent();
 
-            List<int> dead = null;
+            List<EntityId> dead = null;
             foreach (var kv in _entries)
             {
                 if (kv.Value.Pad == null)   // Unity null: destroyed without OnDestroy reaching us
                 {
-                    (dead ?? (dead = new List<int>())).Add(kv.Key);
+                    (dead ?? (dead = new List<EntityId>())).Add(kv.Key);
                     continue;
                 }
                 Apply(kv.Value);
@@ -228,7 +228,7 @@ namespace DashFallMod
                 if (_scaled) LogDiagnosticsOnce(kv.Value);
             }
             if (dead != null)
-                foreach (int id in dead) _entries.Remove(id);
+                foreach (EntityId id in dead) _entries.Remove(id);
         }
 
         // ------------------------------------------------------------------ bounds

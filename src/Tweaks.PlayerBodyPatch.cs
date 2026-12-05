@@ -67,7 +67,7 @@ namespace CompetitivePuckTweaks.src
         public static void Postfix(PlayerBodyV2 __instance, ref float ___slideTurnMultiplier,
          ref float ___stopDrag, ref float ___balanceRecoveryTime, ref PlayerMesh ___playerMesh, ref float ___slideDrag, ref float ___tackleForceMultiplier,
          ref float ___tackleForceThreshold, ref float ___tackleSpeedThreshold) {
-            if (__instance.Player.IsReplay.Value) return;
+            if (__instance.Player.IsReplay) return;
 
             // Spawn positioning is server-authoritative -- positions replicate via the
             // SynchronizedObjectManager, not a NetworkTransform, so a client-side write
@@ -116,14 +116,14 @@ namespace CompetitivePuckTweaks.src
 
             if (isGoalie) return;
 
-            if (PluginCore.config.EnablePuckThroughBodies && !__instance.Player.IsReplay.Value) {
+            if (PluginCore.config.EnablePuckThroughBodies && !__instance.Player.IsReplay) {
                 int puckLayer = LayerMask.NameToLayer("Puck");
                 ___playerMesh.PlayerGroin.GetComponentInChildren<MeshCollider>().excludeLayers |= (1 << puckLayer);
                 ___playerMesh.PlayerTorso.GetComponentInChildren<MeshCollider>().excludeLayers |= (1 << puckLayer);
                 ___playerMesh.PlayerHead.GetComponentInChildren<SphereCollider>().excludeLayers |= (1 << puckLayer);
             }
 
-            if (PluginCore.config.EnablePuckThroughGroin && !__instance.Player.IsReplay.Value) {
+            if (PluginCore.config.EnablePuckThroughGroin && !__instance.Player.IsReplay) {
                 int puckLayer = LayerMask.NameToLayer("Puck");
                 ___playerMesh.PlayerGroin.GetComponentInChildren<MeshCollider>().excludeLayers |= (1 << puckLayer);
             }
@@ -187,7 +187,7 @@ namespace CompetitivePuckTweaks.src
         public static bool Prefix(PlayerBodyV2 __instance, ref bool ___canDash, ref NetworkVariable<bool> ___IsSliding, ref float ___dashVelocity,
         ref NetworkVariable<bool> ___IsStopping, ref float ___dashStaminaDrain)
         {
-            if (__instance.Player.IsReplay.Value) return true;       
+            if (__instance.Player.IsReplay) return true;       
             if (!___canDash) return false;
             if (Mathf.Abs(__instance.transform.worldToLocalMatrix.MultiplyVector(__instance.Rigidbody.linearVelocity).x) > PluginCore.config.GoalieDashSpeedLimit) ___dashVelocity *= 0.5f;
             else ___dashVelocity = 6f;
@@ -195,11 +195,11 @@ namespace CompetitivePuckTweaks.src
             if (___IsSliding.Value) return true;
             if (___IsStopping.Value) return true;
             if (__instance.IsJumping) return true;
-            if (!(__instance.Rigidbody.linearVelocity.magnitude > 3.2f) && __instance.Stamina.Value > 0.5f * ___dashStaminaDrain)
+            if (!(__instance.Rigidbody.linearVelocity.magnitude > 3.2f) && __instance.Stamina > 0.5f * ___dashStaminaDrain)
             {
 
                 __instance.Rigidbody.AddForce(-__instance.transform.right * ___dashVelocity * 0.55f, ForceMode.VelocityChange);
-                __instance.Stamina.Value -= PluginCore.config.MicrodashStamCostFraction * ___dashStaminaDrain;
+                __instance.SetStamina(__instance.Stamina - PluginCore.config.MicrodashStamCostFraction * ___dashStaminaDrain);
                 return false;
             }
             return true;
@@ -212,7 +212,7 @@ namespace CompetitivePuckTweaks.src
         [HarmonyPrefix]
         public static bool Prefix(PlayerBodyV2 __instance, ref bool ___canDash, ref NetworkVariable<bool> ___IsSliding, ref float ___dashVelocity, ref NetworkVariable<bool> ___IsStopping, ref float ___dashStaminaDrain)
         {
-            if (__instance.Player.IsReplay.Value) return true;
+            if (__instance.Player.IsReplay) return true;
             if (!___canDash) return false;
             if (Mathf.Abs(__instance.transform.worldToLocalMatrix.MultiplyVector(__instance.Rigidbody.linearVelocity).x) > PluginCore.config.GoalieDashSpeedLimit) ___dashVelocity *= 0.5f;
             else ___dashVelocity = 6f;
@@ -220,10 +220,10 @@ namespace CompetitivePuckTweaks.src
             if (___IsSliding.Value) return true;
             if (___IsStopping.Value) return true;
             if (__instance.IsJumping) return true;
-            if (!(__instance.Rigidbody.linearVelocity.magnitude > 3.2f) && __instance.Stamina.Value > 0.5f * ___dashStaminaDrain)
+            if (!(__instance.Rigidbody.linearVelocity.magnitude > 3.2f) && __instance.Stamina > 0.5f * ___dashStaminaDrain)
             {
                 __instance.Rigidbody.AddForce(__instance.transform.right * ___dashVelocity * 0.55f, ForceMode.VelocityChange);
-                __instance.Stamina.Value -= PluginCore.config.MicrodashStamCostFraction * ___dashStaminaDrain;
+                __instance.SetStamina(__instance.Stamina - PluginCore.config.MicrodashStamCostFraction * ___dashStaminaDrain);
                 return false;
             }
             return true;

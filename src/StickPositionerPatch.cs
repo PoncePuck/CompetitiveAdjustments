@@ -34,14 +34,14 @@ namespace CompetitivePuckTweaks.src
     public class StickFixedUpdatePatch
     {
         // Per-instance saved reach so we restore to the game's actual default, not a hardcoded constant.
-        private static readonly Dictionary<int, float> _savedReach = new Dictionary<int, float>();
+        private static readonly Dictionary<EntityId, float> _savedReach = new Dictionary<EntityId, float>();
 
         private static bool IsGoalieInButterflyOrSliding(StickPositioner instance)
         {
             var body = instance.PlayerBody;
             if (body == null) return false;
 
-            if (body.IsSliding.Value) return true;
+            if (body.IsSliding) return true;
 
             // The pad list GoalieDashExtend already keeps per body. This used to be a
             // GetComponentsInChildren, so a fresh array, on every physics tick for every
@@ -67,7 +67,7 @@ namespace CompetitivePuckTweaks.src
             var dfCfg = DashFallMod.ConfigManager.Config;
             bool reachReductionEnabled = dfCfg.GoalieSlidingReachReduction;
             bool isGoalie = __instance.Player.Role == PlayerRole.Goalie;
-            int id = __instance.GetInstanceID();
+            EntityId id = __instance.GetEntityId();
 
             if (isGoalie && reachReductionEnabled && IsGoalieInButterflyOrSliding(__instance))
             {

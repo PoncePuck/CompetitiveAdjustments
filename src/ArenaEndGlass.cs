@@ -226,7 +226,7 @@ namespace DashFallMod
             public bool[] Materials;
         }
 
-        private static readonly Dictionary<int, GlassInfo> _glassCache = new Dictionary<int, GlassInfo>();
+        private static readonly Dictionary<EntityId, GlassInfo> _glassCache = new Dictionary<EntityId, GlassInfo>();
 
         private static Ramp _passRamp;
         private static Transform _passLevelRoot;
@@ -252,12 +252,12 @@ namespace DashFallMod
         // other piece of glass.
         private struct Candidate
         {
-            public int Id;
+            public EntityId Id;
             public string Name;
             public Bounds Bounds;
         }
 
-        private static readonly Dictionary<int, bool> _fittingCache = new Dictionary<int, bool>();
+        private static readonly Dictionary<EntityId, bool> _fittingCache = new Dictionary<EntityId, bool>();
         private static readonly List<Candidate> _passCandidates = new List<Candidate>();
         private static readonly List<string> _passFittingNames = new List<string>();
         private static int _passFittings;
@@ -380,7 +380,7 @@ namespace DashFallMod
             // none until the rink can be measured.
             if (!_passHasFootprint) return false;
 
-            int id = mr.GetInstanceID();
+            EntityId id = mr.GetEntityId();
             if (_fittingCache.TryGetValue(id, out bool fits))
             {
                 if (!fits) return false;
@@ -438,11 +438,11 @@ namespace DashFallMod
         /// wearing its taller mesh, and judging it again from those bounds would find
         /// its top above the glass, refuse it, shrink it, and accept it again next scan.
         /// </summary>
-        private static void RememberFitting(int id, bool fits)
+        private static void RememberFitting(EntityId id, bool fits)
         {
             if (_fittingCache.Count > 8192)
             {
-                var accepted = new List<int>();
+                var accepted = new List<EntityId>();
                 foreach (var kv in _fittingCache)
                     if (kv.Value) accepted.Add(kv.Key);
 
@@ -466,7 +466,7 @@ namespace DashFallMod
 
         private static GlassInfo Classify(MeshRenderer mr)
         {
-            int id = mr.GetInstanceID();
+            EntityId id = mr.GetEntityId();
             if (_glassCache.TryGetValue(id, out GlassInfo cached)) return cached;
 
             // Keyed by instance id, and pooled scenery mints new ids all session long.
@@ -655,7 +655,7 @@ namespace DashFallMod
                 for (int i = 0; i < _passLoose.Count; i++)
                 {
                     MeshRenderer mr = _passLoose[i];
-                    signature = signature * 397 ^ mr.GetInstanceID();
+                    signature = signature * 397 ^ mr.GetEntityId().GetHashCode();
                     signature = signature * 397 ^ MatrixHash(_passWorldToVanilla * mr.localToWorldMatrix);
                 }
             }
@@ -754,12 +754,12 @@ namespace DashFallMod
         }
 
         // One combined mesh usually holds several pieces of glass; read it once per build.
-        private static readonly Dictionary<int, MeshBytes> _readCache = new Dictionary<int, MeshBytes>();
+        private static readonly Dictionary<EntityId, MeshBytes> _readCache = new Dictionary<EntityId, MeshBytes>();
         private static bool _warnedReadback;
         // Meshes that could not be read. The proxy re-scans every couple of seconds, and
         // without this each scan would pull a whole combined mesh back off the GPU just
         // to fail the same way. Forgotten on a config change or a new level.
-        private static readonly HashSet<int> _unreadable = new HashSet<int>();
+        private static readonly HashSet<EntityId> _unreadable = new HashSet<EntityId>();
 
         internal static void ReleaseReadCache() => _readCache.Clear();
 
@@ -773,7 +773,7 @@ namespace DashFallMod
         internal static Mesh BuildDeformedCopy(Mesh source, int first, int count, Matrix4x4 toVanilla, Ramp ramp)
         {
             if (source == null || ramp == null || !ramp.Valid || count <= 0) return null;
-            if (_unreadable.Contains(source.GetInstanceID())) return null;
+            if (_unreadable.Contains(source.GetEntityId())) return null;
 
             Mesh result = null;
             try
@@ -787,7 +787,7 @@ namespace DashFallMod
                 WarnReadbackOnce($"'{source.name}' threw {e.GetType().Name}: {e.Message}");
             }
 
-            if (result == null) _unreadable.Add(source.GetInstanceID());
+            if (result == null) _unreadable.Add(source.GetEntityId());
             return result;
         }
 
@@ -821,7 +821,7 @@ namespace DashFallMod
 
         private static MeshBytes ReadMesh(Mesh source)
         {
-            int id = source.GetInstanceID();
+            EntityId id = source.GetEntityId();
             if (_readCache.TryGetValue(id, out MeshBytes cached)) return cached;
 
             var data = new MeshBytes();
@@ -1118,7 +1118,7 @@ namespace DashFallMod
             int signature;
             unchecked
             {
-                signature = _barrierObject.GetInstanceID();
+                signature = _barrierObject.GetEntityId().GetHashCode();
                 Vector3 lossy = barrier.lossyScale;
                 signature = signature * 397 ^ Quantise(lossy.x);
                 signature = signature * 397 ^ Quantise(lossy.y);

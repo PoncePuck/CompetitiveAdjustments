@@ -40,7 +40,7 @@ namespace DashFallMod.Net
         private static float _appliedScale = 1f;
         // Which manager _appliedScale describes. Every session has its own manager, and a
         // new one starts with vanilla bands whatever was applied to the last.
-        private static int _appliedToManagerId;
+        private static EntityId _appliedToManagerId;
 
         private static FieldInfo _bandsField;
         private static FieldInfo _cullField;
@@ -114,7 +114,7 @@ namespace DashFallMod.Net
                 // one is at vanilla. Without this, hosting twice in one run with the same
                 // arena scale skipped the second session entirely ("already applied"),
                 // and every object on the resized rink fell into the farthest band.
-                int managerId = mgr is UnityEngine.Object unityMgr ? unityMgr.GetInstanceID() : 0;
+                EntityId managerId = mgr is UnityEngine.Object unityMgr ? unityMgr.GetEntityId() : EntityId.None;
                 if (managerId != _appliedToManagerId)
                 {
                     _appliedToManagerId = managerId;
@@ -157,7 +157,7 @@ namespace DashFallMod.Net
                 {
                     // Nothing left to restore, and nothing the scale still applies to.
                     _appliedScale = 1f;
-                    _appliedToManagerId = 0;
+                    _appliedToManagerId = EntityId.None;
                     return;
                 }
 

@@ -24,10 +24,10 @@ namespace CompetitivePuckTweaks.src {
         // Raw config for the few UI / sync paths that need the user's saved
         // intent regardless of the master flag.
         public static CompetitiveAdjustments.CompTweaksConfig configRaw => CompetitiveAdjustments.ConfigManager.Config.CompTweaks;
-        public static Dictionary<int, Stick> StickMeshes = new Dictionary<int, Stick>();
+        public static Dictionary<EntityId, Stick> StickMeshes = new Dictionary<EntityId, Stick>();
         // A set, not a list: the contact callback asks "is this collider a puck" twice for
         // every contact pair of every physics step.
-        public static HashSet<int> PuckIDs = new HashSet<int>();
+        public static HashSet<EntityId> PuckIDs = new HashSet<EntityId>();
         public static UtilObj utilObj = new UtilObj();
         private bool EventListenersPresent = false;
         private bool _enabled;
