@@ -54,6 +54,14 @@ namespace DashFallMod
             public StringBuilder Profile;
             public int ProfileSamples;
             public float NextSampleAt;
+
+            // Last tick's height and vertical speed, and since the last sample the sum
+            // of the vertical acceleration the hover and gravity do not account for.
+            public bool HavePrevious;
+            public float PreviousHeight;
+            public float PreviousVy;
+            public float ExtraSum;
+            public int ExtraTicks;
         }
 
         // What the body does after the slide input goes off is sampled this often, for
@@ -115,6 +123,21 @@ namespace DashFallMod
             catch { return null; }
         }
 
+        /// <summary>
+        /// The vertical acceleration the game's own hover and gravity give a body at
+        /// this height and vertical speed. NaN when the hover's values cannot be read.
+        /// </summary>
+        private static float OwnVertical(PlayerBody body, float height, float vy)
+        {
+            if (HoverP == null || HoverD == null || HoverMax == null) return float.NaN;
+            Hover hover = body.Hover;
+            float push = Mathf.Clamp(HoverP(hover) * (hover.TargetDistance - height) - HoverD(hover) * vy, 0f, HoverMax(hover));
+            float g = -Physics.gravity.y;
+            float down = body.Rigidbody.useGravity ? g : 0f;
+            if (body.IsUpright && GravityMultiplier != null) down += g * (GravityMultiplier(body) - 1f);
+            return push - down;
+        }
+
         // One sample of the rise: height, vertical and flat speed, the drag the game
         // has on the body, then what is being held and what state the body is in.
         private static void Sample(PlayerBody body, Player player, State state, float waited, float height, float vy)
@@ -147,6 +170,15 @@ namespace DashFallMod
             if (!body.IsUpright) p.Append(" tilted");
             if (body.Rigidbody.isKinematic) p.Append(" kinematic");
             if (body.Rigidbody.constraints != RigidbodyConstraints.None) p.Append(" frozen:").Append(body.Rigidbody.constraints);
+            // Vertical acceleration that is not the hover's or gravity's, averaged since
+            // the last sample. Near zero for a body nothing else acts on; positive on the
+            // ice; negative is something pushing the body down.
+            if (state.ExtraTicks > 0) p.Append($" extra{state.ExtraSum / state.ExtraTicks:+0.0;-0.0}");
+            state.ExtraSum = 0f;
+            state.ExtraTicks = 0;
+            if (CompetitivePuckTweaks.src.BoardBounceAdjustments_Patch.TryGetPhantom(body, out Vector3 phantom))
+                p.Append($" oldBounce{phantom.y:+0.0;-0.0}");
+
             string touching = Touching(body);
             if (touching != null) p.Append(" touching:").Append(touching);
 
@@ -178,7 +210,9 @@ namespace DashFallMod
             Rigidbody rb = body.Rigidbody;
             UnityEngine.Debug.Log(
                 $"[COMPADJUST][CrouchTrace] t={Time.time:F2} rise profile, {waited:F2}s (time since slide OFF, height, vertical speed, "
-                + $"flat speed, ambient drag, uprightness, then what is held, the body's state and the puck): {profile} || hover gains "
+                + $"flat speed, ambient drag, uprightness, 'extra' = vertical acceleration the hover and gravity do not account for, "
+                + $"'oldBounce' = what the board bounce tweak pushed the body with before it was fixed, then what is held, "
+                + $"the body's state and the puck): {profile} || hover gains "
                 + $"P {Num(HoverP, body.Hover)} D {Num(HoverD, body.Hover)} max {Num(HoverMax, body.Hover)}, "
                 + $"gravity x{Num(GravityMultiplier, body)} (rigidbody gravity {(rb.useGravity ? "on" : "off")}), "
                 + $"mass {rb.mass:F1}, damping {rb.linearDamping:F2}, tick {Time.fixedDeltaTime * 1000f:F1} ms");
@@ -223,7 +257,7 @@ namespace DashFallMod
         private static readonly ConditionalWeakTable<PlayerBody, State> States =
             new ConditionalWeakTable<PlayerBody, State>();
 
-        private static bool Enabled
+        public static bool Enabled
         {
             get
             {
@@ -428,6 +462,15 @@ namespace DashFallMod
                     if (state.Profile != null)
                     {
                         float since = Time.time - state.RiseSince;
+                        if (state.HavePrevious)
+                        {
+                            float own = OwnVertical(__instance, state.PreviousHeight, state.PreviousVy);
+                            if (!float.IsNaN(own))
+                            {
+                                state.ExtraSum += (vy - state.PreviousVy) / Time.fixedDeltaTime - own;
+                                state.ExtraTicks++;
+                            }
+                        }
                         if (Time.time >= state.NextSampleAt) Sample(__instance, player, state, since, height, vy);
                         if (since >= ProfileSeconds) WriteProfile(__instance, state, since);
                     }
@@ -485,6 +528,9 @@ namespace DashFallMod
                 }
 
                 state.Seen = true;
+                state.HavePrevious = height > 0f;
+                state.PreviousHeight = height;
+                state.PreviousVy = vy;
                 state.SlideInput = slideInput;
                 state.Tilted = tilted;
                 state.Low = low;

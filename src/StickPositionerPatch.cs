@@ -165,6 +165,40 @@ namespace CompetitivePuckTweaks.src
         private static readonly AccessTools.FieldRef<StickPositioner, float> _maximumReachRef = TryFieldRef<float>("maximumReach");
         private static readonly AccessTools.FieldRef<StickPositioner, GameObject> _raycastOriginRef = TryFieldRef<GameObject>("raycastOrigin");
         private static readonly AccessTools.FieldRef<StickPositioner, float> _softCollisionForceRef = TryFieldRef<float>("softCollisionForce");
+        private static readonly AccessTools.FieldRef<StickPositioner, bool> _applySoftCollisionRef = TryFieldRef<bool>("applySoftCollision");
+
+        // What this patch pushed bodies with before it checked what the stick ray had
+        // hit, kept only while the crouch trace is on, so the trace can show it.
+        private sealed class Phantom { public Vector3 Acceleration; public float At = -1f; }
+        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<PlayerBody, Phantom> _phantoms =
+            new System.Runtime.CompilerServices.ConditionalWeakTable<PlayerBody, Phantom>();
+
+        /// <summary>
+        /// The acceleration this patch would have put on the body this tick before the
+        /// fix below, for a hit the game itself applied no force for. False when there
+        /// was none this tick.
+        /// </summary>
+        public static bool TryGetPhantom(PlayerBody body, out Vector3 acceleration)
+        {
+            acceleration = default;
+            if (body == null || !_phantoms.TryGetValue(body, out Phantom phantom)) return false;
+            // This tick or the last: the stick and the body do not tick in a fixed order.
+            if (Time.fixedTime - phantom.At > Time.fixedDeltaTime * 1.5f) return false;
+            acceleration = phantom.Acceleration;
+            return true;
+        }
+
+        /// <summary>
+        /// The game's own test in ApplySoftCollision: it only pushes the body for a hit
+        /// on a collider tagged "Soft Collider" (the boards), with soft collision on and
+        /// a body that physics is driving.
+        /// </summary>
+        private static bool GameAppliedForce(StickPositioner positioner, PlayerBody body, RaycastHit hit)
+        {
+            if (_applySoftCollisionRef != null && !_applySoftCollisionRef(positioner)) return false;
+            if (body.Rigidbody.isKinematic) return false;
+            return hit.collider != null && hit.collider.CompareTag("Soft Collider");
+        }
 
         // Null when the field is not there, which the code below already treats as
         // "use the fallback", exactly as it did for a failed lookup.
@@ -204,6 +238,17 @@ namespace CompetitivePuckTweaks.src
                 float reduction = Mathf.Clamp(PluginCore.config.JohnBoardBounceLinearReduction, 0f, 1f);
                 if (reduction <= 0f) return; // nothing to do
 
+                // This cancels part of a force, so there has to have been one. The game
+                // calls ApplySoftCollision for EVERY surface the stick ray lands on and
+                // only pushes the body for the boards; this postfix used to "cancel" on
+                // all of them. On the ice, where the ray lands nearly all the time, the
+                // normal is straight up, so that was a push straight DOWN on the body,
+                // growing as the blade came in close and the ray steepened: carrying the
+                // puck near the feet made the skater stand lower, rise from a crouch at a
+                // fraction of the normal acceleration, and sink onto the ice in a crouch.
+                bool forceWasApplied = GameAppliedForce(__instance, playerBody, hit);
+                if (!forceWasApplied && !DashFallMod.CrouchTrace.Enabled) return;
+
                 // Recompute the contact force used in ApplySoftCollision to match the original
                 // F = hit.normal * d * (softCollisionForce * num)
                 float maximumReach = 0f;
@@ -242,6 +287,15 @@ namespace CompetitivePuckTweaks.src
 
                 // Compute cancelling force to apply at COM
                 Vector3 cancel = -reduction * F;
+
+                if (!forceWasApplied)
+                {
+                    // Not applied. Only got this far for the crouch trace.
+                    Phantom phantom = _phantoms.GetOrCreateValue(playerBody);
+                    phantom.Acceleration = cancel;
+                    phantom.At = Time.fixedTime;
+                    return;
+                }
 
                 // Apply cancellation at COM using same ForceMode (Acceleration) used by ApplySoftCollision
                 try
