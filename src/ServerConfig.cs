@@ -527,7 +527,7 @@ namespace CompetitiveAdjustments {
         // Single source of truth for the config schema version.  Bump this
         // whenever fields are added or removed so existing files are migrated
         // (merged onto the current defaults) on the next load.
-        public const int CURRENT_VERSION = 25;
+        public const int CURRENT_VERSION = 26;
         public int ConfigVersion = CURRENT_VERSION;
         // Top-level section enables.  Each gates a whole feature category so
         // a user who only wants one category can disable the others without
@@ -1172,7 +1172,9 @@ namespace CompetitiveAdjustments {
                 // v22: end-zone glass ramp.
                 || !clean.Contains("\"EndGlassExtraHeight\"")
                 // v25: sticks cannot move bodies.
-                || !clean.Contains("\"StickImmovableGoaliePads\"");
+                || !clean.Contains("\"StickImmovableGoaliePads\"")
+                // v26: legacy stamina rounding (B1551).
+                || !clean.Contains("\"LegacyStaminaRounding\"");
         }
 
         // Read the integer ConfigVersion, or -1 if absent/unparseable.  Parsing
