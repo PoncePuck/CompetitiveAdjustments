@@ -15,7 +15,8 @@ Built as a BepInEx-style plugin DLL loaded from `Puck/Plugins/CompetitiveAdjustm
 ### Stamina
 - Separate skater and goalie regeneration and drain curves.
 - `SprintStaminaDrainRateOffset` corrects floating point drift on sprint drain.
-- `LegacyStaminaRounding` (CompTweaks, on by default) keeps the stamina arithmetic of B1231 on the beta. Stamina replicates as one byte, and up to B1231 the server rounded its own value down to that byte's step whenever the step changed, so every drain cost a whole number of 1/255 steps, rounded up. The beta keeps the value exact, which on its own makes sprint last about 10% longer at the stock rate and small continuous drains (the skating costs) up to twice as long. Every stamina value in the config was tuned on the old arithmetic; set this to `false` for the beta's own.
+- `LegacyStaminaRounding` (CompTweaks, off by default) keeps the stamina arithmetic of B1231 on the beta. Stamina replicates as one byte, and up to B1231 the server rounded its own value down to that byte's step whenever the step changed, so every drain cost a whole number of 1/255 steps, rounded up. The beta keeps the value exact, which on its own makes sprint last about 10% longer at the stock rate and small continuous drains (the skating costs) up to twice as long. Every stamina value in the config was tuned on the old arithmetic; `false` is the beta's own.
+- `LegacyStaminaRecoveryRounding` (CompTweaks, on by default, only read while `LegacyStaminaRounding` is on) is the recovery half of the same rounding. In B1231 a gain that crossed a step lost what it had above it, which slows recovery by 2% at the stock rate (10.2 s for a full bar instead of 10) and by a quarter or more at some `StaminaRegenerationRate` / `FixedDeltaTime` pairs. `true` keeps that; `false` rounds drains only, so recovery runs at the exact configured rate.
 
 ### Visuals
 - Arena rescale, offset, and rotation, with a custom arena prefab and collider clone.

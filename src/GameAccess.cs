@@ -200,11 +200,19 @@ internal static class GameAccess
 /// longer at stock values and small continuous drains (the skating costs, which are
 /// applied a few thousandths at a time) last close to twice as long.
 ///
-/// With <c>CompTweaks.LegacyStaminaRounding</c> on (the default) the mod puts the old
-/// behaviour back on the server: after any stamina write that moves the byte, the float is
-/// set to the byte's value. The mod's own writes do it in <c>SetStamina</c>; the game's
-/// writes (sprint drain and regeneration, jump, twist, dash) are covered by the patch in
-/// StaminaPatch.cs. Clients only ever see the byte, so nothing changes for them.
+/// With <c>CompTweaks.LegacyStaminaRounding</c> on the mod puts the old behaviour back on
+/// the server: after any stamina write that moves the byte, the float is set to the byte's
+/// value. The mod's own writes do it in <c>SetStamina</c>; the game's writes (sprint drain
+/// and regeneration, jump, twist, dash) are covered by the patch in StaminaPatch.cs.
+/// Clients only ever see the byte, so nothing changes for them.
+///
+/// The same rounding slowed recovery in B1231: a gain that crosses a step loses whatever
+/// it had above that step, so each step takes a whole number of ticks. At the stock rate
+/// that is 2% (10.2 s for a full bar instead of 10), at other regeneration rates and tick
+/// rates it can be a quarter or more. <c>CompTweaks.LegacyStaminaRecoveryRounding</c>
+/// decides whether that half is kept: on, a write that raises the byte is rounded like
+/// any other (B1231 exactly); off, only writes that lower the byte are rounded, so drains
+/// cost what they did in B1231 and recovery runs at the exact configured rate.
 /// </summary>
 internal static class StaminaRounding
 {
@@ -235,7 +243,17 @@ internal static class StaminaRounding
         {
             if (SetRaw == null) return false;
             var config = CompetitiveAdjustments.ConfigManager.Config;
-            return config == null || config.CompTweaks == null || config.CompTweaks.LegacyStaminaRounding;
+            return config != null && config.CompTweaks != null && config.CompTweaks.LegacyStaminaRounding;
+        }
+    }
+
+    /// <summary>Whether a write that raises the byte is rounded too. Only read while Enabled.</summary>
+    private static bool RoundRecovery
+    {
+        get
+        {
+            var config = CompetitiveAdjustments.ConfigManager.Config;
+            return config == null || config.CompTweaks == null || config.CompTweaks.LegacyStaminaRecoveryRounding;
         }
     }
 
@@ -244,7 +262,9 @@ internal static class StaminaRounding
     public static void RoundIfByteChanged(CompressedNetworkVariable<float, byte> stamina, byte byteBefore)
     {
         byte now = ByteOf(stamina);
-        if (now != byteBefore && SetRaw != null) SetRaw(stamina, now / 255f);
+        if (now == byteBefore || SetRaw == null) return;
+        if (now > byteBefore && !RoundRecovery) return;
+        SetRaw(stamina, now / 255f);
     }
 }
 

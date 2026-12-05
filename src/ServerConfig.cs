@@ -271,6 +271,12 @@ namespace CompetitiveAdjustments {
         // arithmetic back, which is what every stamina value in this file was tuned on;
         // false is the beta's own. Read whether or not EnableCompTweaks is on.
         public bool LegacyStaminaRounding = false;
+        // Only read while LegacyStaminaRounding is true. The B1231 rounding also slowed
+        // recovery: a gain that crosses a step loses what it had above it, 2% at the stock
+        // rate and a quarter or more at some StaminaRegenerationRate / FixedDeltaTime
+        // pairs. True keeps that (B1231 exactly). False rounds drains only, so recovery
+        // runs at the exact configured rate.
+        public bool LegacyStaminaRecoveryRounding = true;
 
         // Diagnostic only, changes nothing in play. True makes the server log, per player,
         // every slide (crouch) input change, every tilt past the upright threshold, every
@@ -533,7 +539,7 @@ namespace CompetitiveAdjustments {
         // Single source of truth for the config schema version.  Bump this
         // whenever fields are added or removed so existing files are migrated
         // (merged onto the current defaults) on the next load.
-        public const int CURRENT_VERSION = 26;
+        public const int CURRENT_VERSION = 27;
         public int ConfigVersion = CURRENT_VERSION;
         // Top-level section enables.  Each gates a whole feature category so
         // a user who only wants one category can disable the others without
@@ -1180,7 +1186,10 @@ namespace CompetitiveAdjustments {
                 // v25: sticks cannot move bodies.
                 || !clean.Contains("\"StickImmovableGoaliePads\"")
                 // v26: legacy stamina rounding (B1551).
-                || !clean.Contains("\"LegacyStaminaRounding\"");
+                || !clean.Contains("\"LegacyStaminaRounding\"")
+                // v27: recovery half of the legacy stamina rounding, crouch trace.
+                || !clean.Contains("\"LegacyStaminaRecoveryRounding\"")
+                || !clean.Contains("\"DebugCrouchTrace\"");
         }
 
         // Read the integer ConfigVersion, or -1 if absent/unparseable.  Parsing
