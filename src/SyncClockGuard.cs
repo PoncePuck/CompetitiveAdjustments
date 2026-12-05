@@ -43,11 +43,13 @@
 // Nothing about the simulation changes: no step is added, removed or resized, and
 // nothing is sent that was not sent before. Only the timestamp moves, and only forward.
 //
-// Each correction is logged as [SyncClock], rate limited, and so is any frame over 50 ms
-// whether or not it cost simulated time, so a server log says outright whether stalls
-// are happening and how long they are.
+// With Dashfall.EnableDebugLogs on, each correction is logged as [SyncClock], rate
+// limited, and so is any frame over 50 ms whether or not it cost simulated time, so a
+// server log says outright whether stalls are happening and how long they are. Without
+// it this is silent.
 //
-// Server only. CompTweaks.SyncClockCatchUp, on by default; off still measures and logs.
+// Server only. CompTweaks.SyncClockCatchUp, on by default; off still measures (and, with
+// debug logs on, reports what it would have corrected).
 
 using System;
 using HarmonyLib;
@@ -120,6 +122,17 @@ namespace CompetitivePuckTweaks.src
         private static bool IsServer =>
             NetworkManager.Singleton != null && NetworkManager.Singleton.IsServer;
 
+        // The same switch PluginCore.Dbg reads, checked here first so that nothing is
+        // formatted for a line that will not be written.
+        private static bool DebugLogs
+        {
+            get
+            {
+                var config = CompetitiveAdjustments.ConfigManager.Config;
+                return config != null && config.Dashfall != null && config.Dashfall.EnableDebugLogs;
+            }
+        }
+
         /// <summary>
         /// Once per rendered frame, from Update, so the frame's own timings are the ones
         /// read (inside the physics step Unity reports the step's instead).
@@ -173,7 +186,7 @@ namespace CompetitivePuckTweaks.src
             if (!_started || serverTickTime < _lastServerTime || now - _lastTickReal > IdleSeconds)
                 Restart(now);
 
-            if (!_announced) Announce(deltaTime);
+            if (!_announced && DebugLogs) Announce(deltaTime);
 
             double real = (now - _lastTickReal) * Time.timeScale;
             _lastTickReal = now;
@@ -265,7 +278,7 @@ namespace CompetitivePuckTweaks.src
             try
             {
                 float rate = deltaTime > 0f ? 1f / deltaTime : 0f;
-                PluginCore.Log($"[SyncClock] physics {Physics.simulationMode} at {rate:F0} steps/s, "
+                PluginCore.Dbg($"[SyncClock] physics {Physics.simulationMode} at {rate:F0} steps/s, "
                                + $"target frame rate {Application.targetFrameRate}, "
                                + $"a frame over {Time.maximumDeltaTime * 1000f:F0} ms skips simulated time. "
                                + $"Catch-up is {(Enabled ? "on" : "OFF")}.");
@@ -279,6 +292,17 @@ namespace CompetitivePuckTweaks.src
             if (_events == 0 && _longFrames == 0) return;
             _nextLogAt = now + LogEverySeconds;
 
+            if (DebugLogs) Report();
+
+            _longestFrame = 0f;
+            _longFrames = 0;
+            _addedCap = 0.0;
+            _addedBacklog = 0.0;
+            _events = 0;
+        }
+
+        private static void Report()
+        {
             try
             {
                 double added = _addedCap + _addedBacklog;
@@ -288,7 +312,7 @@ namespace CompetitivePuckTweaks.src
                     string how = _addedBacklog > 0.0
                         ? $" ({_addedCap * 1000.0:F0} ms over the frame cap, {_addedBacklog * 1000.0:F0} ms of backlog)"
                         : "";
-                    PluginCore.Log($"[SyncClock] server stalled: {frames}. {added * 1000.0:F0} ms of simulated time "
+                    PluginCore.Dbg($"[SyncClock] server stalled: {frames}. {added * 1000.0:F0} ms of simulated time "
                                    + $"was skipped{how}; "
                                    + (Enabled
                                        ? "the object sync clock was moved forward by the same amount."
@@ -296,17 +320,11 @@ namespace CompetitivePuckTweaks.src
                 }
                 else
                 {
-                    PluginCore.Log($"[SyncClock] long server frame: {frames}. No simulated time was skipped "
+                    PluginCore.Dbg($"[SyncClock] long server frame: {frames}. No simulated time was skipped "
                                    + $"(the cap is {Time.maximumDeltaTime * 1000f:F0} ms).");
                 }
             }
             catch { }
-
-            _longestFrame = 0f;
-            _longFrames = 0;
-            _addedCap = 0.0;
-            _addedBacklog = 0.0;
-            _events = 0;
         }
     }
 

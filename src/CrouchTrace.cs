@@ -27,6 +27,29 @@ namespace DashFallMod
             public bool Tilted;
             public bool Low;
             public float LowSince;
+
+            // The stand-up being timed: from the tick the slide input went off until
+            // the body is back at its standing height.
+            public float SlideSince;
+            public bool Rising;
+            public float RiseSince;
+            public bool RiseOverdue;
+        }
+
+        // Within this of the hover target counts as standing again.
+        private const float StandingTolerance = 0.03f;
+
+        // A stand-up still unfinished after this long is reported once while it lasts.
+        private const float RiseOverdueSeconds = 1f;
+
+        // Hover keeps the height it measured private. Null when the field is not there,
+        // and then the stand-up is simply not timed.
+        private static readonly AccessTools.FieldRef<Hover, float> HoverDistance = TryHoverDistance();
+
+        private static AccessTools.FieldRef<Hover, float> TryHoverDistance()
+        {
+            try { return AccessTools.FieldRefAccess<Hover, float>("currentDistance"); }
+            catch { return null; }
         }
 
         private static readonly ConditionalWeakTable<PlayerBody, State> States =
@@ -102,7 +125,43 @@ namespace DashFallMod
                 if (state.Seen)
                 {
                     if (slideInput != state.SlideInput)
-                        Log(__instance, slideInput ? "slide input ON" : "slide input OFF");
+                    {
+                        if (slideInput)
+                        {
+                            state.SlideSince = Time.time;
+                            state.Rising = false;
+                            Log(__instance, "slide input ON");
+                        }
+                        else
+                        {
+                            state.Rising = HoverDistance != null;
+                            state.RiseSince = Time.time;
+                            state.RiseOverdue = false;
+                            Log(__instance, $"slide input OFF after {Time.time - state.SlideSince:F2}s held");
+                        }
+                    }
+
+                    // How long the body really takes to get back up, which the input
+                    // lines alone do not say.
+                    if (state.Rising)
+                    {
+                        Hover hover = __instance.Hover;
+                        float height = HoverDistance(hover);
+                        float waited = Time.time - state.RiseSince;
+                        // Not while the game still has the body sliding or short on
+                        // balance: the target itself is low then, and reaching it is
+                        // not standing.
+                        if (!__instance.IsSliding && !low && height >= hover.TargetDistance - StandingTolerance)
+                        {
+                            state.Rising = false;
+                            Log(__instance, $"standing again {waited:F2}s after slide input OFF (height {height:F2})");
+                        }
+                        else if (!state.RiseOverdue && waited >= RiseOverdueSeconds)
+                        {
+                            state.RiseOverdue = true;
+                            Log(__instance, $"STILL LOW {waited:F2}s after slide input OFF (height {height:F2})");
+                        }
+                    }
                     if (tilted != state.Tilted)
                         Log(__instance, tilted ? "TILTED past the upright threshold" : "upright again");
                     if (low && !state.Low)

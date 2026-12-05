@@ -299,7 +299,8 @@ namespace CompetitiveAdjustments {
         // sticks above all, coasting past where it is, for 25 times as long as the time
         // skipped. True: the skipped time is put back on the stamp, so clients are in
         // step again on the first update after the stall. Nothing in the simulation
-        // changes. False still measures and logs. Server only. See src/SyncClockGuard.cs.
+        // changes. Silent unless Dashfall.EnableDebugLogs is on, which logs each
+        // correction as [SyncClock]. Server only. See src/SyncClockGuard.cs.
         public bool SyncClockCatchUp = true;
 
         // --- Player Body ---
