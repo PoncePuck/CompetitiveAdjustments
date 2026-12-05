@@ -56,11 +56,13 @@ namespace DashFallMod
             public float NextSampleAt;
         }
 
-        // The rise is sampled this often, at most this many times, and the samples are
-        // only written out when the stand-up took at least ProfileWorthSeconds.
+        // What the body does after the slide input goes off is sampled this often, for
+        // this long or until the next slide input, and then written out as one line.
+        // It runs past "standing again" on purpose: a stand-up ends in a bounce, and
+        // the bounce is part of what is being looked at.
         private const float ProfileStep = 0.05f;
+        private const float ProfileSeconds = 1.2f;
         private const int ProfileLimit = 30;
-        private const float ProfileWorthSeconds = 0.4f;
 
         private static AccessTools.FieldRef<T, float> TryFloat<T>(string name)
         {
@@ -154,10 +156,10 @@ namespace DashFallMod
             if (state.Profile == null) return;
             StringBuilder profile = state.Profile;
             state.Profile = null;
-            if (waited < ProfileWorthSeconds || profile.Length == 0) return;
+            if (profile.Length == 0) return;
             Rigidbody rb = body.Rigidbody;
             UnityEngine.Debug.Log(
-                $"[COMPADJUST][CrouchTrace] t={Time.time:F2} rise profile (time since slide OFF, height, vertical speed, "
+                $"[COMPADJUST][CrouchTrace] t={Time.time:F2} rise profile, {waited:F2}s (time since slide OFF, height, vertical speed, "
                 + $"flat speed, ambient drag, then what is held and the body's state): {profile} || hover gains "
                 + $"P {Num(HoverP, body.Hover)} D {Num(HoverD, body.Hover)} max {Num(HoverMax, body.Hover)}, "
                 + $"gravity x{Num(GravityMultiplier, body)} (rigidbody gravity {(rb.useGravity ? "on" : "off")}), "
@@ -382,9 +384,8 @@ namespace DashFallMod
                         if (slideInput)
                         {
                             state.SlideSince = Time.time;
-                            // Crouched again before standing: the rise so far is still
-                            // worth a line if it had been going on for a while.
-                            if (state.Rising) WriteProfile(__instance, state, Time.time - state.RiseSince);
+                            // Crouched again: what was sampled since the last OFF goes out.
+                            WriteProfile(__instance, state, Time.time - state.RiseSince);
                             state.Rising = false;
                             state.Profile = null;
                             Log(__instance, state.LastOffAt >= 0f
@@ -406,6 +407,13 @@ namespace DashFallMod
                         }
                     }
 
+                    if (state.Profile != null)
+                    {
+                        float since = Time.time - state.RiseSince;
+                        if (Time.time >= state.NextSampleAt) Sample(__instance, player, state, since, height, vy);
+                        if (since >= ProfileSeconds) WriteProfile(__instance, state, since);
+                    }
+
                     // How long the body really takes to get back up, which the input
                     // lines alone do not say.
                     if (state.Rising)
@@ -413,7 +421,6 @@ namespace DashFallMod
                         Hover hover = __instance.Hover;
                         float waited = Time.time - state.RiseSince;
                         float goal = state.StandHeight > 0f ? state.StandHeight : hover.TargetDistance - AssumedHoverSag;
-                        if (Time.time >= state.NextSampleAt) Sample(__instance, player, state, waited, height, vy);
                         string heights = $"height {height:F2}, standing is {goal:F2}"
                                          + (state.StandHeight > 0f ? "" : " (assumed, not measured yet)");
                         // Not while the game still has the body sliding or short on
@@ -423,7 +430,6 @@ namespace DashFallMod
                         {
                             state.Rising = false;
                             Log(__instance, $"standing again {waited:F2}s after slide input OFF ({heights})");
-                            WriteProfile(__instance, state, waited);
                         }
                         else
                         {
