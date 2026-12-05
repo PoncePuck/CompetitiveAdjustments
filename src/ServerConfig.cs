@@ -284,6 +284,14 @@ namespace CompetitiveAdjustments {
         // crouch that is slow to stand back up. See CrouchTrace.cs.
         public bool DebugCrouchTrace = false;
 
+        // B1231's PlayerBody.Server_Teleport took the stick along with the body (same
+        // place, velocity zeroed, PID controllers reset). The beta has no teleport, so a
+        // body that is moved directly (another mod placing players on a faceoff dot after
+        // the respawn, for one) leaves its stick behind, and the stick's controller then
+        // drags it across the rink at hundreds of metres per second. True: a stick is
+        // moved with a body that teleports. Server only. See src/StickTeleportFollow.cs.
+        public bool StickFollowsBodyTeleport = true;
+
         // --- Player Body ---
         public float SlideTurnMultiplier = 2f;
         public float StopDrag = 2.5f;
@@ -539,7 +547,7 @@ namespace CompetitiveAdjustments {
         // Single source of truth for the config schema version.  Bump this
         // whenever fields are added or removed so existing files are migrated
         // (merged onto the current defaults) on the next load.
-        public const int CURRENT_VERSION = 27;
+        public const int CURRENT_VERSION = 28;
         public int ConfigVersion = CURRENT_VERSION;
         // Top-level section enables.  Each gates a whole feature category so
         // a user who only wants one category can disable the others without
@@ -1189,7 +1197,9 @@ namespace CompetitiveAdjustments {
                 || !clean.Contains("\"LegacyStaminaRounding\"")
                 // v27: recovery half of the legacy stamina rounding, crouch trace.
                 || !clean.Contains("\"LegacyStaminaRecoveryRounding\"")
-                || !clean.Contains("\"DebugCrouchTrace\"");
+                || !clean.Contains("\"DebugCrouchTrace\"")
+                // v28: a stick follows a teleported body.
+                || !clean.Contains("\"StickFollowsBodyTeleport\"");
         }
 
         // Read the integer ConfigVersion, or -1 if absent/unparseable.  Parsing

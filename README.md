@@ -36,6 +36,7 @@ Built as a BepInEx-style plugin DLL loaded from `Puck/Plugins/CompetitiveAdjustm
 - Stick-body collision (`StickBodyCollision`). A stick can be stopped from pushing or turning what it hits on another player, with one switch each (all off by default): `StickImmovableSkaters` for a skater's body, `StickImmovableGoalies` for a goalie's body without the pads, `StickImmovableGoaliePads` for a goalie's leg pads.
 - Mid-stick collider, disable shaft/stick collision, alter stick positioner output, stick speed decay.
 - Client-side blade spin clamp (Free Blade Spin Lock) with configurable min/max.
+- `StickFollowsBodyTeleport` (CompTweaks, on by default, server only): a stick is moved with a body that teleports. B1231's `PlayerBody.Server_Teleport` moved the stick too, zeroed its velocity and reset its PID controllers. The beta has no teleport, so a body that is moved directly (another mod placing players on a faceoff dot after the respawn, for instance) leaves its stick behind, and the stick's controller drags it back across the rink at extreme speed. When a body moves more than 1.5 m or turns more than 60 degrees in one physics tick, its stick is moved by the same motion; a stick more than 5 m from its body is put back where the game spawns one. Both zero the stick's velocity and reset its controllers. With `Dashfall.EnableDebugLogs` on, each one is logged as `[StickTeleportFollow]`.
 
 ### Puck
 - Puck scale, server driven, applied to all live pucks.
