@@ -189,6 +189,8 @@ The beta is a restructuring of the game code more than a behaviour change, so th
 
 **What has been checked.** The mod compiles against the beta assemblies, every Harmony patch in the built DLL resolves against them (target method declared on the patched type, parameter names and types, `___field` injections), and every name looked up by reflection exists. Each patched game method was compared with its B1231 body. None of it has been run in the game, so prefab-level assumptions (child object names such as `Goal Post Collider`, the UI root's layout, the asset bundles built with the older Unity) still need an in-game pass.
 
+**Crouch trace.** `DebugCrouchTrace` (CompTweaks, off by default) is a diagnostic for a crouch that is slow to stand back up. It changes nothing in play. When on, the server logs lines tagged `[COMPADJUST][CrouchTrace]` for each player: every slide input change, every tilt past the upright threshold, every slip with the call chain that asked for it, and how long balance took to recover ([CrouchTrace.cs](src/CrouchTrace.cs)).
+
 ## Configuration
 
 ### Server config

@@ -1,0 +1,124 @@
+using System.Diagnostics;
+using System.Runtime.CompilerServices;
+using System.Text;
+using HarmonyLib;
+using UnityEngine;
+
+namespace DashFallMod
+{
+    /// <summary>
+    /// Opt-in server log of what happens to a body around a crouch. Off unless
+    /// CompTweaks.DebugCrouchTrace is true, and it changes nothing either way.
+    ///
+    /// It exists for one report on the beta: a crouch that "gets stuck and takes long to
+    /// get up". Standing height is KeepUpright.Balance * hoverDistance once the slide
+    /// input is released, and Balance only drops when PlayerBody.Slip() runs, after which
+    /// it takes balanceRecoveryTime to come back. So a slow rise is either a slip that
+    /// happened while crouched (and then the question is what called Slip) or a slide
+    /// input the server still holds (and then no slip shows up at all). The log tells
+    /// the two apart: every line carries the server time and the body's state.
+    /// </summary>
+    public static class CrouchTrace
+    {
+        private sealed class State
+        {
+            public bool Seen;
+            public bool SlideInput;
+            public bool Tilted;
+            public bool Low;
+            public float LowSince;
+        }
+
+        private static readonly ConditionalWeakTable<PlayerBody, State> States =
+            new ConditionalWeakTable<PlayerBody, State>();
+
+        private static bool Enabled
+        {
+            get
+            {
+                var config = CompetitiveAdjustments.ConfigManager.Config;
+                return config != null && config.CompTweaks != null && config.CompTweaks.DebugCrouchTrace;
+            }
+        }
+
+        private static void Log(PlayerBody body, string what)
+        {
+            var player = body.Player;
+            string who = player != null ? $"{player.Username} ({player.Role})" : body.name;
+            UnityEngine.Debug.Log(
+                $"[COMPADJUST][CrouchTrace] t={Time.time:F2} {who}: {what} | "
+                + $"up={body.Upwardness:F2} balance={body.KeepUpright.Balance:F2} "
+                + $"hoverTarget={body.Hover.TargetDistance:F2} sliding={body.IsSliding} "
+                + $"grounded={body.IsGrounded} slipped={body.HasSlipped} fallen={body.HasFallen} "
+                + $"speed={body.Rigidbody.linearVelocity.magnitude:F1}");
+        }
+
+        // Who asked for the slip: the game's own tilt check in FixedUpdate, a tackle, or a
+        // mod feature. Only built when a slip happens, which is rare.
+        private static string Callers()
+        {
+            var text = new StringBuilder();
+            var trace = new StackTrace(2, false);
+            for (int i = 0; i < trace.FrameCount && i < 6; i++)
+            {
+                var method = trace.GetFrame(i)?.GetMethod();
+                if (method == null) continue;
+                if (text.Length > 0) text.Append(" < ");
+                if (method.DeclaringType != null) text.Append(method.DeclaringType.Name).Append('.');
+                text.Append(method.Name);
+            }
+            return text.ToString();
+        }
+
+        [HarmonyPatch(typeof(PlayerBody), "Slip")]
+        public static class Slip_Patch
+        {
+            [HarmonyPrefix]
+            public static void Prefix(PlayerBody __instance)
+            {
+                if (!Enabled || !__instance.IsServer) return;
+                Log(__instance, "SLIP, balance now drops to 0. Called from: " + Callers());
+            }
+        }
+
+        [HarmonyPatch(typeof(PlayerBody), "FixedUpdate")]
+        public static class FixedUpdate_Patch
+        {
+            // Last, so the state logged is the one the tick ends with, after every other
+            // patch on FixedUpdate has run.
+            [HarmonyPostfix]
+            [HarmonyPriority(Priority.Last)]
+            public static void Postfix(PlayerBody __instance)
+            {
+                if (!Enabled || !__instance.IsServer) return;
+                var player = __instance.Player;
+                if (player == null || player.IsReplay || player.PlayerInput == null) return;
+
+                var state = States.GetOrCreateValue(__instance);
+                bool slideInput = player.PlayerInput.SlideInput.ServerValue;
+                bool tilted = !__instance.IsUpright;
+                bool low = __instance.KeepUpright.Balance < 0.999f;
+
+                if (state.Seen)
+                {
+                    if (slideInput != state.SlideInput)
+                        Log(__instance, slideInput ? "slide input ON" : "slide input OFF");
+                    if (tilted != state.Tilted)
+                        Log(__instance, tilted ? "TILTED past the upright threshold" : "upright again");
+                    if (low && !state.Low)
+                    {
+                        state.LowSince = Time.time;
+                        Log(__instance, "balance below 1, standing height is reduced until it recovers");
+                    }
+                    else if (!low && state.Low)
+                        Log(__instance, $"balance back to 1 after {Time.time - state.LowSince:F2}s");
+                }
+
+                state.Seen = true;
+                state.SlideInput = slideInput;
+                state.Tilted = tilted;
+                state.Low = low;
+            }
+        }
+    }
+}

@@ -272,6 +272,12 @@ namespace CompetitiveAdjustments {
         // false is the beta's own. Read whether or not EnableCompTweaks is on.
         public bool LegacyStaminaRounding = true;
 
+        // Diagnostic only, changes nothing in play. True makes the server log, per player,
+        // every slide (crouch) input change, every tilt past the upright threshold, every
+        // slip with what called it, and how long balance took to recover. For chasing a
+        // crouch that is slow to stand back up. See CrouchTrace.cs.
+        public bool DebugCrouchTrace = false;
+
         // --- Player Body ---
         public float SlideTurnMultiplier = 2f;
         public float StopDrag = 2.5f;
