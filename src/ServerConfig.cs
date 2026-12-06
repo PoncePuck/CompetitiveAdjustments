@@ -175,6 +175,13 @@ namespace CompetitiveAdjustments {
         public bool SlashDisabled = false;
         public float SlashImmovableUntil = 0.35f;
         public float SlashVanillaFrom = 0.7f;
+        // Second line of defence for the immovable part. Scaling the contact does not
+        // always hold (a hard hit can still move the stick), so after each physics step
+        // a stick that was touched only by another stick on its immovable part is put
+        // back where its own motion would have had it. A step in which it also touched
+        // the ice, the boards, the puck or a body is left alone. False leaves the
+        // contact rule on its own, as before. Only read while SlashDisabled is true.
+        public bool SlashPutBack = true;
 
         // --- Stick Body Collision ---
         public bool StickBodyCollision = false;
@@ -295,6 +302,13 @@ namespace CompetitiveAdjustments {
         // own drag and acceleration account for. For chasing a skater that loses too much
         // speed after a sprint. See SpeedTrace.cs.
         public bool DebugSpeedTrace = false;
+        // Diagnostic only, changes nothing in play. True makes the server log, while
+        // SlashDisabled is on, how each stick was measured (once), and every five
+        // seconds for a stick that was struck on its immovable part: in how many physics
+        // steps it held, in how many it was moved anyway and by how much, and what the
+        // put-back did about it. For chasing a stick that can still be slashed where it
+        // should not move. See Slash.cs.
+        public bool DebugSlashTrace = false;
 
         // B1231's PlayerBody.Server_Teleport took the stick along with the body (same
         // place, velocity zeroed, PID controllers reset). The beta has no teleport, so a
@@ -570,7 +584,7 @@ namespace CompetitiveAdjustments {
         // Single source of truth for the config schema version.  Bump this
         // whenever fields are added or removed so existing files are migrated
         // (merged onto the current defaults) on the next load.
-        public const int CURRENT_VERSION = 31;
+        public const int CURRENT_VERSION = 32;
         public int ConfigVersion = CURRENT_VERSION;
         // Top-level section enables.  Each gates a whole feature category so
         // a user who only wants one category can disable the others without
@@ -1228,7 +1242,10 @@ namespace CompetitiveAdjustments {
                 // v30: stamina trace.
                 || !clean.Contains("\"DebugStaminaTrace\"")
                 // v31: speed trace.
-                || !clean.Contains("\"DebugSpeedTrace\"");
+                || !clean.Contains("\"DebugSpeedTrace\"")
+                // v32: slash put-back and its trace.
+                || !clean.Contains("\"SlashPutBack\"")
+                || !clean.Contains("\"DebugSlashTrace\"");
         }
 
         // Read the integer ConfigVersion, or -1 if absent/unparseable.  Parsing
