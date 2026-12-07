@@ -36,7 +36,7 @@ namespace CompetitiveAdjustments
         //
         //   AdminLevel > 0        comes from PlayerData.adminLevel, handed over at
         //                         connection approval by the game's account backend
-        //                         (it sits right next to patreonLevel). It is an
+        //                         (it sits right next to supporterLevel). It is an
         //                         account property, not a property of THIS server.
         //   IsSteamIdAdmin        AdminManager's admin_steam_ids file, which is how a
         //                         dedicated server operator actually names their
