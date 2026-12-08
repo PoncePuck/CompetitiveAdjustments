@@ -117,6 +117,13 @@ namespace CompetitiveAdjustments {
 
         // --- Free Blade ---
         public bool FreeBladeEnabled = false;
+        // Stops a blade that has been turned past the vanilla range from sinking into the
+        // ice: the stick is raised just far enough that the lowest point of the blade
+        // rests on the surface (toe down, heel up).  A blade inside the vanilla range is
+        // never touched, and past it the blade is held no deeper than the vanilla range
+        // could put it in the same pose, so stock stick handling is unchanged.  Server
+        // only, and inert unless FreeBlade is on.  See src/FreeBladeIceClearance.cs.
+        public bool FreeBladeKeepAboveIce = true;
 
         // --- Stick Spin Fatigue ---
         // A speed limit on the blade that a player earns by spinning it, aimed at the

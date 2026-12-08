@@ -30,6 +30,7 @@ Built as a BepInEx-style plugin DLL loaded from `Puck/Plugins/CompetitiveAdjustm
 
 ### Stick
 - Free blade.
+- `FreeBladeKeepAboveIce` (CompAdjust, on by default, server only, inert unless free blade is on): a blade turned past the vanilla range no longer sinks into the ice. The game never tests the blade against the ice; it only rolls it about the shaft, and since the shaft meets the ice at a slant, a large roll swings the toe down through the surface. The stick is raised just far enough that the lowest point of the blade rests on the ice. A blade inside the vanilla +/-4 range is never touched, and past it the blade is held no deeper than the vanilla range could put it in the same pose, so stock stick handling is unchanged ([FreeBladeIceClearance.cs](src/FreeBladeIceClearance.cs)).
 - Stick spin fatigue: a speed limit on the blade, earned by spinning it.
 - Higher stick (activate angle plus max angle).
 - Slash: a stick hit near its knob cannot be moved by another stick; the effect ramps up linearly to vanilla at the middle of the stick (`SlashDisabled`, `SlashImmovableUntil`, `SlashVanillaFrom`, as fractions of stick length from the knob). Because scaling the contact does not always hold against a hard hit, a stick touched only by another stick on its immovable part is also put back after the physics step to where its own motion would have had it (`SlashPutBack`, on by default; a step in which the stick also touched the ice, the boards, the puck or a body is left alone).
@@ -106,6 +107,7 @@ src/                            all source
   GoalNetTweaks.cs              goal net rescaling, synced-tweaks state machine, refresh runner
   StaminaPatch.cs               skater / goalie stamina drain and regen
   StickAnglePatch.cs            free blade, spin lock, high sticking
+  FreeBladeIceClearance.cs      a free blade turned past the vanilla range is kept out of the ice
   Slash.cs                      how far a stick can be moved by another, by where it is hit
   StickSpinFatigue.cs           blade speed limit earned by spinning, client and server halves
   StickOnBodyCollisions.cs      stick-body collision rules
