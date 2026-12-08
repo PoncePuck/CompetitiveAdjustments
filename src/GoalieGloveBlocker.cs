@@ -5,22 +5,27 @@
 // where they hang: EnableGoalieBlocker and EnableGoalieGlove, each with its own
 // size and offset fields. Either can be on without the other.
 //
-//   Blocker  an upright board in front of the stick hand. It sits on the positioner's
-//            shaft target, the point the top of the stick is pulled toward, and
-//            faces the way the goalie faces. The stick itself is a separate
-//            rigidbody dragged to that point by a PID and lags behind, so the
-//            blocker is where the stick is being aimed, not where it has got to.
-//   Glove    a mitt on the other hand, the side the stick's blade rests on. It
-//            hangs beside the positioner's aim pivot (the "raycast origin" the game
-//            rotates by the stick aim input). With the stick at its starting aim the
-//            glove is at its configured spot beside the goalie; from there it swings
-//            with the aim, the same way and as far as the stick does.
+//   Blocker  a board on the stick hand, in front of the stick. Its centre follows the
+//            positioner's shaft target, the point the top of the stick is pulled
+//            toward, and it turns with the stick: its long side lies along the line
+//            from the blade target up to the shaft target, its face looks out the
+//            way the goalie faces. The stick itself is a separate rigidbody dragged
+//            to those targets by a PID and lags behind, so the blocker is where the
+//            stick is being aimed, not where it has got to.
+//   Glove    a mitt on the other hand, the side the stick's blade rests on, held out
+//            to that side of the goalie's own centre line like a hand. With the
+//            stick at its starting aim it is at its configured spot. From there it
+//            follows the stick's aim, a fraction of the way: it lifts when the stick
+//            is lifted and sweeps a little the way the stick sweeps. The sweep is
+//            capped, so it stays on its own side with the stick all the way across.
 //
-// Both are laid out in the goalie's own axes (right, up, forward), not the stick's.
-// The first version hung the blocker on the shaft target's axes and the glove on the
-// aim pivot's, and both were wrong in game: the shaft target is level whatever the
-// shaft does, which laid the board flat, and the aim pivot rests turned well round
-// toward the blade, which put a glove "beside the aim" out in front of the goalie.
+// What went wrong before, so it is not tried again. Laid out in the positioner's own
+// axes, the blocker lay flat (the shaft target stays level whatever the shaft does)
+// and the glove sat out in front (the aim pivot rests turned toward the blade).
+// Upright in the goalie's axes, the blocker ignored the stick's tilt and stood too
+// high. Rigidly following the aim pivot, the glove swung round to the front of the
+// goalie as soon as the stick left its starting aim, because the pivot is not on the
+// goalie's centre line but out in front of it, and a full swing is most of a turn.
 //
 // Three things this rests on.
 //
@@ -214,6 +219,7 @@ namespace DashFallMod
         {
             public Transform Anchor;      // glove only: sits on the aim pivot and turns with it, parent of Root
             public Transform Follow;      // what this is posed from: shaft target (blocker), aim pivot (glove)
+            public Transform Blade;       // blocker only: the blade target, the other end of the stick's line
             public GameObject Root;       // carries the collider
             public BoxCollider Collider;
             public Transform Visual;      // null on a headless server
@@ -236,8 +242,10 @@ namespace DashFallMod
             public int Version = -1;
 
             // Worked out in ApplyLayout, read every tick.
-            public Quaternion RestInverse = Quaternion.identity;   // undoes the aim pivot's starting rotation
-            public Vector3 BlockerOffset;                          // in the blocker's parent's units
+            public float GloveSide = -1f;     // -1 the goalie's left, +1 the right
+            public Vector2 RestAim;           // the stick's starting aim: x pitch, y yaw, degrees
+            public Vector3 BlockerOffset;     // metres, in the board's own axes, X already mirrored
+            public Quaternion BlockerRotation = Quaternion.identity;   // last good one, see PoseBlocker
 
             // Server only: the goalie's own stick, which must pass through both.
             public Stick Stick;
@@ -266,6 +274,8 @@ namespace DashFallMod
 
         // The aim the game resets a stick to, before handedness mirrors its yaw.
         private static readonly AccessTools.FieldRef<PlayerInput, Vector2> _initialAimRef = TryInitialAimRef();
+
+        private static readonly AccessTools.FieldRef<StickPositioner, GameObject> _bladeTargetRef = TryFieldRef<GameObject>("bladeTarget");
 
         private static AccessTools.FieldRef<PlayerInput, Vector2> TryInitialAimRef()
         {
@@ -402,7 +412,7 @@ namespace DashFallMod
 
             if (rig.Version != _version || rig.Handedness != sp.Handedness) ApplyLayout(rig, sp, s);
             PoseBlocker(rig);
-            PoseGloveAnchor(rig, s.GloveSwing);
+            PoseGlove(rig, s.GloveSwing);
 
             if (IsServer)
             {
@@ -522,6 +532,13 @@ namespace DashFallMod
                     parent = anchor.transform;
                 }
                 p.Follow = followObject.transform;
+                if (!isGlove)
+                {
+                    // The game hangs the shaft target on the blade target (see
+                    // StickPositioner.PrepareShaftTarget), so the parent is the fallback.
+                    GameObject bladeObject = _bladeTargetRef != null ? _bladeTargetRef(sp) : null;
+                    p.Blade = bladeObject != null ? bladeObject.transform : followObject.transform.parent;
+                }
 
                 var go = new GameObject(isGlove ? GloveName : BlockerName);
                 go.layer = layer;
@@ -650,8 +667,8 @@ namespace DashFallMod
         private static float Inv(float v) => Mathf.Abs(v) < 1e-4f ? 1f : 1f / v;
 
         /// <summary>
-        /// The aim pivot's rotation with the stick at its starting aim, and which side
-        /// of the goalie that aim points to (-1 left, +1 right).
+        /// The stick's starting aim (x pitch, y yaw, in degrees) and which side of the
+        /// goalie it points to (-1 left, +1 right).
         ///
         /// That side is the glove's. Seen in game: a stick whose aim rests to the left
         /// has its blade out to the left and its top hand, where the blocker goes, on
@@ -659,19 +676,19 @@ namespace DashFallMod
         /// the rest yaw the game itself uses rather than from a rule about what Left and
         /// Right mean, so it stays right if a game build flips that convention.
         /// </summary>
-        private static void ReadRest(StickPositioner sp, out Quaternion rest, out float side)
+        private static void ReadRest(StickPositioner sp, out Vector2 rest, out float side)
         {
             // Mirrors PlayerInput.GetInitialStickRaycastOriginAngle, which is private:
             // the prefab's angle, yaw negated for a left-handed player.
-            Vector2 angle = Vector2.zero;
+            rest = Vector2.zero;
             bool known = false;
             try
             {
                 PlayerInput input = sp.Player != null ? sp.Player.PlayerInput : null;
                 if (_initialAimRef != null && input != null)
                 {
-                    angle = _initialAimRef(input);
-                    if (sp.Handedness == PlayerHandedness.Left) angle.y = -angle.y;
+                    rest = _initialAimRef(input);
+                    if (sp.Handedness == PlayerHandedness.Left) rest.y = -rest.y;
                     known = true;
                 }
             }
@@ -685,8 +702,7 @@ namespace DashFallMod
                     "the stick started aimed straight ahead. It may sit on the wrong side; this game build needs a mod update.");
             }
 
-            rest = Quaternion.Euler(angle);
-            if (Mathf.Abs(angle.y) >= 1f) side = Mathf.Sign(angle.y);
+            if (Mathf.Abs(rest.y) >= 1f) side = Mathf.Sign(rest.y);
             else side = sp.Handedness == PlayerHandedness.Left ? -1f : 1f;
         }
 
@@ -695,22 +711,16 @@ namespace DashFallMod
             rig.Version = _version;
             rig.Handedness = sp.Handedness;
 
-            ReadRest(sp, out Quaternion rest, out float gloveSide);
-            rig.RestInverse = Quaternion.Inverse(rest);
+            ReadRest(sp, out rig.RestAim, out rig.GloveSide);
 
             PartObjects b = rig.Blocker;
             if (b != null && b.Root != null)
             {
                 Transform t = b.Root.transform;
-                Vector3 inv = InverseScale(t.parent);
-                t.localScale = inv;
-                // Upright and facing the way the goalie faces, whatever the stick does.
-                t.localRotation = Quaternion.identity;
+                t.localScale = InverseScale(t.parent);
                 // X is toward the stick hand's own side, away from the body, so one
-                // number serves both handednesses. Kept in the parent's units, because
-                // PoseBlocker adds it to a position measured in them.
-                rig.BlockerOffset = Vector3.Scale(
-                    new Vector3(-gloveSide * s.Blocker.Offset.x, s.Blocker.Offset.y, s.Blocker.Offset.z), inv);
+                // number serves both handednesses. Position and rotation are PoseBlocker's.
+                rig.BlockerOffset = new Vector3(-rig.GloveSide * s.Blocker.Offset.x, s.Blocker.Offset.y, s.Blocker.Offset.z);
                 b.Collider.center = Vector3.zero;
                 b.Collider.size = s.Blocker.Size;
                 if (b.Visual != null) b.Visual.localScale = s.Blocker.Size;
@@ -724,7 +734,9 @@ namespace DashFallMod
                 Transform t = g.Root.transform;
                 t.localScale = Vector3.one;
                 t.localRotation = Quaternion.identity;
-                t.localPosition = new Vector3(gloveSide * s.Glove.Offset.x, s.Glove.Offset.y, s.Glove.Offset.z);
+                // From the goalie's centre line, at the aim pivot's height: the anchor
+                // PoseGlove keeps there is what this is measured from.
+                t.localPosition = new Vector3(rig.GloveSide * s.Glove.Offset.x, s.Glove.Offset.y, s.Glove.Offset.z);
                 g.Collider.center = Vector3.zero;
                 g.Collider.size = s.Glove.Size;
                 // A unit sphere is one unit across, so this is the ellipsoid that just
@@ -733,10 +745,20 @@ namespace DashFallMod
             }
         }
 
+        // How far the board's face leans back from "straight ahead" toward "straight
+        // up". Not zero, so that a stick pointing dead ahead still has a face direction.
+        private const float BlockerFaceLift = 0.35f;
+
         /// <summary>
-        /// The blocker's centre is the shaft target, moved by the configured offset in
-        /// the goalie's axes. Only the position follows the target: its rotation is the
-        /// blade's heading over the ice, which says nothing about how a hand is held.
+        /// The blocker is held the way a hand on the stick would hold it.
+        ///
+        /// Its long side runs along the stick, taken as the line from the blade target up
+        /// to the shaft target: the two points the game pulls the stick's two handles to,
+        /// so the stick ends up along it. The shaft target's own rotation is no use for
+        /// this, it is the blade's heading over the ice and stays level. Its face looks
+        /// out the way the goalie faces, as near as it can while staying square to the
+        /// stick. Its centre is the shaft target plus the configured offset, measured in
+        /// the board's own axes: along the stick, and out in front of it.
         /// </summary>
         private static void PoseBlocker(Rig rig)
         {
@@ -744,27 +766,66 @@ namespace DashFallMod
             if (b == null || b.Root == null || b.Follow == null) return;
 
             Transform t = b.Root.transform;
-            Transform parent = t.parent;
-            if (parent == null) return;
-            t.localPosition = parent.InverseTransformPoint(b.Follow.position) + rig.BlockerOffset;
+            Transform frame = t.parent;
+            if (frame == null) return;
+
+            Vector3 hand = b.Follow.position;
+
+            // Up the stick, from the blade toward the knob.
+            Vector3 along = b.Blade != null ? hand - b.Blade.position : frame.up;
+            if (along.sqrMagnitude < 1e-6f) along = frame.up;
+            along.Normalize();
+
+            // The goalie's forward, with what lies along the stick taken out of it.
+            Vector3 want = frame.forward + frame.up * BlockerFaceLift;
+            Vector3 face = want - along * Vector3.Dot(want, along);
+            // The stick pointing straight down that line has no "front". Keep the last
+            // rotation rather than let the board spin on the spot.
+            if (face.sqrMagnitude > 0.01f)
+                rig.BlockerRotation = Quaternion.LookRotation(face.normalized, along);
+
+            t.rotation = rig.BlockerRotation;
+            t.position = hand + rig.BlockerRotation * rig.BlockerOffset;
         }
 
+        // The glove's sweep to either side of its configured spot, and its lift above
+        // and below it, never go past these, whatever GoalieGloveSwing is set to. The
+        // sweep cap is what keeps the glove on its own side: the stick's aim travels the
+        // best part of half a turn from one side to the other, and a glove that went
+        // all that way with it would end up on the blocker's side.
+        private const float GloveMaxSweep = 30f;
+        private const float GloveMaxLift = 40f;
+
         /// <summary>
-        /// The anchor sits on the aim pivot and turns by however far the pivot has
-        /// turned from the stick's starting aim. So at the starting aim the glove is at
-        /// its configured spot in the goalie's axes, and from there it goes round the
-        /// pivot with the stick: across when the stick is swept across, up when it is
-        /// raised. At a swing of 1 it turns exactly as far as the pivot does, which is
-        /// the glove rigidly attached to it. Below 1 it turns that fraction of the way.
+        /// The glove hangs on an arm from the goalie's centre line, at the aim pivot's
+        /// height, and the arm follows the stick's aim. Not round the aim pivot itself:
+        /// that sits out in front of the goalie, and a glove carried round it leaves its
+        /// side at once.
+        ///
+        /// With the stick at its starting aim the arm is not turned at all and the glove
+        /// is at its configured spot. Aim the stick across and the arm sweeps the same
+        /// way about the upright axis, by GoalieGloveSwing of the angle. Lift the stick
+        /// and the arm lifts, about the goalie's forward axis, by the same fraction.
         /// </summary>
-        private static void PoseGloveAnchor(Rig rig, float swing)
+        private static void PoseGlove(Rig rig, float swing)
         {
             PartObjects g = rig.Glove;
             if (g == null || g.Anchor == null || g.Follow == null) return;
 
-            Quaternion turned = g.Follow.localRotation * rig.RestInverse;
-            g.Anchor.localPosition = g.Follow.localPosition;
-            g.Anchor.localRotation = swing >= 1f ? turned : Quaternion.Slerp(Quaternion.identity, turned, swing);
+            // The game writes the pivot's rotation as Euler(pitch, yaw, 0), so these
+            // come back as it wrote them.
+            Vector3 aim = g.Follow.localEulerAngles;
+            float yaw = Mathf.DeltaAngle(rig.RestAim.y, aim.y);
+            float pitch = Mathf.DeltaAngle(rig.RestAim.x, aim.x);
+
+            float sweep = Mathf.Clamp(yaw * swing, -GloveMaxSweep, GloveMaxSweep);
+            // A lower pitch is a higher stick. A positive turn about forward carries the
+            // goalie's right up and the left down, so an arm out to the right lifts with
+            // a positive turn and an arm out to the left with a negative one.
+            float lift = Mathf.Clamp(-pitch * swing, -GloveMaxLift, GloveMaxLift) * rig.GloveSide;
+
+            g.Anchor.localPosition = new Vector3(0f, g.Follow.localPosition.y, 0f);
+            g.Anchor.localRotation = Quaternion.AngleAxis(sweep, Vector3.up) * Quaternion.AngleAxis(lift, Vector3.forward);
         }
 
         // ------------------------------------------------------------------ visuals

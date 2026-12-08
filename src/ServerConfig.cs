@@ -382,51 +382,56 @@ namespace CompetitiveAdjustments {
         public float GoaliePadScaleY = 1f;
         public float GoaliePadScaleZ = 1f;
 
-        // Goalie blocker: a solid upright board in front of the stick hand. Its
-        // centre follows the stick positioner's shaft target, the point the top of
-        // the stick is pulled toward, so it goes where the stick is aimed rather
-        // than where the stick has got to. It always faces the way the goalie
-        // faces. Its collider is set up from the goalie's own leg pads (layer, tag,
-        // physics material), so the puck and other sticks treat it as a pad.
-        // Sizes and offsets are metres in the GOALIE's axes, not the stick's.
-        // Size: X width, Y height, Z thickness front to back (keep this 0.1 or
-        // more, a thinner board lets a fast puck through between two physics
-        // steps). Offset from the shaft target: X outward, toward the stick hand's
-        // own side, so one number serves both handednesses; Y up; Z forward, which
-        // is what puts the board in front of the stick. Sizes are clamped to
-        // 0.02..1, offsets to -1.5..1.5. See GoalieGloveBlocker.cs.
-        // The default is the NHL's largest legal blocker, 8 by 15 inches (0.20 by
-        // 0.38 m), times 1.6: the game's goalie is built larger than life, and at
-        // true size the board read as a child's.
+        // Goalie blocker: a solid board on the stick hand, in front of the stick.
+        // Its centre follows the stick positioner's shaft target, the point the top
+        // of the stick is pulled toward, and it turns with the stick: its long side
+        // lies along the stick and its face looks out the way the goalie faces. Its
+        // collider is set up from the goalie's own leg pads (layer, tag, physics
+        // material), so the puck and other sticks treat it as a pad.
+        // Sizes and offsets are metres in the BOARD's own axes. Size: X width, Y
+        // length along the stick, Z thickness (keep this 0.1 or more, a thinner
+        // board lets a fast puck through between two physics steps). Offset from
+        // the shaft target: X outward, toward the stick hand's own side, so one
+        // number serves both handednesses; Y along the stick, positive toward the
+        // knob and negative down toward the blade, which is the way to lower it;
+        // Z out of the face, which is what puts the board in front of the stick.
+        // Sizes are clamped to 0.02..1, offsets to -1.5..1.5. See
+        // GoalieGloveBlocker.cs. The default is the NHL's largest legal blocker,
+        // 8 by 15 inches (0.20 by 0.38 m), times 1.4: the game's goalie is built
+        // larger than life and true size read as too small on it.
         public bool EnableGoalieBlocker = false;
-        public float GoalieBlockerSizeX = 0.32f;
-        public float GoalieBlockerSizeY = 0.60f;
-        public float GoalieBlockerSizeZ = 0.14f;
+        public float GoalieBlockerSizeX = 0.28f;
+        public float GoalieBlockerSizeY = 0.52f;
+        public float GoalieBlockerSizeZ = 0.12f;
         public float GoalieBlockerOffsetX = 0f;
-        public float GoalieBlockerOffsetY = 0.05f;
-        public float GoalieBlockerOffsetZ = 0.14f;
+        public float GoalieBlockerOffsetY = -0.10f;
+        public float GoalieBlockerOffsetZ = 0.10f;
 
         // Goalie glove: a solid mitt on the other hand, which is the side the
         // stick's blade rests on. Independent of the blocker: either can be on
-        // without the other. It hangs beside the stick positioner's aim pivot.
-        // With the stick at its starting aim the glove sits at the offset below,
-        // in the GOALIE's axes; from there it swings round the pivot with the aim.
-        // Size: X width, Y height, Z thickness front to back. Offset from the aim
-        // pivot: X outward, toward the glove's own side; Y up; Z forward.
-        // GoalieGloveSwing is how much of the aim's movement the glove follows:
-        // 1 is rigidly attached to the pivot, 0 leaves it at its offset whatever
-        // the stick does, and anything between swings it part of the way.
-        // The default is an NHL catching glove, 18 inches from heel to tip and
-        // about 9.5 across (0.46 by 0.24 m, inside the 45 inch perimeter limit),
-        // times the same 1.6 as the blocker.
+        // without the other. It is held out to that side of the goalie like a
+        // hand, and stays on that side wherever the stick goes.
+        // Sizes and offsets are metres in the GOALIE's axes. Size: X width, Y
+        // height, Z thickness front to back. Offset: where the glove sits with
+        // the stick at its starting aim. X outward from the goalie's centre line,
+        // toward the glove's own side; Y up from the height of the stick
+        // positioner's aim pivot; Z forward from the centre line.
+        // GoalieGloveSwing (0..1) is how much of the stick's aim the glove
+        // follows from there: it lifts when the stick is lifted and sweeps the
+        // way the stick sweeps, by this fraction of the angle. The sweep is
+        // capped at 30 degrees and the lift at 40 whatever this is set to, which
+        // is what keeps the glove on its side with the stick all the way across.
+        // 0 leaves it at its offset whatever the stick does.
+        // The default size is an NHL catching glove, 18 inches from heel to tip
+        // and about 9.5 across (0.46 by 0.24 m), times 1.2.
         public bool EnableGoalieGlove = false;
-        public float GoalieGloveSizeX = 0.38f;
-        public float GoalieGloveSizeY = 0.72f;
-        public float GoalieGloveSizeZ = 0.16f;
-        public float GoalieGloveOffsetX = 0.50f;
+        public float GoalieGloveSizeX = 0.30f;
+        public float GoalieGloveSizeY = 0.54f;
+        public float GoalieGloveSizeZ = 0.14f;
+        public float GoalieGloveOffsetX = 0.65f;
         public float GoalieGloveOffsetY = -0.05f;
-        public float GoalieGloveOffsetZ = 0.25f;
-        public float GoalieGloveSwing = 1f;
+        public float GoalieGloveOffsetZ = 0.30f;
+        public float GoalieGloveSwing = 0.5f;
 
         // --- Puck ---
         public float PuckMaxSpeed = 30f;
@@ -653,7 +658,7 @@ namespace CompetitiveAdjustments {
         // Single source of truth for the config schema version.  Bump this
         // whenever fields are added or removed so existing files are migrated
         // (merged onto the current defaults) on the next load.
-        public const int CURRENT_VERSION = 37;
+        public const int CURRENT_VERSION = 38;
         public int ConfigVersion = CURRENT_VERSION;
         // Top-level section enables.  Each gates a whole feature category so
         // a user who only wants one category can disable the others without
@@ -1175,8 +1180,7 @@ namespace CompetitiveAdjustments {
                 JsonUtility.FromJsonOverwrite(skatingJson, cfg.CompetitiveSkating);
 
             MigrateArenaScaleAxes(cfg, ParseConfigVersion(clean));
-            MigrateGoalieGloveBlockerAxes(cfg, ParseConfigVersion(clean));
-            MigrateGoalieGloveBlockerSizes(cfg, ParseConfigVersion(clean));
+            MigrateGoalieGloveBlocker(cfg, ParseConfigVersion(clean));
 
             // Admin credentials live in the on-disk file only.  ParseConfig is
             // the disk path, so it is the one place we DO read the Admin block.
@@ -1213,76 +1217,41 @@ namespace CompetitiveAdjustments {
         }
 
         /// <summary>
-        /// ConfigVersion 36 changed what the goalie blocker and glove sizes and offsets
-        /// are measured along: the goalie's own axes, where they had been the stick
-        /// positioner's. A size that was "0.12 through the board, 0.42 along the shaft"
-        /// would now read as a board 0.12 high and 0.42 thick, so numbers written under
-        /// the old meaning are put back to the defaults rather than carried over. There
-        /// is no way to convert them: the old axes moved with the stick. The two switches
-        /// and GoalieGloveSwing mean what they did and are left alone.
+        /// The goalie blocker and glove numbers changed meaning three times between
+        /// ConfigVersion 33 and 38: the axes sizes and offsets are measured along, what
+        /// the offsets are measured from, the default sizes, and what GoalieGloveSwing
+        /// does at 1. A config file writes every field out, so a file from any of those
+        /// versions holds numbers that would now be read as something else (an offset
+        /// "0.12 forward of the hand" as "0.12 out of the board's face", a swing of 1
+        /// as the glove going as far as its cap allows). None of them can be converted,
+        /// the old axes moved with the stick. They are put back to the defaults, and
+        /// the two switches, which have always meant the same, are left alone.
         /// </summary>
-        private static void MigrateGoalieGloveBlockerAxes(ServerConfig cfg, int storedVersion) {
+        private static void MigrateGoalieGloveBlocker(ServerConfig cfg, int storedVersion) {
             CompTweaksConfig c = cfg?.CompTweaks;
             if (c == null) return;
             // Before 33 the fields did not exist, so the file has none to put back.
-            if (storedVersion < 33 || storedVersion >= 36) return;
+            if (storedVersion < 33 || storedVersion >= 38) return;
 
             var d = new CompTweaksConfig();
             bool changed =
                 c.GoalieBlockerSizeX != d.GoalieBlockerSizeX || c.GoalieBlockerSizeY != d.GoalieBlockerSizeY || c.GoalieBlockerSizeZ != d.GoalieBlockerSizeZ ||
                 c.GoalieBlockerOffsetX != d.GoalieBlockerOffsetX || c.GoalieBlockerOffsetY != d.GoalieBlockerOffsetY || c.GoalieBlockerOffsetZ != d.GoalieBlockerOffsetZ ||
                 c.GoalieGloveSizeX != d.GoalieGloveSizeX || c.GoalieGloveSizeY != d.GoalieGloveSizeY || c.GoalieGloveSizeZ != d.GoalieGloveSizeZ ||
-                c.GoalieGloveOffsetX != d.GoalieGloveOffsetX || c.GoalieGloveOffsetY != d.GoalieGloveOffsetY || c.GoalieGloveOffsetZ != d.GoalieGloveOffsetZ;
+                c.GoalieGloveOffsetX != d.GoalieGloveOffsetX || c.GoalieGloveOffsetY != d.GoalieGloveOffsetY || c.GoalieGloveOffsetZ != d.GoalieGloveOffsetZ ||
+                c.GoalieGloveSwing != d.GoalieGloveSwing;
             if (!changed) return;
 
             c.GoalieBlockerSizeX = d.GoalieBlockerSizeX; c.GoalieBlockerSizeY = d.GoalieBlockerSizeY; c.GoalieBlockerSizeZ = d.GoalieBlockerSizeZ;
             c.GoalieBlockerOffsetX = d.GoalieBlockerOffsetX; c.GoalieBlockerOffsetY = d.GoalieBlockerOffsetY; c.GoalieBlockerOffsetZ = d.GoalieBlockerOffsetZ;
             c.GoalieGloveSizeX = d.GoalieGloveSizeX; c.GoalieGloveSizeY = d.GoalieGloveSizeY; c.GoalieGloveSizeZ = d.GoalieGloveSizeZ;
             c.GoalieGloveOffsetX = d.GoalieGloveOffsetX; c.GoalieGloveOffsetY = d.GoalieGloveOffsetY; c.GoalieGloveOffsetZ = d.GoalieGloveOffsetZ;
+            c.GoalieGloveSwing = d.GoalieGloveSwing;
 
-            Log($"Config v{storedVersion} -> v{ServerConfig.CURRENT_VERSION}: goalie blocker and glove sizes and offsets are now " +
-                "measured in the goalie's axes instead of the stick's, so they were reset to the new defaults. " +
-                "EnableGoalieBlocker, EnableGoalieGlove and GoalieGloveSwing were kept.");
+            Log($"Config v{storedVersion} -> v{ServerConfig.CURRENT_VERSION}: the goalie blocker and glove sizes, offsets and " +
+                "GoalieGloveSwing changed meaning, so they were reset to the new defaults. " +
+                "EnableGoalieBlocker and EnableGoalieGlove were kept.");
         }
-
-        /// <summary>
-        /// ConfigVersion 37 made the default goalie blocker and glove NHL sized for the
-        /// game's goalie. A config file writes every field out, so a file from version 36
-        /// holds the old defaults as plain numbers and would keep them for ever. The
-        /// blocker's numbers are moved to the new defaults only while all six are still
-        /// exactly the version 36 defaults, and the glove's likewise, so anything an
-        /// operator has tuned by hand is left as they set it.
-        /// </summary>
-        private static void MigrateGoalieGloveBlockerSizes(ServerConfig cfg, int storedVersion) {
-            CompTweaksConfig c = cfg?.CompTweaks;
-            if (c == null || storedVersion != 36) return;
-
-            var d = new CompTweaksConfig();
-            bool blocker = Same(c.GoalieBlockerSizeX, 0.24f) && Same(c.GoalieBlockerSizeY, 0.42f) && Same(c.GoalieBlockerSizeZ, 0.12f)
-                        && Same(c.GoalieBlockerOffsetX, 0f) && Same(c.GoalieBlockerOffsetY, 0.05f) && Same(c.GoalieBlockerOffsetZ, 0.12f);
-            bool glove = Same(c.GoalieGloveSizeX, 0.34f) && Same(c.GoalieGloveSizeY, 0.36f) && Same(c.GoalieGloveSizeZ, 0.14f)
-                      && Same(c.GoalieGloveOffsetX, 0.42f) && Same(c.GoalieGloveOffsetY, -0.10f) && Same(c.GoalieGloveOffsetZ, 0.25f);
-
-            if (blocker) {
-                c.GoalieBlockerSizeX = d.GoalieBlockerSizeX; c.GoalieBlockerSizeY = d.GoalieBlockerSizeY; c.GoalieBlockerSizeZ = d.GoalieBlockerSizeZ;
-                c.GoalieBlockerOffsetX = d.GoalieBlockerOffsetX; c.GoalieBlockerOffsetY = d.GoalieBlockerOffsetY; c.GoalieBlockerOffsetZ = d.GoalieBlockerOffsetZ;
-            }
-            if (glove) {
-                c.GoalieGloveSizeX = d.GoalieGloveSizeX; c.GoalieGloveSizeY = d.GoalieGloveSizeY; c.GoalieGloveSizeZ = d.GoalieGloveSizeZ;
-                c.GoalieGloveOffsetX = d.GoalieGloveOffsetX; c.GoalieGloveOffsetY = d.GoalieGloveOffsetY; c.GoalieGloveOffsetZ = d.GoalieGloveOffsetZ;
-            }
-
-            if (blocker || glove)
-                Log($"Config v36 -> v{ServerConfig.CURRENT_VERSION}: the goalie " +
-                    (blocker && glove ? "blocker and glove were" : blocker ? "blocker was" : "glove was") +
-                    " still at the old default size and moved to the new, larger default.");
-            if (!blocker || !glove)
-                Log($"Config v36 -> v{ServerConfig.CURRENT_VERSION}: the goalie " +
-                    (!blocker && !glove ? "blocker and glove have" : !blocker ? "blocker has" : "glove has") +
-                    " hand-set sizes or offsets, which were kept. The new defaults are larger; see the README.");
-        }
-
-        private static bool Same(float a, float b) => Mathf.Abs(a - b) < 1e-4f;
 
         // Overwrite ONLY the three sections and the three section enables from a
         // wire JSON payload (the SerializeForWire shape).  Used by both the
@@ -1394,10 +1363,9 @@ namespace CompetitiveAdjustments {
                 || !clean.Contains("\"FreeBladeIceClearance\"")
                 // v34: stick on goalie leg pads has its own switch.
                 || !clean.Contains("\"StickPadCollision\"")
-                // v35: goalie blocker and goalie glove, one switch each. v36 changed
-                // which axes their sizes and offsets are in and v37 their default
-                // sizes. Neither added a field, so both are caught by the version
-                // alone. See MigrateGoalieGloveBlockerAxes and ...Sizes.
+                // v35: goalie blocker and goalie glove, one switch each. v36 to v38
+                // changed what their numbers mean and added no field, so those are
+                // caught by the version alone. See MigrateGoalieGloveBlocker.
                 || !clean.Contains("\"EnableGoalieBlocker\"")
                 || !clean.Contains("\"EnableGoalieGlove\"");
         }
