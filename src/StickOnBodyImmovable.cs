@@ -178,6 +178,10 @@ namespace CompetitivePuckTweaks.src
                     }
                 }
             }
+            // The goalie glove and blocker hang on the stick positioner, not under a
+            // PlayerLegPad, so the scan above cannot find them. They are pads all the
+            // same: a stick on the glove is a stick on a pad, not on the goalie's body.
+            DashFallMod.GoalieGloveBlocker.AppendColliderIds(body, padIds);
 
             var info = new BodyInfo
             {
@@ -240,8 +244,11 @@ namespace CompetitivePuckTweaks.src
         /// reads per collider and nothing allocated. It used to read the body's whole
         /// hierarchy again every second, for every body. The hierarchy is now read on
         /// the first pass and then every ten seconds, as a safety net only: nothing in
-        /// the game or in this mod adds a collider to a body after it has spawned, and
-        /// the kept list already holds the switched-off ones (a skater's pads).
+        /// the game adds a collider to a body after it has spawned, and the kept list
+        /// already holds the switched-off ones (a skater's pads). The one thing in this
+        /// mod that does add colliders later, GoalieGloveBlocker, unregisters the body
+        /// when it does, so the list is read again on the next tick rather than in ten
+        /// seconds.
         ///
         /// Only done while a switch is on; with all three off a body is never flagged.
         /// </summary>

@@ -251,6 +251,8 @@ namespace CompetitiveAdjustments
                     required = Math.Max(required, SharedConstants.COMPETITIVE_SKATING_BUILD);
                 if (DashFallMod.GoaliePadScale.ServerActive)
                     required = Math.Max(required, SharedConstants.GOALIE_PAD_SCALE_BUILD);
+                if (DashFallMod.GoalieGloveBlocker.ServerActive)
+                    required = Math.Max(required, SharedConstants.GOALIE_GLOVE_BLOCKER_BUILD);
                 return required;
             }
         }

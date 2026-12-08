@@ -11,6 +11,8 @@ Built as a BepInEx-style plugin DLL loaded from `Puck/Plugins/CompetitiveAdjustm
 - Goalie dive, standing dash, dash extend (speed curve), twist while sliding, stances.
 - Goalie sliding reach reduction with configurable scale.
 - Goalie leg pad scale: `GoaliePadScale` (uniform) times `GoaliePadScaleX/Y/Z` (the pad model's local axes), server driven. The pad's underside stays at its vanilla height above the ice, so pads grow up and out instead of into it. Each final axis is clamped to 0.1..4.
+- Goalie blocker (`EnableGoalieBlocker`): a solid board on the stick hand, hung on the stick positioner's shaft target, so it goes where the stick is aimed. Server driven, off by default.
+- Goalie glove (`EnableGoalieGlove`): a solid mitt on the other hand, hung on the stick positioner's aim pivot, so it swings the same way as the stick. Server driven, off by default, and independent of the blocker. Both deflect the puck the way a leg pad does; there is no catching. See [Goalie blocker and glove](#goalie-blocker-and-glove).
 
 ### Stamina
 - Separate skater and goalie regeneration and drain curves.
@@ -33,7 +35,7 @@ Built as a BepInEx-style plugin DLL loaded from `Puck/Plugins/CompetitiveAdjustm
 - Stick spin fatigue: a speed limit on the blade, earned by spinning it.
 - Higher stick (activate angle plus max angle).
 - Slash: a stick hit near its knob cannot be moved by another stick; the effect ramps up linearly to vanilla at the middle of the stick (`SlashDisabled`, `SlashImmovableUntil`, `SlashVanillaFrom`, as fractions of stick length from the knob). Because scaling the contact does not always hold against a hard hit, a stick touched only by another stick on its immovable part is also put back after the physics step to where its own motion would have had it (`SlashPutBack`, on by default; a step in which the stick also touched the ice, the boards, the puck or a body is left alone).
-- Stick-body collision (`StickBodyCollision`). A stick can be stopped from pushing or turning what it hits on another player, with one switch each (all off by default): `StickImmovableSkaters` for a skater's body, `StickImmovableGoalies` for a goalie's body without the pads, `StickImmovableGoaliePads` for a goalie's leg pads.
+- Stick-body collision (`StickBodyCollision`). A stick can be stopped from pushing or turning what it hits on another player, with one switch each (all off by default): `StickImmovableSkaters` for a skater's body, `StickImmovableGoalies` for a goalie's body without the pads, `StickImmovableGoaliePads` for a goalie's leg pads, which includes the goalie blocker and glove when they are on.
 - Mid-stick collider, disable shaft/stick collision, alter stick positioner output, stick speed decay.
 - Client-side blade spin clamp (Free Blade Spin Lock) with configurable min/max.
 - `StickFollowsBodyTeleport` (CompTweaks, on by default, server only): a stick is moved with a body that teleports. B1231's `PlayerBody.Server_Teleport` moved the stick too, zeroed its velocity and reset its PID controllers. The beta has no teleport, so a body that is moved directly (another mod placing players on a faceoff dot after the respawn, for instance) leaves its stick behind, and the stick's controller drags it back across the rink at extreme speed. When a body moves more than 1.5 m or turns more than 60 degrees in one physics tick, its stick is moved by the same motion; a stick more than 5 m from its body is put back where the game spawns one. Both zero the stick's velocity and reset its controllers. With `Dashfall.EnableDebugLogs` on, each one is logged as `[StickTeleportFollow]`.
@@ -116,6 +118,7 @@ src/                            all source
   TwistMod.cs / SlideInfluenceMod.cs   twist while sliding, slide influence
   CompetitiveSkating.{Config,Input,Movement,BodyContacts,Separation}.cs   lateral skating and carve
   GoalieDashExtend.cs / Stances.cs     goalie dash extend, stances
+  GoalieGloveBlocker.cs         goalie blocker and glove, hung on the stick positioner
   BallModePatch.cs              puck physics flavour switch
   BoardColliderPatch.cs         soft boards / bounce
   Tweaks.PlayerBodyPatch.cs     custom torso mesh, clip brushes
@@ -229,6 +232,40 @@ Clients see it because the glass is redrawn from a deformed copy of its mesh ([A
 
 Look for the `End glass:` lines in `Logs\Puck.log`. They state which renderers were treated as glass, the glass height and ramp positions that were used, and whether the collider was built. If no glass is found the log lists what is under the level root instead. With the ramp on, `ArenaVisualMode` `batchroot` draws the arena through the `drawmesh` path, because a batch root can move vertices but not reshape them.
 
+#### Goalie blocker and glove
+
+Two separate `CompTweaks` features in one file ([GoalieGloveBlocker.cs](src/GoalieGloveBlocker.cs)). Each has its own switch and its own fields, and either can be on without the other. With both off nothing is built and the game is vanilla.
+
+Blocker, a board on the stick hand:
+
+- `EnableGoalieBlocker`. Off by default.
+- `GoalieBlockerSizeX/Y/Z`. Metres, default `0.24, 0.12, 0.42`. X is across the board, Y through it, Z along the stick shaft. Keep Y at 0.1 or more: a thinner board lets a fast puck through between two physics steps.
+- `GoalieBlockerOffsetX/Y/Z`. Metres from the shaft target along the same axes, default `0, 0.04, 0`.
+
+Glove, a mitt on the other hand:
+
+- `EnableGoalieGlove`. Off by default.
+- `GoalieGloveSizeX/Y/Z`. Metres, default `0.34, 0.36, 0.14`. X is sideways, Y up, Z along the aim.
+- `GoalieGloveOffsetX/Y/Z`. Metres from the aim pivot, default `0.42, -0.10, 0.25`. X is the distance toward the NON-stick side, so one number serves left and right handed goalies. A negative X puts the glove on the stick side.
+- `GoalieGloveSwing`. `0..1`, default `1`. How much of the aim rotation the glove follows. At `1` it is rigidly attached to the aim pivot and turns exactly as far as the stick aim does. At `0` it stays at a fixed spot beside the body. A rigidly attached glove ends up behind the goalie when the stick is swept across to the glove side; lowering this is the fix for that.
+
+Sizes are clamped to `0.02..1` and offsets to `-1.5..1.5`. The defaults are estimates and are meant to be tuned in game: every field applies to goalies already on the ice on `/reload` or an admin editor save.
+
+How they are linked to the stick. The game's `StickPositioner` rotates an aim pivot by the stick aim input and from it places a blade target and a shaft target, which the stick is then pulled toward. It does this on every peer, not only the server. The blocker is a child of the shaft target and the glove follows the aim pivot, so both move on every peer with no networking of their own, the same way leg pads do. The stick lags its targets, so the blocker is where the stick is being aimed, not exactly where the stick is.
+
+How they collide. Each is a box collider that joins the goalie's own rigidbody, and copies its layer, tag, physics material and contact flags from one of that goalie's leg pad colliders, so the puck and other players' sticks treat it as a pad. The goalie's own stick passes through both. The mitt is drawn as an ellipsoid inside its box; the puck hits the box. A swinging glove or blocker deflects the puck but adds no swing of its own to it, as with pads.
+
+How they look. Code-built shapes in the team colour, using the leg pads' own material. If first person hides the pads it hides these too.
+
+Limits:
+
+- Replays show neither. Stick aim is not recorded, so there is nothing to hang them on.
+- When the game fades a player's model (its `MeshGhoster`), these do not fade with it: that fade only covers what is drawn under the player mesh, and these hang on the stick positioner.
+- The extra colliders shift the goalie's centre of mass and inertia slightly. The server logs the before and after values once.
+- A client older than mod build 7 has no handler for the sync message and draws neither, so a server with either switch on asks such a client to update.
+
+The first time either is built, the server logs one `Goalie glove/blocker built from a leg pad on layer ...` line in `Logs\Puck.log`, naming the layer the pads are on and what it collides with. A warning follows it if the stick's aim ray cast can see that layer, which would make the stick aim at the goalie's own hands.
+
 ### Client config
 
 Per-user file owned by `DashFallMod.Client.DashFallConfigLoader`. The toggle UI writes back on every change.
@@ -249,11 +286,11 @@ Notable client-side options:
 
 The minimap is always rescaled to match the arena and has no toggle: the map normalises dots against `UIMinimap.Bounds`, which follows the arena scale, so a vanilla minimap on a resized rink simply puts the dots in the wrong place. It is a no-op on a vanilla rink and on a vanilla server.
 
-Puck scale, the goalie leg pad offset and the goalie leg pad scale are server state. They live in the client config as sync slots only, are not persisted, and have no settings rows.
+Puck scale, the goalie leg pad offset and the goalie leg pad scale are server state. They live in the client config as sync slots only, are not persisted, and have no settings rows. The goalie blocker and glove are server state too: a client holds what the server last sent in memory only, and has neither until the server sends it.
 
 ### Server to client sync
 
-When a client connects, `DashFall.ServerBridge` sends `PPKB/GoalTweaks` (arena and goal config) and `Tweaks.PluginCore` sends `CPT_sync_padscale` (goalie leg pad scale, three floats) followed by `CPT_sync_config` (physics plus companion-visible flags) via Netcode `CustomMessagingManager`. Receipt of `PPKB/GoalTweaks` flips `_hasSyncedTweaks=true` on the client. This is the single gate that authorises the client to apply server-side state. Clients without this gate stay fully vanilla.
+When a client connects, `DashFall.ServerBridge` sends `PPKB/GoalTweaks` (arena and goal config) and `Tweaks.PluginCore` sends `CPT_sync_padscale` (goalie leg pad scale, three floats) and `CPT_sync_gloveblocker` (goalie blocker and glove: two switches and thirteen floats) followed by `CPT_sync_config` (physics plus companion-visible flags) via Netcode `CustomMessagingManager`. Receipt of `PPKB/GoalTweaks` flips `_hasSyncedTweaks=true` on the client. This is the single gate that authorises the client to apply server-side state. Clients without this gate stay fully vanilla.
 
 ## Vanilla server safety
 
