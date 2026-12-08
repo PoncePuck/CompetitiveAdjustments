@@ -775,7 +775,7 @@ namespace DashFallMod
                 t.localRotation = Quaternion.identity;
                 // From the goalie's centre line, at the aim pivot's height: the anchor
                 // PoseGlove keeps there is what this is measured from. PoseGlove also
-                // writes the position, every tick, with the lift added.
+                // writes the position and rotation, every tick.
                 rig.GloveRest = new Vector3(rig.GloveSide * s.Glove.Offset.x, s.Glove.Offset.y, s.Glove.Offset.z);
                 t.localPosition = rig.GloveRest;
                 g.Collider.center = Vector3.zero;
@@ -861,7 +861,8 @@ namespace DashFallMod
         ///
         /// With the stick at its starting aim the glove is at its configured spot. Aim
         /// the stick across and the arm sweeps the same way about the upright axis, by
-        /// GoalieGloveSwing of the angle. Lift the stick and the glove rises straight
+        /// GoalieGloveSwing of the angle; the glove on the end of it does not turn, it
+        /// keeps facing the way the goalie faces. Lift the stick and the glove rises straight
         /// up, lower it and the glove drops straight down: the fraction of the way the
         /// aim has gone toward its limit is the fraction of GoalieGloveReachUp or
         /// GoalieGloveReachDown the glove has moved. A distance at the limit rather
@@ -892,6 +893,10 @@ namespace DashFallMod
             // still the goalie's up.
             Transform t = g.Root.transform;
             t.localPosition = rig.GloveRest + new Vector3(0f, lift, 0f);
+            // The arm's turn carries the glove sideways, and is then taken back out of
+            // the glove itself: its face stays square to the way the goalie faces
+            // wherever the stick has carried it, instead of angling in with the sweep.
+            t.localRotation = Quaternion.AngleAxis(-sweep, Vector3.up);
             KeepAboveIce(t, g.Collider);
         }
 
