@@ -1802,7 +1802,7 @@ namespace DashFallMod.Client
             // TextMuted, not OWP's TextDim. OWP draws this on a near-black card; ours sits on the
             // lifted CaptureBg, where TextDim falls to roughly 2.8:1 and stops being readable. Muted
             // puts it back to about 5.4:1, the same correction MakeHeaderColumn already makes.
-            var hint = DashFallTheme.MakeLabel("ESC to cancel", 11, DashFallTheme.TextMuted);
+            var hint = DashFallTheme.MakeLabel("Hold keys together for a combination  -  ESC to cancel", 11, DashFallTheme.TextMuted);
             hint.style.letterSpacing = 2;
             hint.style.unityTextAlign = new UITK.StyleEnum<TextAnchor>(TextAnchor.MiddleCenter);
             hint.style.marginTop = 22;
@@ -1929,29 +1929,8 @@ namespace DashFallMod.Client
             return true;
         }
 
-        private static string KeyChordToSpec(KeyChord kc)
-        {
-            var sb = new System.Text.StringBuilder();
-            if (kc.Ctrl) sb.Append("Ctrl+");
-            if (kc.Shift) sb.Append("Shift+");
-            if (kc.Alt) sb.Append("Alt+");
-            if (kc.Keys != null && kc.Keys.Length > 0)
-                sb.Append(string.Join("+", kc.Keys.Select(k => GetFriendlyKeyName(k))));
-            return sb.ToString();
-        }
-
-        private static string GetFriendlyKeyName(KeyCode k)
-        {
-            switch (k)
-            {
-                case KeyCode.Mouse0: return "LMB";
-                case KeyCode.Mouse1: return "RMB";
-                case KeyCode.Mouse2: return "MMB";
-                case KeyCode.Mouse3: return "MB4";
-                case KeyCode.Mouse4: return "MB5";
-                default: return k.ToString();
-            }
-        }
+        // The saved form of a chord, which is also what its chip shows: "C", "Ctrl+C", "MB4".
+        private static string KeyChordToSpec(KeyChord kc) => kc.ToString();
 
         private IEnumerator CaptureChordRoutine()
         {
@@ -1961,13 +1940,15 @@ namespace DashFallMod.Client
             var kb = UnityEngine.InputSystem.Keyboard.current;
             var mouse = UnityEngine.InputSystem.Mouse.current;
 
-            float startTimeout = Time.unscaledTime + 5f;
+            // How long the overlay waits for a first key before giving up, and how long it
+            // sits on keys that are held and not changing before taking them as they are.
+            const float WaitSeconds = 5f;
+
+            float deadline = Time.unscaledTime + WaitSeconds;
             bool started = false;
-            float windowEnd = 2f;
 
             KeyChord best = default;
-            int bestWeight = -1;
-            float lastBestAt = 0f;
+            int bestWeight = 0;
 
             bool HasAnyInputDown() =>
                 (kb != null && kb.anyKey.isPressed) ||
@@ -1983,7 +1964,16 @@ namespace DashFallMod.Client
                 return w;
             }
 
-            while (_isCapturing && Time.unscaledTime < startTimeout)
+            void Commit()
+            {
+                _onChordCaptured?.Invoke(KeyChordToSpec(best));
+                _isCapturing = false;
+                if (_captureOverlay != null) _captureOverlay.style.display = UITK.DisplayStyle.None;
+                HidePanelDuringCapture(false);
+                ClearCaptureButtonLook();
+            }
+
+            while (_isCapturing)
             {
                 if (kb?.escapeKey?.wasPressedThisFrame ?? false)
                 {
@@ -2001,40 +1991,63 @@ namespace DashFallMod.Client
                         (mouse?.backButton?.wasPressedThisFrame ?? false))
                     {
                         started = true;
-                        windowEnd = Time.unscaledTime + 1.0f;
-                        if (_captureLabel != null) _captureLabel.text = "Release keys to confirm...";
+                        deadline = Time.unscaledTime + WaitSeconds;
+                    }
+                    else if (Time.unscaledTime >= deadline)
+                    {
+                        break;
                     }
                 }
-                else
+
+                if (started)
                 {
+                    // The bind is the most keys that were down together. It grows for as long
+                    // as keys are added and is taken when the first of them is let go.
+                    //
+                    // That release is the ONLY thing that ends a combination. This used to
+                    // also commit 0.15 s after the last key was added, which is less time than
+                    // it takes to reach from Ctrl to C: the overlay had already saved "Ctrl"
+                    // on its own, and a combination could only be bound by hitting every key
+                    // of it at once.
                     var kc = SnapshotChord();
-                    bool any = (kc.Keys?.Length ?? 0) > 0 || kc.Ctrl || kc.Shift || kc.Alt;
-                    if (any)
+                    int w = Weight(kc);
+                    if (w > bestWeight)
                     {
-                        int w = Weight(kc);
-                        if (w > bestWeight)
-                        {
-                            best = kc; bestWeight = w; lastBestAt = Time.unscaledTime;
-                            if (_captureLabel != null) _captureLabel.text = KeyChordToSpec(kc) + " - Release to confirm";
-                        }
+                        best = kc; bestWeight = w;
+                        deadline = Time.unscaledTime + WaitSeconds;
+                        if (_captureLabel != null) _captureLabel.text = KeyChordToSpec(kc) + " - Release to confirm";
                     }
 
-                    bool allReleased = !HasAnyInputDown();
-                    if (bestWeight >= 0 && (allReleased || Time.unscaledTime >= windowEnd || Time.unscaledTime - lastBestAt > 0.15f))
+                    if (bestWeight > 0)
                     {
-                        _onChordCaptured?.Invoke(KeyChordToSpec(best));
-                        _isCapturing = false;
-                        if (_captureOverlay != null) _captureOverlay.style.display = UITK.DisplayStyle.None;
-                        HidePanelDuringCapture(false);
-                        ClearCaptureButtonLook();
-                        yield break;
+                        if (w < bestWeight || Time.unscaledTime >= deadline)
+                        {
+                            Commit();
+                            yield break;
+                        }
+                    }
+                    else if (!HasAnyInputDown())
+                    {
+                        // Something was pressed and let go and none of it can be bound (F4, Enter,
+                        // a media key). Say so and keep listening; this used to sit silent until
+                        // the timeout closed the overlay, which looked like the bind had failed.
+                        started = false;
+                        deadline = Time.unscaledTime + WaitSeconds;
+                        if (_captureLabel != null) _captureLabel.text = "That key cannot be bound. Press another key or combination.";
+                    }
+                    else if (Time.unscaledTime >= deadline)
+                    {
+                        break;
                     }
                 }
 
                 yield return null;
             }
 
-            CancelChordCapture();
+            // Reached by running out of time, or by the capture being cancelled from outside
+            // (the panel closing under it). The second has already cleaned up, and cancelling
+            // again would unlock the cursor after the panel that wanted it has gone.
+            if (_isCapturing) CancelChordCapture();
         }
     }
 }

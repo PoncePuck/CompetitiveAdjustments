@@ -43,7 +43,7 @@ namespace CompetitiveSkatingMod
         private static bool Held(List<KeyChord> chords)
         {
             for (int i = 0; i < chords.Count; i++)
-                if (DashFallClientRunner.ChordStillHeld(chords[i])) return true;
+                if (DashFallClientRunner.SkaterChordActive(chords[i])) return true;
             return false;
         }
 
