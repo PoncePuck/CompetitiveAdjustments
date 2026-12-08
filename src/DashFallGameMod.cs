@@ -65,11 +65,10 @@ public sealed class DashFallGameMod
             if (isHeadless || isServerRuntime)
                 DashFallMod.Net.WrapSyncEncode.Install();
             
-            // b1117 renamed the spawn broadcast to Event_Everyone_OnPlayerBodySpawned,
-            // and role changes are now delivered through the combined
-            // Event_Everyone_OnPlayerGameStateChanged (phase/team/role) event.
-            EventManager.AddEventListener("Event_Everyone_OnPlayerBodySpawned", OnBodySpawned);
-            EventManager.AddEventListener("Event_Everyone_OnPlayerGameStateChanged", OnRoleChanged);
+            // Role changes are delivered through the combined PlayerGameStateChanged
+            // (phase/team/role) event.
+            EventManager.Subscribe<PlayerBodySpawned>(OnBodySpawned);
+            EventManager.Subscribe<PlayerGameStateChanged>(OnRoleChanged);
 
             // Arena state belongs to the LEVEL, not to the players standing on it. This
             // used to come online only when the first PlayerBodyV2 spawned, which left a
@@ -114,8 +113,8 @@ public sealed class DashFallGameMod
         ServerBridge.Unhook();
         _harmony?.UnpatchSelf();
 
-        EventManager.RemoveEventListener("Event_Everyone_OnPlayerBodySpawned", OnBodySpawned);
-        EventManager.RemoveEventListener("Event_Everyone_OnPlayerGameStateChanged", OnRoleChanged);
+        EventManager.Unsubscribe<PlayerBodySpawned>(OnBodySpawned);
+        EventManager.Unsubscribe<PlayerGameStateChanged>(OnRoleChanged);
 
         // Tear down CMM handlers our subsystems registered via the per-frame
         // EnsureCMMRegistered polls. Without this, a plugin disable/re-enable
@@ -152,9 +151,9 @@ public sealed class DashFallGameMod
         return true;
     }
     
-    private void OnBodySpawned(Dictionary<string, object> msg)
+    private void OnBodySpawned(PlayerBodySpawned msg)
     {
-        var body = msg?["playerBody"] as PlayerBodyV2;
+        PlayerBodyV2 body = msg.PlayerBody;
         if (body != null) DashMod.EnableDash(body);
         LogSpawnPose(body);
     }
@@ -297,18 +296,14 @@ public sealed class DashFallGameMod
         }
     }
 
-    private void OnRoleChanged(Dictionary<string, object> msg)
+    private void OnRoleChanged(PlayerGameStateChanged msg)
     {
-        if (msg == null) return;
-        var player = msg["player"] as Player;
+        Player player = msg.Player;
         if (player?.PlayerBody == null) return;
 
-        // Event_Everyone_OnPlayerGameStateChanged fires on any game-state change
-        // (phase / team / role). Preserve the old Event_OnPlayerRoleChanged
-        // semantics by acting only when the role actually changed.
-        if (msg.TryGetValue("oldGameState", out var oldObj) && msg.TryGetValue("newGameState", out var newObj)
-            && oldObj is PlayerGameState oldState && newObj is PlayerGameState newState
-            && oldState.Role == newState.Role)
+        // PlayerGameStateChanged fires on any game-state change (phase / team / role).
+        // Act only when the role actually changed.
+        if (msg.OldGameState.Role == msg.NewGameState.Role)
             return;
 
         DashMod.EnableDash(player.PlayerBody);
@@ -371,8 +366,7 @@ public sealed class DashFallGameMod
         // The game's own lookup, over its list of non-replay players. This was a scan of
         // every PlayerInput in the scene, replay players' included, on the server, for
         // every key a client pressed.
-        var pm = PlayerManager.Instance;
-        return pm != null ? pm.GetPlayerByClientId(clientId) : null;
+        return PlayerRegistry.GetPlayerByClientId(clientId);
     }
 }
 // ServerBridge is now in DashFall.ServerBridge.cs

@@ -175,6 +175,13 @@ namespace CompetitiveAdjustments {
         public bool SlashDisabled = false;
         public float SlashImmovableUntil = 0.35f;
         public float SlashVanillaFrom = 0.7f;
+        // Second line of defence for the immovable part. Scaling the contact does not
+        // always hold (a hard hit can still move the stick), so after each physics step
+        // a stick that was touched only by another stick on its immovable part is put
+        // back where its own motion would have had it. A step in which it also touched
+        // the ice, the boards, the puck or a body is left alone. False leaves the
+        // contact rule on its own, as before. Only read while SlashDisabled is true.
+        public bool SlashPutBack = true;
 
         // --- Stick Body Collision ---
         public bool StickBodyCollision = false;
@@ -264,6 +271,63 @@ namespace CompetitiveAdjustments {
         public float GoalieJumpStaminaDrain = 0.125f;
         public float GoalieTwistStaminaDrain = 0.125f;
         public float GoalieDashStaminaDrain = 0.25f;
+        // Up to B1231 the game rounded stamina down to the 1/255 step it replicates as
+        // whenever that step changed, so every drain cost a whole number of steps, rounded
+        // up. The beta keeps full precision, which makes sprint last about 10% longer at
+        // the stock rate and small continuous drains far longer. True puts the B1231
+        // arithmetic back, which is what every stamina value in this file was tuned on;
+        // false is the beta's own. Read whether or not EnableCompTweaks is on.
+        public bool LegacyStaminaRounding = false;
+        // Only read while LegacyStaminaRounding is true. The B1231 rounding also slowed
+        // recovery: a gain that crosses a step loses what it had above it, 2% at the stock
+        // rate and a quarter or more at some StaminaRegenerationRate / FixedDeltaTime
+        // pairs. True keeps that (B1231 exactly). False rounds drains only, so recovery
+        // runs at the exact configured rate.
+        public bool LegacyStaminaRecoveryRounding = false;
+
+        // Diagnostic only, changes nothing in play. True makes the server log, per player,
+        // every slide (crouch) input change, every tilt past the upright threshold, every
+        // slip with what called it, and how long balance took to recover. For chasing a
+        // crouch that is slow to stand back up. See CrouchTrace.cs.
+        public bool DebugCrouchTrace = false;
+        // Diagnostic only, changes nothing in play. True makes the server log the
+        // regeneration rate each body is given (and the one it then really holds), and for
+        // every stretch of recovery of a second or more how much stamina came back, in how
+        // long, against what the rate should have added. For chasing a
+        // StaminaRegenerationRate that seems to do nothing. See StaminaTrace.cs.
+        public bool DebugStaminaTrace = false;
+        // Diagnostic only, changes nothing in play. True makes the server log, each time a
+        // player stops sprinting, the values the game moves that body on and then every
+        // half second for four seconds the speed, and how much of its change the game's
+        // own drag and acceleration account for. For chasing a skater that loses too much
+        // speed after a sprint. See SpeedTrace.cs.
+        public bool DebugSpeedTrace = false;
+        // Diagnostic only, changes nothing in play. True makes the server log, while
+        // SlashDisabled is on, how each stick was measured (once), and every five
+        // seconds for a stick that was struck on its immovable part: in how many physics
+        // steps it held, in how many it was moved anyway and by how much, and what the
+        // put-back did about it. For chasing a stick that can still be slashed where it
+        // should not move. See Slash.cs.
+        public bool DebugSlashTrace = false;
+
+        // B1231's PlayerBody.Server_Teleport took the stick along with the body (same
+        // place, velocity zeroed, PID controllers reset). The beta has no teleport, so a
+        // body that is moved directly (another mod placing players on a faceoff dot after
+        // the respawn, for one) leaves its stick behind, and the stick's controller then
+        // drags it across the rink at hundreds of metres per second. True: a stick is
+        // moved with a body that teleports. Server only. See src/StickTeleportFollow.cs.
+        public bool StickFollowsBodyTeleport = true;
+
+        // When one server frame takes too long (the frame that respawns everyone for a
+        // faceoff, for one), Unity skips the simulated time over its per-frame cap, and
+        // the time stamped on object updates falls that far behind real time for good.
+        // Clients then run ahead of their newest data and draw every moving object, the
+        // sticks above all, coasting past where it is, for 25 times as long as the time
+        // skipped. True: the skipped time is put back on the stamp, so clients are in
+        // step again on the first update after the stall. Nothing in the simulation
+        // changes. Silent unless Dashfall.EnableDebugLogs is on, which logs each
+        // correction as [SyncClock]. Server only. See src/SyncClockGuard.cs.
+        public bool SyncClockCatchUp = true;
 
         // --- Player Body ---
         public float SlideTurnMultiplier = 2f;
@@ -520,7 +584,7 @@ namespace CompetitiveAdjustments {
         // Single source of truth for the config schema version.  Bump this
         // whenever fields are added or removed so existing files are migrated
         // (merged onto the current defaults) on the next load.
-        public const int CURRENT_VERSION = 25;
+        public const int CURRENT_VERSION = 32;
         public int ConfigVersion = CURRENT_VERSION;
         // Top-level section enables.  Each gates a whole feature category so
         // a user who only wants one category can disable the others without
@@ -1165,7 +1229,23 @@ namespace CompetitiveAdjustments {
                 // v22: end-zone glass ramp.
                 || !clean.Contains("\"EndGlassExtraHeight\"")
                 // v25: sticks cannot move bodies.
-                || !clean.Contains("\"StickImmovableGoaliePads\"");
+                || !clean.Contains("\"StickImmovableGoaliePads\"")
+                // v26: legacy stamina rounding (B1551).
+                || !clean.Contains("\"LegacyStaminaRounding\"")
+                // v27: recovery half of the legacy stamina rounding, crouch trace.
+                || !clean.Contains("\"LegacyStaminaRecoveryRounding\"")
+                || !clean.Contains("\"DebugCrouchTrace\"")
+                // v28: a stick follows a teleported body.
+                || !clean.Contains("\"StickFollowsBodyTeleport\"")
+                // v29: the object sync clock catches up after a server stall.
+                || !clean.Contains("\"SyncClockCatchUp\"")
+                // v30: stamina trace.
+                || !clean.Contains("\"DebugStaminaTrace\"")
+                // v31: speed trace.
+                || !clean.Contains("\"DebugSpeedTrace\"")
+                // v32: slash put-back and its trace.
+                || !clean.Contains("\"SlashPutBack\"")
+                || !clean.Contains("\"DebugSlashTrace\"");
         }
 
         // Read the integer ConfigVersion, or -1 if absent/unparseable.  Parsing

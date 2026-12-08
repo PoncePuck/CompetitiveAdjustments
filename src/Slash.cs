@@ -15,6 +15,25 @@
 // concerned, so the hit cannot translate or rotate it, while its owner still moves it
 // freely. Each stick in a contact gets its own factor from where IT was touched.
 //
+// That rule is not enough on its own. StickOnBodyImmovable found it for bodies on
+// B1231 (a body whose every stick contact was zeroed was still turned), and on the beta
+// a stick struck on its immovable part is still moved. So there is the same second line
+// of defence here, which does not care how the hit got through (SlashPutBack, on by
+// default). Right before each physics step every stick's motion is predicted from its
+// own forces alone, as if nothing touched it. After the step, if the only thing that
+// touched a stick was another stick on its immovable part and the stick is not where
+// the prediction put it, it is put back. The prediction is checked on every step in
+// which nothing touched the stick at all and is only acted on while it keeps matching,
+// so a wrong prediction never moves a stick. A step in which the stick also touched
+// something that is allowed to move it (the ice, the boards, the puck, a body, another
+// stick on its movable part) is left alone.
+//
+// Sticks are recognised by rigidbody, not by collider, so a collider added to a stick
+// after it was registered is covered as well, and the contact flag on a stick's
+// colliders is checked again once a second.
+//
+// DebugSlashTrace (CompTweaks) logs what is found, see Describe and LogSummary.
+//
 // Server only: stick physics is simulated on the server and replicated, so there is
 // nothing for a client to do and nothing to sync.
 //
@@ -23,6 +42,8 @@
 
 using System;
 using System.Collections.Generic;
+using System.Text;
+using System.Threading;
 using HarmonyLib;
 using Unity.Collections;
 using Unity.Netcode;
@@ -32,11 +53,17 @@ namespace CompetitivePuckTweaks.src
 {
     public static class Slash
     {
-        /// <summary>Where one stick is this tick, reduced to what the contact callback needs.</summary>
+        /// <summary>One stick: where it is this tick, what touched it this step, where it should end the step.</summary>
         private sealed class StickInfo
         {
             public Stick Stick;
-            public int[] ColliderIds;
+            public Rigidbody Body;
+            public EntityId BodyId;
+
+            // The stick's solid colliders as of the last hierarchy read.
+            public Collider[] Colliders;
+            public float NextFlagTime;
+            public float NextRescanTime;
 
             // Fixed at registration, in the stick's own space.
             public Vector3 KnobLocal;
@@ -47,30 +74,90 @@ namespace CompetitivePuckTweaks.src
             public Vector3 Axis;          // knob -> blade tip
             public float AxisSqrLength;
             public bool HasPose;
+
+            // What touched the stick during the current physics step, counted by the
+            // contact callback and read once the step is over.
+            public int StepImmovable;   // another stick, on this stick's immovable part
+            public int StepCcd;         // ... of which reported by the engine's sweep (CCD) pass
+            public int StepSoft;        // another stick, where this stick may be moved
+            public int StepWorld;       // ice, boards, glass, a goal frame
+            public int StepPuck;
+            public int StepMoving;      // a body, or anything else with a rigidbody
+
+            // Where the stick ends the current step if nothing touches it.
+            public bool Predicted;
+            public Vector3 PredLinear, PredAngular, PredPosition;
+            public Quaternion PredRotation;
+            public int MatchingSteps;
+
+            // DebugSlashTrace only.
+            public bool Described;
+            public float TraceNextLog;
+            public int TrHitSteps, TrCcdSteps, TrHeld, TrMoved, TrPutBack, TrUntrusted, TrSwitchedOff;
+            public int TrMixed, TrMixedSoft, TrMixedWorld, TrMixedPuck, TrMixedMoving;
+            public float TrWorstLinear, TrWorstAngular;
+            public int TrFree, TrFreeMatched;
+            public float TrFreeWorstLinear, TrFreeWorstAngular, TrFreeWorstPosition, TrFreeWorstRotation;
         }
 
-        // The contact callback is handed collider IDs and may not run on the main thread,
-        // so it never touches a Unity object: everything it reads is in these two maps,
-        // written from FixedUpdate before the simulation step that raises the callback.
-        private static readonly Dictionary<int, StickInfo> _byCollider = new Dictionary<int, StickInfo>();
-        private static readonly Dictionary<int, StickInfo> _byStick = new Dictionary<int, StickInfo>();
+        // How far a stick may end a step from its prediction and still count as
+        // matching. A hit that gets through is far outside these.
+        private const float LinearTolerance = 0.02f;    // m/s
+        private const float AngularTolerance = 0.05f;   // rad/s
+        private const float PositionTolerance = 0.002f; // m
+        private const float RotationTolerance = 0.3f;   // degrees
+
+        // Untouched steps in a row the prediction has to match before it is acted on.
+        private const int TrustAfterSteps = 10;
+
+        // The engine offers a pair as soon as the two shapes are within its contact
+        // margin, before they touch. Only a contact this close counts as "touched it
+        // this step". Contacts further apart still get their mass scales.
+        private const float TouchingSeparation = 0.005f; // m
+
+        // How often a stick's known colliders are checked for the contact flag, and how
+        // often its hierarchy is read again for colliders that were not there before.
+        private const float FlagInterval = 1f;
+        private const float RescanInterval = 10f;
+
+        // How often the trace may write its summary for one stick.
+        private const float TraceInterval = 5f;
+
+        // The contact callback is handed entity IDs and may not run on the main thread,
+        // so it never touches a Unity object: everything it reads is in these maps,
+        // written from spawn hooks and FixedUpdate, never during a simulation step.
+        // _byBody is keyed by the stick's RIGIDBODY, _byStick by the Stick component.
+        private static readonly Dictionary<EntityId, StickInfo> _byBody = new Dictionary<EntityId, StickInfo>();
+        private static readonly Dictionary<EntityId, StickInfo> _byStick = new Dictionary<EntityId, StickInfo>();
 
         // Copied out of the config each tick for the same reason.
         private static volatile bool _active;
+        private static volatile bool _putBack;
+        private static volatile bool _trace;
         private static float _immovableUntil;
         private static float _vanillaFrom;
 
         private static bool _subscribed;
+        private static bool _anyPredicted;
 
         // A stick Register could not take: when Snapshot may try it again, and whether
         // the reason has been logged. Without these a stick that cannot be measured was
         // re-registered (a GetComponentsInChildren and an error line) on every physics
         // tick for as long as it lived.
-        private static readonly Dictionary<int, float> _retryRegisterAt = new Dictionary<int, float>();
-        private static readonly HashSet<int> _loggedUnmeasurable = new HashSet<int>();
+        private static readonly Dictionary<EntityId, float> _retryRegisterAt = new Dictionary<EntityId, float>();
+        private static readonly HashSet<EntityId> _loggedUnmeasurable = new HashSet<EntityId>();
         private const float RegisterRetrySeconds = 1f;
 
         private static bool IsServer => NetworkManager.Singleton != null && NetworkManager.Singleton.IsServer;
+
+        private static bool TraceEnabled
+        {
+            get
+            {
+                var config = CompetitiveAdjustments.ConfigManager.Config;
+                return config != null && config.CompTweaks != null && config.CompTweaks.DebugSlashTrace;
+            }
+        }
 
         /// <summary>
         /// How much of a hit gets through at a point along the stick: 0 at the knob end,
@@ -88,22 +175,28 @@ namespace CompetitivePuckTweaks.src
 
         // ── registration ────────────────────────────────────────────────────
 
-        internal static void Register(Stick stick)
+        private static List<Collider> Collect(Stick stick)
         {
-            if (stick == null || stick.Rigidbody == null || !IsServer) return;
-            Unregister(stick);
-
             var colliders = new List<Collider>();
             foreach (var c in stick.GetComponentsInChildren<Collider>(true))
             {
                 if (c == null || c.isTrigger || c.attachedRigidbody != stick.Rigidbody) continue;
                 colliders.Add(c);
             }
+            return colliders;
+        }
+
+        internal static void Register(Stick stick)
+        {
+            if (stick == null || stick.Rigidbody == null || !IsServer) return;
+            Unregister(stick);
+
+            List<Collider> colliders = Collect(stick);
             if (colliders.Count == 0) return;
 
             if (!TryMeasure(stick, colliders, out Vector3 knobLocal, out Vector3 tipLocal))
             {
-                if (_loggedUnmeasurable.Add(stick.GetInstanceID()))
+                if (_loggedUnmeasurable.Add(stick.GetEntityId()))
                     PluginCore.LogError("Slash: could not measure a stick, so slash does not apply to it.");
                 return;
             }
@@ -111,18 +204,19 @@ namespace CompetitivePuckTweaks.src
             var info = new StickInfo
             {
                 Stick = stick,
+                Body = stick.Rigidbody,
+                BodyId = stick.Rigidbody.GetEntityId(),
+                Colliders = colliders.ToArray(),
+                NextFlagTime = Time.fixedTime + FlagInterval,
+                NextRescanTime = Time.fixedTime + RescanInterval,
                 KnobLocal = knobLocal,
                 TipLocal = tipLocal,
-                ColliderIds = new int[colliders.Count],
             };
-            for (int i = 0; i < colliders.Count; i++)
-            {
-                // Without this flag PhysX never offers the pair for modification.
-                colliders[i].hasModifiableContacts = true;
-                info.ColliderIds[i] = colliders[i].GetInstanceID();
-                _byCollider[info.ColliderIds[i]] = info;
-            }
-            _byStick[stick.GetInstanceID()] = info;
+            // Without this flag PhysX never offers the pair for modification.
+            foreach (Collider c in colliders) c.hasModifiableContacts = true;
+
+            _byBody[info.BodyId] = info;
+            _byStick[stick.GetEntityId()] = info;
 
             Subscribe();
         }
@@ -132,20 +226,60 @@ namespace CompetitivePuckTweaks.src
         {
             if (stick == null) return;
             Unregister(stick);
-            _retryRegisterAt.Remove(stick.GetInstanceID());
-            _loggedUnmeasurable.Remove(stick.GetInstanceID());
+            _retryRegisterAt.Remove(stick.GetEntityId());
+            _loggedUnmeasurable.Remove(stick.GetEntityId());
         }
 
         internal static void Unregister(Stick stick)
         {
             if (stick == null) return;
-            if (!_byStick.TryGetValue(stick.GetInstanceID(), out var info)) return;
+            if (!_byStick.TryGetValue(stick.GetEntityId(), out var info)) return;
 
-            _byStick.Remove(stick.GetInstanceID());
-            foreach (int id in info.ColliderIds)
+            _byStick.Remove(stick.GetEntityId());
+            if (_byBody.TryGetValue(info.BodyId, out var owner) && owner == info) _byBody.Remove(info.BodyId);
+        }
+
+        /// <summary>
+        /// Keeps every solid collider of the stick routed through the contact callback.
+        /// The after-step check relies on seeing ALL of a stick's contacts (a board it did
+        /// not see would be undone along with the slash), so the flag is checked once a
+        /// second on the colliders already known, and the hierarchy is read again every
+        /// ten seconds for any that were added since. A changed set is measured again.
+        /// Returns the stick's current record, or null if it could not be registered again.
+        /// </summary>
+        private static StickInfo CheckColliders(Stick stick, StickInfo info)
+        {
+            float now = Time.fixedTime;
+            info.NextFlagTime = now + FlagInterval;
+
+            if (now >= info.NextRescanTime)
             {
-                if (_byCollider.TryGetValue(id, out var owner) && owner == info) _byCollider.Remove(id);
+                info.NextRescanTime = now + RescanInterval;
+                List<Collider> current = Collect(stick);
+                bool same = current.Count == info.Colliders.Length;
+                for (int i = 0; same && i < current.Count; i++)
+                    same = Array.IndexOf(info.Colliders, current[i]) >= 0;
+                if (!same)
+                {
+                    if (_trace)
+                        Debug.Log($"[COMPADJUST][SlashTrace] t={Time.time:F2} {Who(stick)}: the stick's colliders changed " +
+                                  $"({info.Colliders.Length} before, {current.Count} now), measuring it again.");
+                    Register(stick);
+                    return _byStick.TryGetValue(stick.GetEntityId(), out var again) ? again : null;
+                }
             }
+
+            Collider[] known = info.Colliders;
+            for (int i = 0; i < known.Length; i++)
+            {
+                Collider c = known[i];
+                if (c == null || c.isTrigger || c.hasModifiableContacts) continue;
+                c.hasModifiableContacts = true;
+                if (_trace)
+                    Debug.Log($"[COMPADJUST][SlashTrace] t={Time.time:F2} {Who(stick)}: collider '{c.name}' had lost its " +
+                              "contact flag (its hits were not going through slash), set again.");
+            }
+            return info;
         }
 
         /// <summary>
@@ -227,11 +361,13 @@ namespace CompetitivePuckTweaks.src
                 float immovableUntil = Mathf.Clamp01(cfg.SlashImmovableUntil);
                 _immovableUntil = immovableUntil;
                 _vanillaFrom = Mathf.Max(Mathf.Clamp01(cfg.SlashVanillaFrom), immovableUntil);
+                _putBack = cfg.SlashPutBack;
+                _trace = TraceEnabled;
             }
             _active = active;
             if (!active) return;
 
-            int stickId = stick.GetInstanceID();
+            EntityId stickId = stick.GetEntityId();
             if (!_byStick.TryGetValue(stickId, out var info))
             {
                 // A stick that spawned before the server role was known, or before the
@@ -248,11 +384,23 @@ namespace CompetitivePuckTweaks.src
                 _retryRegisterAt.Remove(stickId);
             }
 
+            if (Time.fixedTime >= info.NextFlagTime)
+            {
+                info = CheckColliders(stick, info);
+                if (info == null) return;
+            }
+
             Transform t = stick.transform;
             info.Knob = t.TransformPoint(info.KnobLocal);
             info.Axis = t.TransformPoint(info.TipLocal) - info.Knob;
             info.AxisSqrLength = info.Axis.sqrMagnitude;
             info.HasPose = info.AxisSqrLength > 1e-6f;
+
+            if (_trace)
+            {
+                if (!info.Described) Describe(stick, info);
+                LogSummary(stick, info);
+            }
         }
 
         // ── contact modification ────────────────────────────────────────────
@@ -261,7 +409,8 @@ namespace CompetitivePuckTweaks.src
         {
             if (_subscribed) return;
             Physics.ContactModifyEvent += OnContactModify;
-            Physics.ContactModifyEventCCD += OnContactModify;
+            Physics.ContactModifyEventCCD += OnContactModifyCcd;
+            PhysicsStepHook.Add(BeforeStep, AfterStep);
             _subscribed = true;
         }
 
@@ -270,11 +419,13 @@ namespace CompetitivePuckTweaks.src
             if (_subscribed)
             {
                 Physics.ContactModifyEvent -= OnContactModify;
-                Physics.ContactModifyEventCCD -= OnContactModify;
+                Physics.ContactModifyEventCCD -= OnContactModifyCcd;
+                PhysicsStepHook.Remove(BeforeStep, AfterStep);
                 _subscribed = false;
             }
             _active = false;
-            _byCollider.Clear();
+            _anyPredicted = false;
+            _byBody.Clear();
             _byStick.Clear();
             _retryRegisterAt.Clear();
             _loggedUnmeasurable.Clear();
@@ -292,12 +443,19 @@ namespace CompetitivePuckTweaks.src
         {
             if (!_subscribed) return;
             Physics.ContactModifyEvent -= OnContactModify;
-            Physics.ContactModifyEventCCD -= OnContactModify;
+            Physics.ContactModifyEventCCD -= OnContactModifyCcd;
             Physics.ContactModifyEvent += OnContactModify;
-            Physics.ContactModifyEventCCD += OnContactModify;
+            Physics.ContactModifyEventCCD += OnContactModifyCcd;
         }
 
-        private static void OnContactModify(PhysicsScene scene, NativeArray<ModifiableContactPair> pairs)
+        private static void OnContactModify(PhysicsScene scene, NativeArray<ModifiableContactPair> pairs) => Modify(pairs, false);
+
+        // The engine's sweep pass for fast bodies (continuous collision detection). It
+        // resolves the hit itself, and is told apart so the trace can say which pass a
+        // hit that got through came from.
+        private static void OnContactModifyCcd(PhysicsScene scene, NativeArray<ModifiableContactPair> pairs) => Modify(pairs, true);
+
+        private static void Modify(NativeArray<ModifiableContactPair> pairs, bool ccd)
         {
             if (!_active) return;
 
@@ -312,17 +470,58 @@ namespace CompetitivePuckTweaks.src
                     int count = pair.contactCount;
                     if (count == 0) continue;
 
-                    if (!_byCollider.TryGetValue(pair.colliderInstanceID, out var a)) continue;
-                    if (!_byCollider.TryGetValue(pair.otherColliderInstanceID, out var b)) continue;
-                    if (a == b || !a.HasPose || !b.HasPose) continue;
+                    EntityId first = pair.bodyEntityId, second = pair.otherBodyEntityId;
+                    _byBody.TryGetValue(first, out StickInfo a);
+                    _byBody.TryGetValue(second, out StickInfo b);
+                    if (a == null && b == null) continue;
+                    if (a == b) continue;
 
                     // One mass scale per pair, so a contact patch counts as its centre.
                     Vector3 point = Vector3.zero;
-                    for (int j = 0; j < count; j++) point += pair.GetPoint(j);
+                    float nearest = float.PositiveInfinity;
+                    for (int j = 0; j < count; j++)
+                    {
+                        point += pair.GetPoint(j);
+                        float separation = pair.GetSeparation(j);
+                        if (separation < nearest) nearest = separation;
+                    }
                     point /= count;
+                    bool touching = ccd || nearest <= TouchingSeparation;
+
+                    if (a == null || b == null)
+                    {
+                        // A stick and something that is not a stick. Nothing to scale,
+                        // only noted: this step something allowed to move the stick
+                        // touched it.
+                        if (!touching) continue;
+                        StickInfo stick = a ?? b;
+                        EntityId otherBody = a == null ? first : second;
+                        EntityId otherCollider = a == null ? pair.colliderEntityId : pair.otherColliderEntityId;
+                        if (!otherBody.IsValid()) Interlocked.Increment(ref stick.StepWorld);
+                        else if (PluginCore.PuckIDs.Contains(otherCollider)) Interlocked.Increment(ref stick.StepPuck);
+                        else Interlocked.Increment(ref stick.StepMoving);
+                        continue;
+                    }
+
+                    if (!a.HasPose || !b.HasPose)
+                    {
+                        // Where it was touched is not known, so it is left vanilla, and
+                        // counted as a hit that may move both.
+                        if (touching)
+                        {
+                            Interlocked.Increment(ref a.StepSoft);
+                            Interlocked.Increment(ref b.StepSoft);
+                        }
+                        continue;
+                    }
 
                     float scaleA = Movability(Along(a, point), immovableUntil, vanillaFrom);
                     float scaleB = Movability(Along(b, point), immovableUntil, vanillaFrom);
+                    if (touching)
+                    {
+                        Note(a, scaleA, ccd);
+                        Note(b, scaleB, ccd);
+                    }
                     if (scaleA >= 1f && scaleB >= 1f) continue;
 
                     ModifiableMassProperties mass = pair.massProperties;
@@ -339,9 +538,287 @@ namespace CompetitivePuckTweaks.src
             }
         }
 
+        private static void Note(StickInfo stick, float scale, bool ccd)
+        {
+            if (scale > 0f)
+            {
+                Interlocked.Increment(ref stick.StepSoft);
+                return;
+            }
+            Interlocked.Increment(ref stick.StepImmovable);
+            if (ccd) Interlocked.Increment(ref stick.StepCcd);
+        }
+
         // Position of a world point along a stick: 0 at the knob, 1 at the blade tip.
         private static float Along(StickInfo s, Vector3 worldPoint) =>
             Mathf.Clamp01(Vector3.Dot(worldPoint - s.Knob, s.Axis) / s.AxisSqrLength);
+
+        // ── after-step check ────────────────────────────────────────────────
+
+        /// <summary>
+        /// Works out where each stick ends the coming step if nothing touches it: its
+        /// velocity plus everything scripts asked for this tick, damped and capped the
+        /// way the engine does it, and the pose that velocity carries it to.
+        /// </summary>
+        private static void BeforeStep(float dt)
+        {
+            _anyPredicted = false;
+            if (!_active || dt <= 0f) return;
+
+            try
+            {
+                // The engine does this itself right after; done here so a stick a script
+                // moved this tick is already where the step will have it. Not a second
+                // cost: once done here the engine's own pass finds nothing left to move.
+                Physics.SyncTransforms();
+
+                foreach (StickInfo info in _byStick.Values)
+                {
+                    info.Predicted = false;
+                    Interlocked.Exchange(ref info.StepImmovable, 0);
+                    Interlocked.Exchange(ref info.StepCcd, 0);
+                    Interlocked.Exchange(ref info.StepSoft, 0);
+                    Interlocked.Exchange(ref info.StepWorld, 0);
+                    Interlocked.Exchange(ref info.StepPuck, 0);
+                    Interlocked.Exchange(ref info.StepMoving, 0);
+
+                    Rigidbody rb = info.Body;
+                    if (rb == null || rb.isKinematic || rb.IsSleeping()) continue;
+                    if (rb.constraints != RigidbodyConstraints.None) continue;
+
+                    Vector3 inertia = rb.inertiaTensor;
+                    if (rb.mass <= 0f || inertia.x <= 0f || inertia.y <= 0f || inertia.z <= 0f) continue;
+
+                    Vector3 linearGain = rb.GetAccumulatedForce(dt) / rb.mass;
+                    if (rb.useGravity) linearGain += Physics.gravity;
+
+                    Quaternion inertiaFrame = rb.rotation * rb.inertiaTensorRotation;
+                    Vector3 torque = Quaternion.Inverse(inertiaFrame) * rb.GetAccumulatedTorque(dt);
+                    Vector3 angularGain = inertiaFrame * new Vector3(torque.x / inertia.x, torque.y / inertia.y, torque.z / inertia.z);
+
+                    Vector3 linear = (rb.linearVelocity + linearGain * dt) * Mathf.Max(0f, 1f - rb.linearDamping * dt);
+                    Vector3 angular = (rb.angularVelocity + angularGain * dt) * Mathf.Max(0f, 1f - rb.angularDamping * dt);
+                    linear = Vector3.ClampMagnitude(linear, rb.maxLinearVelocity);
+                    angular = Vector3.ClampMagnitude(angular, rb.maxAngularVelocity);
+
+                    // The engine moves the centre of mass and turns the stick about it.
+                    Vector3 centre = rb.worldCenterOfMass;
+                    Quaternion startRotation = rb.rotation;
+                    float turned = angular.magnitude * dt * Mathf.Rad2Deg;
+                    Quaternion turn = turned > 0f ? Quaternion.AngleAxis(turned, angular.normalized) : Quaternion.identity;
+
+                    info.PredLinear = linear;
+                    info.PredAngular = angular;
+                    info.PredRotation = turn * startRotation;
+                    info.PredPosition = centre + linear * dt + turn * (rb.position - centre);
+                    info.Predicted = true;
+                    _anyPredicted = true;
+                }
+            }
+            catch { }
+        }
+
+        /// <summary>
+        /// Compares each stick with its prediction. Nothing touched it: this is the test
+        /// of the prediction itself. Only another stick on its immovable part touched it:
+        /// whatever the difference is, that hit did it, and the stick is put back.
+        /// </summary>
+        private static void AfterStep(float dt)
+        {
+            if (!_anyPredicted) return;
+            _anyPredicted = false;
+
+            try
+            {
+                bool trace = _trace;
+                foreach (StickInfo info in _byStick.Values)
+                {
+                    int immovable = Interlocked.Exchange(ref info.StepImmovable, 0);
+                    int ccd = Interlocked.Exchange(ref info.StepCcd, 0);
+                    int soft = Interlocked.Exchange(ref info.StepSoft, 0);
+                    int world = Interlocked.Exchange(ref info.StepWorld, 0);
+                    int puck = Interlocked.Exchange(ref info.StepPuck, 0);
+                    int moving = Interlocked.Exchange(ref info.StepMoving, 0);
+                    if (!info.Predicted) continue;
+                    info.Predicted = false;
+
+                    Rigidbody rb = info.Body;
+                    if (rb == null || rb.isKinematic || rb.IsSleeping()) continue;
+
+                    float linearOff = (rb.linearVelocity - info.PredLinear).magnitude;
+                    float angularOff = (rb.angularVelocity - info.PredAngular).magnitude;
+                    bool velocityOff = linearOff > LinearTolerance || angularOff > AngularTolerance;
+
+                    int allowed = soft + world + puck + moving;
+                    if (immovable == 0)
+                    {
+                        if (allowed != 0) continue;
+
+                        // Nothing touched it: the test of the prediction.
+                        float positionOff = (rb.position - info.PredPosition).magnitude;
+                        float rotationOff = Quaternion.Angle(rb.rotation, info.PredRotation);
+                        bool matches = !velocityOff && positionOff <= PositionTolerance && rotationOff <= RotationTolerance;
+                        if (!matches) info.MatchingSteps = 0;
+                        else if (info.MatchingSteps < TrustAfterSteps) info.MatchingSteps++;
+
+                        if (trace)
+                        {
+                            info.TrFree++;
+                            if (matches) info.TrFreeMatched++;
+                            if (linearOff > info.TrFreeWorstLinear) info.TrFreeWorstLinear = linearOff;
+                            if (angularOff > info.TrFreeWorstAngular) info.TrFreeWorstAngular = angularOff;
+                            if (positionOff > info.TrFreeWorstPosition) info.TrFreeWorstPosition = positionOff;
+                            if (rotationOff > info.TrFreeWorstRotation) info.TrFreeWorstRotation = rotationOff;
+                        }
+                        continue;
+                    }
+
+                    // Struck on its immovable part this step.
+                    if (trace)
+                    {
+                        info.TrHitSteps++;
+                        if (ccd > 0) info.TrCcdSteps++;
+                    }
+
+                    if (allowed > 0)
+                    {
+                        // Something that may move it touched it too. The two cannot be
+                        // told apart afterwards, so the step is left as it is.
+                        if (trace)
+                        {
+                            info.TrMixed++;
+                            if (soft > 0) info.TrMixedSoft++;
+                            if (world > 0) info.TrMixedWorld++;
+                            if (puck > 0) info.TrMixedPuck++;
+                            if (moving > 0) info.TrMixedMoving++;
+                        }
+                        continue;
+                    }
+
+                    if (!velocityOff)
+                    {
+                        if (trace) info.TrHeld++;
+                        continue;
+                    }
+
+                    if (trace)
+                    {
+                        info.TrMoved++;
+                        if (linearOff > info.TrWorstLinear) info.TrWorstLinear = linearOff;
+                        if (angularOff > info.TrWorstAngular) info.TrWorstAngular = angularOff;
+                    }
+
+                    if (!_putBack)
+                    {
+                        if (trace) info.TrSwitchedOff++;
+                        continue;
+                    }
+                    if (info.MatchingSteps < TrustAfterSteps)
+                    {
+                        if (trace) info.TrUntrusted++;
+                        continue;
+                    }
+
+                    rb.linearVelocity = info.PredLinear;
+                    rb.angularVelocity = info.PredAngular;
+                    rb.position = info.PredPosition;
+                    rb.rotation = info.PredRotation;
+                    // The transform too, so the stick's own controllers do not read the
+                    // struck pose on the next tick and push against a hit that is gone.
+                    rb.transform.SetPositionAndRotation(info.PredPosition, info.PredRotation);
+                    if (trace) info.TrPutBack++;
+                }
+            }
+            catch { }
+        }
+
+        // ── trace (DebugSlashTrace) ─────────────────────────────────────────
+
+        private static string Who(Stick stick)
+        {
+            Player player = stick != null ? stick.Player : null;
+            return player != null ? $"{player.Username}'s stick" : "a stick";
+        }
+
+        /// <summary>
+        /// Once per stick: how it was measured and what it is made of. A wrong length or
+        /// a collider that should not be there shows up here.
+        /// </summary>
+        private static void Describe(Stick stick, StickInfo info)
+        {
+            info.Described = true;
+            info.TraceNextLog = Time.fixedTime + TraceInterval;
+            try
+            {
+                var parts = new StringBuilder();
+                foreach (Collider c in info.Colliders)
+                {
+                    if (c == null) continue;
+                    if (parts.Length > 0) parts.Append(", ");
+                    parts.Append($"'{c.name}' ({c.GetType().Name}, tag {c.tag}, layer {LayerMask.LayerToName(c.gameObject.layer)}" +
+                                 $"{(c.enabled && c.gameObject.activeInHierarchy ? "" : ", off")})");
+                }
+
+                float length = (info.TipLocal - info.KnobLocal).magnitude;
+                float handles = (stick.BladeHandleLocalPosition - stick.ShaftHandleLocalPosition).magnitude;
+                Rigidbody rb = info.Body;
+                Debug.Log($"[COMPADJUST][SlashTrace] t={Time.time:F2} {Who(stick)} measured: {length:F2} m from knob to blade tip " +
+                          $"(the game's two handles are {handles:F2} m apart), so it cannot be moved over its first " +
+                          $"{length * _immovableUntil:F2} m from the knob and is vanilla from {length * _vanillaFrom:F2} m on " +
+                          $"(SlashImmovableUntil {_immovableUntil:F2}, SlashVanillaFrom {_vanillaFrom:F2}). " +
+                          $"Colliders: {parts}. Rigidbody: mass {rb.mass:F2}, collision detection {rb.collisionDetectionMode}, " +
+                          $"max angular velocity {rb.maxAngularVelocity:F1} rad/s, physics stepped by {Physics.simulationMode}, " +
+                          $"step {Time.fixedDeltaTime * 1000f:F1} ms. SlashPutBack {(_putBack ? "on" : "OFF")}.");
+            }
+            catch { }
+        }
+
+        /// <summary>
+        /// At most every few seconds per stick, and only when the stick was struck on its
+        /// immovable part in that time: what the contact rule held, what got through, and
+        /// what the after-step check did about it.
+        /// </summary>
+        private static void LogSummary(Stick stick, StickInfo info)
+        {
+            float now = Time.fixedTime;
+            if (now < info.TraceNextLog) return;
+            info.TraceNextLog = now + TraceInterval;
+
+            int hits = info.TrHitSteps;
+            try
+            {
+                if (hits > 0)
+                {
+                    bool trusted = info.MatchingSteps >= TrustAfterSteps;
+                    var line = new StringBuilder();
+                    line.Append($"[COMPADJUST][SlashTrace] t={Time.time:F2} {Who(stick)}, last {TraceInterval:F0} s: struck on its " +
+                                $"immovable part in {hits} physics steps ({info.TrCcdSteps} of them reported by the engine's sweep pass for fast hits). ");
+                    line.Append($"Not moved in {info.TrHeld}. Moved anyway in {info.TrMoved}");
+                    if (info.TrMoved > 0)
+                        line.Append($" (by up to {info.TrWorstLinear:F2} m/s and {info.TrWorstAngular * Mathf.Rad2Deg:F0} deg/s): " +
+                                    $"put back in {info.TrPutBack}, left because the prediction is not trusted in {info.TrUntrusted}, " +
+                                    $"left because SlashPutBack is off in {info.TrSwitchedOff}");
+                    line.Append($". Left alone in {info.TrMixed} because something that may move it touched it in the same step");
+                    if (info.TrMixed > 0)
+                        line.Append($" (ice, boards or other fixed things {info.TrMixedWorld}, puck {info.TrMixedPuck}, " +
+                                    $"a body or other moving thing {info.TrMixedMoving}, the movable part of a stick {info.TrMixedSoft})");
+                    line.Append($". Prediction {(trusted ? "trusted" : "NOT trusted")}: it matched {info.TrFreeMatched} of {info.TrFree} " +
+                                $"steps in which nothing touched the stick");
+                    if (info.TrFree > info.TrFreeMatched)
+                        line.Append($" (worst miss {info.TrFreeWorstLinear:F3} m/s, {info.TrFreeWorstAngular:F3} rad/s, " +
+                                    $"{info.TrFreeWorstPosition * 1000f:F1} mm, {info.TrFreeWorstRotation:F2} deg)");
+                    line.Append('.');
+                    Debug.Log(line.ToString());
+                }
+            }
+            catch { }
+
+            info.TrHitSteps = info.TrCcdSteps = info.TrHeld = info.TrMoved = info.TrPutBack = info.TrUntrusted = info.TrSwitchedOff = 0;
+            info.TrMixed = info.TrMixedSoft = info.TrMixedWorld = info.TrMixedPuck = info.TrMixedMoving = 0;
+            info.TrWorstLinear = info.TrWorstAngular = 0f;
+            info.TrFree = info.TrFreeMatched = 0;
+            info.TrFreeWorstLinear = info.TrFreeWorstAngular = info.TrFreeWorstPosition = info.TrFreeWorstRotation = 0f;
+        }
     }
 
     // Low priority so this runs after StickPatch's postfix, which may add the mid-stick

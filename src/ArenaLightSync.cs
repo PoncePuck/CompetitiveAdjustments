@@ -48,8 +48,8 @@ namespace DashFallMod
             public bool UnderLevelRoot;
         }
 
-        private static readonly Dictionary<int, LightBaseline> _lightBaselines =
-            new Dictionary<int, LightBaseline>();
+        private static readonly Dictionary<EntityId, LightBaseline> _lightBaselines =
+            new Dictionary<EntityId, LightBaseline>();
         private static readonly List<Light> _adjustedLights = new List<Light>();
 
         /// <summary>
@@ -97,7 +97,7 @@ namespace DashFallMod
                 if (light.bakingOutput.isBaked) baked++;
 
                 Transform t = light.transform;
-                int id = light.GetInstanceID();
+                EntityId id = light.GetEntityId();
 
                 if (!_lightBaselines.TryGetValue(id, out LightBaseline baseline))
                 {
@@ -285,7 +285,7 @@ namespace DashFallMod
                 // setting and ArenaLightIntensityScale 2 lit the revived fixtures 4x
                 // (and 0.5 lit them at a quarter). The 0.45 damping factor was chosen
                 // against the authored value, not against a pre-scaled one.
-                float authored = _lightBaselines.TryGetValue(source.GetInstanceID(), out LightBaseline sourceBaseline)
+                float authored = _lightBaselines.TryGetValue(source.GetEntityId(), out LightBaseline sourceBaseline)
                     ? sourceBaseline.Intensity
                     : source.intensity;
 
@@ -424,7 +424,7 @@ namespace DashFallMod
             {
                 Light light = _adjustedLights[i];
                 if (light == null) continue;
-                if (!_lightBaselines.TryGetValue(light.GetInstanceID(), out LightBaseline baseline)) continue;
+                if (!_lightBaselines.TryGetValue(light.GetEntityId(), out LightBaseline baseline)) continue;
 
                 // Only the lights we actually moved get a position back. An under-root
                 // light was never written, and its stored position was measured under a

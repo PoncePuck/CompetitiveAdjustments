@@ -34,8 +34,8 @@ namespace CompetitivePuckTweaks.src {
                 for (int j = 0; j < pairCount; j++) {
                     ModifiableContactPair pair = pairs[j];
 
-                    int colId = pair.colliderInstanceID;
-                    int otherColId = pair.otherColliderInstanceID;
+                    EntityId colId = pair.colliderEntityId;
+                    EntityId otherColId = pair.otherColliderEntityId;
 
                     bool colIsPuck = puckIds.Contains(colId);
                     bool otherColIsPuck = puckIds.Contains(otherColId);

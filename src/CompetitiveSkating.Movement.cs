@@ -145,7 +145,7 @@ namespace CompetitiveSkatingMod
 
             var player = __instance.Player;
             if (player == null || player.PlayerInput == null) return;
-            if (player.Role == PlayerRole.Goalie || player.IsReplay.Value) return;
+            if (player.Role == PlayerRole.Goalie || player.IsReplay) return;
 
             var cfg = Skating.Cfg;
             var input = player.PlayerInput;
@@ -181,7 +181,7 @@ namespace CompetitiveSkatingMod
 
             __state.IsCarving = __state.RawSlide && rawLeft && rawRight && grounded;
             __state.IsVanillaSliding = __state.RawSlide && !__state.IsCarving;
-            if (__state.IsCarving && __instance.Stamina.Value <= 0.05f)
+            if (__state.IsCarving && __instance.Stamina <= 0.05f)
             {
                 // Out of stamina: no carve, and no slide standing in for it either.
                 __state.IsCarving = false;
@@ -290,7 +290,7 @@ namespace CompetitiveSkatingMod
             Vector3 right = facing * Vector3.right;
             Vector3 forward = facing * Vector3.forward;
 
-            if (__instance.HasSlipped || __instance.HasFallen.Value)
+            if (__instance.HasSlipped || __instance.HasFallen)
             {
                 ReturnStrippedLateral(__instance, __state);
                 state.LastInjected = Vector3.zero;
@@ -320,7 +320,7 @@ namespace CompetitiveSkatingMod
                 return;
             }
 
-            bool sprinting = __instance.IsSprinting.Value;
+            bool sprinting = __instance.IsSprinting;
             bool movingForward = Vector3.Dot(rigidbody.linearVelocity, forward) >= -0.1f;
 
             float baseForward = Get(R_BaseForwardSpeed, movement, 7.5f);
@@ -353,7 +353,7 @@ namespace CompetitiveSkatingMod
                 flatVel = flatVel.normalized * speed;
             }
 
-            bool braking = __instance.IsStopping.Value || __state.IsVanillaSliding;
+            bool braking = __instance.IsStopping || __state.IsVanillaSliding;
             bool inContact = Time.fixedTime - state.LastBodyHitTime < cfg.BodyHitNoRestoreTime
                              || BodyContacts.InContact(__instance);
 
@@ -424,14 +424,14 @@ namespace CompetitiveSkatingMod
                         flatVel += forward * Mathf.Min(cfg.SprintOverspeedBoost * moveY * dt, sprintCap - forwardSpeed);
                 }
                 if (staminaDue)
-                    __instance.Stamina.Value = Mathf.Min(1f, __instance.Stamina.Value + cfg.SprintStaminaRefundRate * dt * staminaScale);
+                    __instance.SetStamina(Mathf.Min(1f, __instance.Stamina + cfg.SprintStaminaRefundRate * dt * staminaScale));
             }
 
             // Sprinting on lateral keys alone earns the same refund.
             if (sprinting && !driving && (__state.Left || __state.Right)
                 && !__state.IsCarving && !__state.IsVanillaSliding && staminaDue)
             {
-                __instance.Stamina.Value = Mathf.Min(1f, __instance.Stamina.Value + cfg.SprintStaminaRefundRate * dt * staminaScale);
+                __instance.SetStamina(Mathf.Min(1f, __instance.Stamina + cfg.SprintStaminaRefundRate * dt * staminaScale));
             }
 
             // Just out of a slide: forward speed may not grow faster than plain
@@ -487,11 +487,11 @@ namespace CompetitiveSkatingMod
                     forwardGain += Mathf.Max(0f, before - Mathf.Abs(latSpeed)) * cfg.LateralToForwardTransfer;
                     if (staminaDue)
                     {
-                        __instance.Stamina.Value = Mathf.Max(0f, __instance.Stamina.Value
-                            - cfg.PowerStanceStaminaDrain * (1f + movement.NormalizedMaximumSpeed) * dt * staminaScale);
+                        __instance.SetStamina(Mathf.Max(0f, __instance.Stamina
+                            - cfg.PowerStanceStaminaDrain * (1f + movement.NormalizedMaximumSpeed) * dt * staminaScale));
                     }
                 }
-                else if (Mathf.Abs(thrust) > 0.01f && __instance.Stamina.Value > 0.05f)
+                else if (Mathf.Abs(thrust) > 0.01f && __instance.Stamina > 0.05f)
                 {
                     // Lateral push, live (key held) or residual (just released).
                     movement.TurnMultiplier = turnMultiplier;
@@ -503,7 +503,7 @@ namespace CompetitiveSkatingMod
                         float drain = cfg.BaseStaminaDrain * (1f + Mathf.Abs(push - travelSign) * cfg.TransitionTaxMultiplier);
                         float overBase = Mathf.Clamp01(Mathf.Max(0f, speedBeforeLateral - baseForward) / 3f);
                         drain *= 1f + overBase * overBase;
-                        __instance.Stamina.Value = Mathf.Max(0f, __instance.Stamina.Value - drain * dt * staminaScale);
+                        __instance.SetStamina(Mathf.Max(0f, __instance.Stamina - drain * dt * staminaScale));
                     }
 
                     float pushAccel = lateralAccel
@@ -630,7 +630,7 @@ namespace CompetitiveSkatingMod
             }
 
             rigidbody.linearVelocity = new Vector3(flatVel.x, velocity.y, flatVel.z);
-            __instance.Speed.Value = flatVel.magnitude;
+            __instance.SetSpeed(flatVel.magnitude);
             state.LastFrameVelocity = rigidbody.linearVelocity;
 
             if (staminaDue) state.StaminaTick = 0;

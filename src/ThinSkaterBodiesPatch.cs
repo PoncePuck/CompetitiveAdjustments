@@ -175,7 +175,7 @@ namespace DashFallMod {
         }
 
         public static void RefreshAllPlayers() {
-            foreach (Player player in PlayerManager.Instance.GetSpawnedPlayers()) {
+            foreach (Player player in GameAccess.GetSpawnedPlayers()) {
                 try {
                     ApplyThinSkaterBody(player.PlayerBody, player.PlayerBody.PlayerMesh);
                 }
@@ -184,7 +184,7 @@ namespace DashFallMod {
         }
 
         private static void IgnoreAllButCapsuleVsOtherBodies(PlayerBody body) {
-            if (body == null || PlayerManager.Instance == null)
+            if (body == null)
                 return;
             if (body.name.Contains("Goalie"))
                 return;
@@ -193,7 +193,7 @@ namespace DashFallMod {
                 Collider[] mine = body.GetComponentsInChildren<Collider>(true);
                 CapsuleCollider myCapsule = body.GetComponent<CapsuleCollider>();
 
-                foreach (Player other in PlayerManager.Instance.GetSpawnedPlayers()) {
+                foreach (Player other in GameAccess.GetSpawnedPlayers()) {
                     if (other == null) continue;
 
                     PlayerBody otherBody = other.PlayerBody;

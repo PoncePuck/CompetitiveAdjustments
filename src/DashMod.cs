@@ -35,7 +35,7 @@ namespace DashFallMod
         
         private static DashfallCfg Config => ConfigManager.Config;
         
-        private static bool IsFaceOff() => GameManager.Instance != null && GameManager.Instance.Phase == GamePhase.FaceOff;
+        private static bool IsFaceOff() => NetSingleton<GameManager>.Instance != null && NetSingleton<GameManager>.Instance.Phase == GamePhase.FaceOff;
         
         public static void EnableDash(PlayerBodyV2 body)
         {
@@ -70,13 +70,13 @@ namespace DashFallMod
     public static class Dash_Prefix_Patch
     {
         private static DashfallCfg Config => ConfigManager.Config;
-        private static bool IsFaceOff() => GameManager.Instance != null && GameManager.Instance.Phase == GamePhase.FaceOff;
+        private static bool IsFaceOff() => NetSingleton<GameManager>.Instance != null && NetSingleton<GameManager>.Instance.Phase == GamePhase.FaceOff;
 
         [HarmonyTargetMethods]
         public static IEnumerable<MethodBase> TargetMethods()
         {
-            yield return AccessTools.Method(typeof(PlayerBodyV2), nameof(PlayerBodyV2.DashLeft));
-            yield return AccessTools.Method(typeof(PlayerBodyV2), nameof(PlayerBodyV2.DashRight));
+            // DashLeft and DashRight are one private Dash(float direction) in the beta.
+            yield return AccessTools.Method(typeof(PlayerBodyV2), "Dash", new[] { typeof(float) });
         }
 
         [HarmonyPostfix]
@@ -89,14 +89,14 @@ namespace DashFallMod
         }
 
         [HarmonyPrefix]
-        public static bool Prefix(PlayerBodyV2 __instance, MethodBase __originalMethod, out bool __state)
+        public static bool Prefix(PlayerBodyV2 __instance, float direction, out bool __state)
         {
             // __state = true => vanilla ran => postfix should stamp LastDashAt.
             __state = false;
             if (NetworkManager.Singleton == null || !NetworkManager.Singleton.IsServer) { __state = true; return true; }
             var player = __instance.Player; if (player == null) return false;
 
-            bool left = __originalMethod.Name.Contains("Left");
+            bool left = direction < 0f;
 
             // --- role/state ---
             var role = player.Role;
@@ -106,7 +106,7 @@ namespace DashFallMod
             // SKATER DASH COMPLETELY DISABLED - only goalies can dash in this mod
             if (!isGoalie) return false;
             
-            bool isSliding = __instance.IsSliding.Value;
+            bool isSliding = __instance.IsSliding;
             
             // NOTE: Goalie standing dash and vanilla dash are SEPARATE actions:
             // - Vanilla dash = Q/E while sliding (game's built-in dash)
@@ -136,7 +136,7 @@ namespace DashFallMod
             bool airborne = !__instance.IsGrounded;
             
             // global early-outs
-            if (__instance.HasFallen.Value) return false;
+            if (__instance.HasFallen) return false;
             
             // Note: Goalie sliding dash is handled above (returns true for vanilla handling)
             // If we get here as goalie, we're doing standing dash (not sliding)
@@ -161,8 +161,8 @@ namespace DashFallMod
             if (Config.EnableGoalieScaling && isGoalie) cost *= Config.GoalieDashStaminaScale;
             
             // stamina gates
-            if (__instance.Stamina.Value < 0.25f) return false;
-            if (__instance.Stamina.Value < cost) return false;
+            if (__instance.Stamina < 0.25f) return false;
+            if (__instance.Stamina < cost) return false;
             
             // --- force build ---
             Vector3 dir = __instance.transform.right * (left ? -1 : 1);
@@ -173,7 +173,7 @@ namespace DashFallMod
             if (!airborne && isGoalie && !isSliding)
             {
                 __instance.Rigidbody.AddForce(dir * dashForce, ForceMode.VelocityChange);
-                if (!IsFaceOff()) __instance.Stamina.Value = Mathf.Max(0f, __instance.Stamina.Value - cost);
+                if (!IsFaceOff()) __instance.SetStamina(Mathf.Max(0f, __instance.Stamina - cost));
                 DashMod.LastDashAt[player.NetworkObjectId] = Time.time;
                 return false; // skip vanilla
             }

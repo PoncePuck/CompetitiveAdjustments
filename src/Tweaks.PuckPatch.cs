@@ -49,8 +49,8 @@ namespace CompetitivePuckTweaks.src {
         // an already-counter-scaled value on the second call onward.
         // Cleared in PuckDespawnPatch so this cannot grow across a long
         // server session.
-        internal static readonly Dictionary<int, UnityEngine.Vector3> _originalStickColliderScale =
-            new Dictionary<int, UnityEngine.Vector3>();
+        internal static readonly Dictionary<EntityId, UnityEngine.Vector3> _originalStickColliderScale =
+            new Dictionary<UnityEngine.EntityId, UnityEngine.Vector3>();
 
         // Cached PhysicsMaterial instances, built once and reused, rather than
         // a new UnityEngine.PhysicsMaterial allocated every single spawn.
@@ -194,8 +194,8 @@ namespace CompetitivePuckTweaks.src {
                 puck.StickCollider.sharedMaterial = _stickContactMaterial;
             }
 
-            int stickColId = puck.StickCollider.GetInstanceID();
-            int iceColId = puck.IceCollider.GetInstanceID();
+            EntityId stickColId = puck.StickCollider.GetEntityId();
+            EntityId iceColId = puck.IceCollider.GetEntityId();
             if (!PluginCore.PuckIDs.Contains(stickColId)) PluginCore.PuckIDs.Add(stickColId);
             if (!PluginCore.PuckIDs.Contains(iceColId)) PluginCore.PuckIDs.Add(iceColId);
 
@@ -284,13 +284,13 @@ namespace CompetitivePuckTweaks.src {
     public class PuckDespawnPatch {
         [HarmonyPrefix]
         public static void Prefix(Puck __instance) {
-            if (PluginCore.PuckIDs.Contains(__instance.StickCollider.GetInstanceID())) { PluginCore.PuckIDs.Remove(__instance.StickCollider.GetInstanceID()); }
-            if (PluginCore.PuckIDs.Contains(__instance.IceCollider.GetInstanceID())) { PluginCore.PuckIDs.Remove(__instance.IceCollider.GetInstanceID()); }
+            if (PluginCore.PuckIDs.Contains(__instance.StickCollider.GetEntityId())) { PluginCore.PuckIDs.Remove(__instance.StickCollider.GetEntityId()); }
+            if (PluginCore.PuckIDs.Contains(__instance.IceCollider.GetEntityId())) { PluginCore.PuckIDs.Remove(__instance.IceCollider.GetEntityId()); }
             CompetitiveAdjustments.BallModeHelper.OnPuckDespawned(__instance);
 
             // PuckModifier integration — see its own comment on
             // ApplyPuckPhysics for why this exists at all.
-            PuckPatch._originalStickColliderScale.Remove(__instance.GetInstanceID());
+            PuckPatch._originalStickColliderScale.Remove(__instance.GetEntityId());
         }
     }
 }

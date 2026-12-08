@@ -10,7 +10,7 @@ namespace DashFallMod.Net
     /// Widens Puck's network position range so a resized arena does not clip on the wire.
     ///
     /// B1231 quantises positions inside SynchronizedObjectData: the constructor calls
-    /// NetworkingUtils.CompressFloatToShort(value, min, max) per axis, and GetPosition()
+    /// NetworkUtils.CompressFloatToShort(value, min, max) per axis, and GetPosition()
     /// calls DecompressShortToFloat with the same bounds. The bounds are compile-time
     /// constants inlined as IL literals:
     ///
@@ -306,7 +306,7 @@ namespace DashFallMod.Net
         public static IEnumerable<CodeInstruction> EncodeTranspiler(IEnumerable<CodeInstruction> instructions)
         {
             var codes = new List<CodeInstruction>(instructions);
-            var compress = AccessTools.Method(typeof(NetworkingUtils), "CompressFloatToShort");
+            var compress = AccessTools.Method(typeof(NetworkUtils), "CompressFloatToShort");
             int rewritten = 0;
 
             for (int i = 0; i < codes.Count - 1; i++)
@@ -340,9 +340,9 @@ namespace DashFallMod.Net
         public static Vector3 ScaledPosition(ref SynchronizedObjectData d)
         {
             return new Vector3(
-                NetworkingUtils.DecompressShortToFloat(d.X, _minX, _maxX),
-                NetworkingUtils.DecompressShortToFloat(d.Y, _minY, _maxY),
-                NetworkingUtils.DecompressShortToFloat(d.Z, _minZ, _maxZ));
+                NetworkUtils.DecompressShortToFloat(d.X, _minX, _maxX),
+                NetworkUtils.DecompressShortToFloat(d.Y, _minY, _maxY),
+                NetworkUtils.DecompressShortToFloat(d.Z, _minZ, _maxZ));
         }
 
         /// <summary>
