@@ -123,7 +123,7 @@ namespace CompetitiveAdjustments {
         // never touched, so stock stick handling is unchanged; the correction comes in
         // over the first two steps past that range.  Server only, and inert unless
         // FreeBlade is on.  See src/FreeBladeIceClearance.cs.
-        public bool FreeBladeKeepAboveIce = true;
+        public bool FreeBladeKeepAboveIce = false;
         // Extra gap kept between the blade and the ice, in world units (-0.1 to 0.1).  The
         // lift is worked out from the blade's collision shape; raise this by a
         // centimetre or so (0.01) if the drawn blade still shows a sliver in the ice.
