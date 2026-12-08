@@ -11,8 +11,8 @@ Built as a BepInEx-style plugin DLL loaded from `Puck/Plugins/CompetitiveAdjustm
 - Goalie dive, standing dash, dash extend (speed curve), twist while sliding, stances.
 - Goalie sliding reach reduction with configurable scale.
 - Goalie leg pad scale: `GoaliePadScale` (uniform) times `GoaliePadScaleX/Y/Z` (the pad model's local axes), server driven. The pad's underside stays at its vanilla height above the ice, so pads grow up and out instead of into it. Each final axis is clamped to 0.1..4.
-- Goalie blocker (`EnableGoalieBlocker`): a solid board on the stick hand, in front of the stick. It follows the stick positioner's shaft target and turns with the stick. Server driven, off by default.
-- Goalie glove (`EnableGoalieGlove`): a solid mitt on the other hand, held out to that side of the goalie. It lifts and sweeps a little with the stick's aim but stays on its own side. Server driven, off by default, and independent of the blocker. Both deflect the puck the way a leg pad does; there is no catching. See [Goalie blocker and glove](#goalie-blocker-and-glove).
+- Goalie blocker (`EnableGoalieBlocker`): a solid upright board on the stick hand, in front of the stick. It follows the stick positioner's shaft target and is fixed to the stick, so it goes round with the stick when the stick is swung to the other side. Server driven, off by default.
+- Goalie glove (`EnableGoalieGlove`): a solid mitt on the other hand, held out to that side of the goalie. It rises and drops with the stick's aim and sweeps a little with it, but stays on its own side. Server driven, off by default, and independent of the blocker. Both deflect the puck the way a leg pad does; there is no catching. See [Goalie blocker and glove](#goalie-blocker-and-glove).
 
 ### Stamina
 - Separate skater and goalie regeneration and drain curves.
@@ -238,30 +238,31 @@ Look for the `End glass:` lines in `Logs\Puck.log`. They state which renderers w
 
 Two separate `CompTweaks` features in one file ([GoalieGloveBlocker.cs](src/GoalieGloveBlocker.cs)). Each has its own switch and its own fields, and either can be on without the other. With both off nothing is built and the game is vanilla.
 
-Blocker, a board on the stick hand, in front of the stick. It turns with the stick: its long side lies along the stick and its face looks out the way the goalie faces. Sizes and offsets are metres in the board's own axes:
+Blocker, an upright board on the stick hand, in front of the stick. It is fixed to the stick: its face looks out square to the stick's line over the ice, which is forward with the stick where it starts, and it stays on that same side of the stick wherever the stick goes. Swing the stick round to the other side and the board comes round with it, to behind the stick. Sizes and offsets are metres in the board's own axes:
 
 - `EnableGoalieBlocker`. Off by default.
-- `GoalieBlockerSizeX/Y/Z`. Default `0.28, 0.52, 0.12`. X is the width, Y the length along the stick, Z the thickness. Keep Z at 0.1 or more: a thinner board lets a fast puck through between two physics steps.
-- `GoalieBlockerOffsetX/Y/Z`. From the shaft target, default `0, -0.10, 0.10`. X is outward, toward the stick hand's own side, so one number serves left and right handed goalies. Y is along the stick: positive toward the knob, negative down toward the blade, which is how to lower the blocker. Z is out of the board's face, and is what puts it in front of the stick rather than on it.
+- `GoalieBlockerSizeX/Y/Z`. Default `0.28, 0.52, 0.12`. X is the width, Y the height, Z the thickness. Keep Z at 0.1 or more: a thinner board lets a fast puck through between two physics steps.
+- `GoalieBlockerOffsetX/Y/Z`. From the shaft target, default `-0.10, -0.08, 0.10`. X is along the stick's line over the ice: positive toward the knob, negative toward the blade. Y is up, so a negative Y lowers the blocker. Z is out of the board's face, and is what puts it in front of the stick rather than on it.
 
 Glove, a mitt on the other hand, held out to that side of the goalie like a hand. Sizes and offsets are metres in the goalie's own axes:
 
 - `EnableGoalieGlove`. Off by default.
-- `GoalieGloveSizeX/Y/Z`. Default `0.30, 0.54, 0.14`. X is the width, Y the height, Z the thickness front to back.
+- `GoalieGloveSizeX/Y/Z`. Default `0.26, 0.46, 0.13`. X is the width, Y the height, Z the thickness front to back.
 - `GoalieGloveOffsetX/Y/Z`. Default `0.65, -0.05, 0.30`: where the glove sits with the stick at its starting aim. X is outward from the goalie's centre line, toward the glove's own side. Y is up from the height of the stick positioner's aim pivot. Z is forward from the centre line. A negative X puts the glove on the blocker's side.
-- `GoalieGloveSwing`. `0..1`, default `0.5`. How much of the stick's aim the glove follows from that spot. It lifts when the stick is lifted and sweeps the way the stick sweeps, by this fraction of the angle. The sweep is capped at 30 degrees and the lift at 40 whatever this is set to, so the glove stays on its own side with the stick all the way across. At `0` it stays at its offset whatever the stick does.
+- `GoalieGloveReachUp`, `GoalieGloveReachDown`. `0..1.5` metres, default `0.45` and `0.70`. How far the glove rises with the stick lifted as far as it goes, and how far it drops with the stick pulled all the way down. In between it moves in proportion to how far the aim has gone toward that limit.
+- `GoalieGloveSwing`. `0..1`, default `0.5`. The fraction of the stick's sideways sweep the glove's arm turns by. Capped at 30 degrees whatever this is set to, so the glove stays on its own side with the stick all the way across. With this and both reaches at `0` the glove stays at its offset whatever the stick does.
 
 Which hand is which. A stick whose aim rests to the left has its blade out to the left and its top hand on the right, so the blocker is on the right and the glove on the left. The other handedness is the mirror image. The side is read from the starting aim the game itself uses.
 
-Default sizes. Both are NHL equipment scaled up, because the game's goalie is built larger than life and true-size equipment looked small on it. The blocker is the largest legal one, 8 by 15 inches (0.20 by 0.38 m), times 1.4. The glove is 18 inches from heel to tip and about 9.5 across (0.46 by 0.24 m), times 1.2. Both factors were settled by eye from screenshots, not measured: to change the overall size, scale all three numbers of a size together.
+Default sizes. The blocker is the NHL's largest legal one, 8 by 15 inches (0.20 by 0.38 m), times 1.4, because the game's goalie is built larger than life and a true-size board looked small on it. The glove is an NHL catching glove at close to true size, 18 inches from heel to tip and about 9.5 across (0.46 by 0.24 m). Both were settled by eye from screenshots, not measured, and so were the two reaches: to change the overall size, scale all three numbers of a size together.
 
-Sizes are clamped to `0.02..1` and offsets to `-1.5..1.5`. Every field applies to goalies already on the ice on `/reload` or an admin editor save. These numbers changed meaning several times up to config version 38, so a file written by versions 33 to 37 has its blocker and glove sizes, offsets and `GoalieGloveSwing` reset to the defaults on load, with a log line saying so. The two switches are kept.
+Sizes are clamped to `0.02..1` and offsets to `-1.5..1.5`. Every field applies to goalies already on the ice on `/reload` or an admin editor save. These numbers changed meaning several times up to config version 39, so a file written by versions 33 to 38 has its blocker and glove sizes, offsets and `GoalieGloveSwing` reset to the defaults on load, with a log line saying so. The two switches are kept.
 
-How they are linked to the stick. The game's `StickPositioner` rotates an aim pivot by the stick aim input and from it places a blade target and a shaft target, which the stick's two handles are then pulled toward. It does this on every peer, not only the server. Each tick the blocker is placed on the shaft target and turned to lie along the line from the blade target to the shaft target, and the glove's arm is turned by a fraction of how far the aim pivot has turned from the starting aim. Both therefore move on every peer with no networking of their own, the same way leg pads do. The stick lags its targets, so the blocker is where the stick is being aimed, not exactly where the stick is at that instant.
+How they are linked to the stick. The game's `StickPositioner` rotates an aim pivot by the stick aim input and from it places a blade target and a shaft target, which the stick's two handles are then pulled toward. It does this on every peer, not only the server. The blade target is also turned to the rotation the stick is pulled into. Each tick the blocker is placed on the shaft target, upright, facing along that rotation's level sideways direction, and the glove is moved by how far the aim pivot has turned from the starting aim: up or down for its pitch, and its arm round by a fraction of its yaw. Both therefore move on every peer with no networking of their own, the same way leg pads do. The stick lags its targets, so the blocker is where the stick is being aimed, not exactly where the stick is at that instant.
 
-How they collide. Each is a box collider that joins the goalie's own rigidbody, and copies its layer, tag, physics material and contact flags from one of that goalie's leg pad colliders, so the puck and other players' sticks treat it as a pad. The goalie's own stick passes through both. The mitt is drawn as an ellipsoid inside its box; the puck hits the box. A swinging glove or blocker deflects the puck but adds no swing of its own to it, as with pads.
+How they collide. Each is a box collider that joins the goalie's own rigidbody, and copies its layer, tag, physics material and contact flags from one of that goalie's leg pad colliders, so the puck and other players' sticks treat it as a pad. The goalie's own stick passes through both. The mitt is drawn as an ellipsoid inside its box; the puck hits the box. A swinging glove or blocker deflects the puck but adds no swing of its own to it, as with pads. Neither is ever placed into the ice: one that would dip below the surface is lifted until it clears, so a low glove cannot jack the goalie up.
 
-How they look. Code-built shapes in the team colour, using the leg pads' own material. If first person hides the pads it hides these too.
+How they look. Code-built shapes in the team colour, using the leg pads' own material. If first person hides the pads it hides these too. The goalie wearing them sees their own pair at 75% opacity, so the play shows through; everyone else sees them solid. That copy is the pad material switched to blended. If the pad shader cannot blend it falls back to a flat unlit shader, and the client's `Logs\Puck.log` has one `Goalie glove/blocker: your own glove and blocker are drawn ...` line saying which was used.
 
 Limits:
 
@@ -296,7 +297,7 @@ Puck scale, the goalie leg pad offset and the goalie leg pad scale are server st
 
 ### Server to client sync
 
-When a client connects, `DashFall.ServerBridge` sends `PPKB/GoalTweaks` (arena and goal config) and `Tweaks.PluginCore` sends `CPT_sync_padscale` (goalie leg pad scale, three floats) and `CPT_sync_gloveblocker` (goalie blocker and glove: two switches and thirteen floats) followed by `CPT_sync_config` (physics plus companion-visible flags) via Netcode `CustomMessagingManager`. Receipt of `PPKB/GoalTweaks` flips `_hasSyncedTweaks=true` on the client. This is the single gate that authorises the client to apply server-side state. Clients without this gate stay fully vanilla.
+When a client connects, `DashFall.ServerBridge` sends `PPKB/GoalTweaks` (arena and goal config) and `Tweaks.PluginCore` sends `CPT_sync_padscale` (goalie leg pad scale, three floats) and `CPT_sync_gloveblocker` (goalie blocker and glove: two switches and fifteen floats) followed by `CPT_sync_config` (physics plus companion-visible flags) via Netcode `CustomMessagingManager`. Receipt of `PPKB/GoalTweaks` flips `_hasSyncedTweaks=true` on the client. This is the single gate that authorises the client to apply server-side state. Clients without this gate stay fully vanilla.
 
 ## Vanilla server safety
 

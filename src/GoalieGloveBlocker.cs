@@ -5,27 +5,34 @@
 // where they hang: EnableGoalieBlocker and EnableGoalieGlove, each with its own
 // size and offset fields. Either can be on without the other.
 //
-//   Blocker  a board on the stick hand, in front of the stick. Its centre follows the
-//            positioner's shaft target, the point the top of the stick is pulled
-//            toward, and it turns with the stick: its long side lies along the line
-//            from the blade target up to the shaft target, its face looks out the
-//            way the goalie faces. The stick itself is a separate rigidbody dragged
-//            to those targets by a PID and lags behind, so the blocker is where the
-//            stick is being aimed, not where it has got to.
+//   Blocker  a board on the stick hand, standing upright in front of the stick. Its
+//            centre follows the positioner's shaft target, the point the top of the
+//            stick is pulled toward. It is fixed to the stick's own frame: its face
+//            looks out square to the stick's line over the ice, which is forward
+//            with the stick where it starts, and stays on that same side of the
+//            stick wherever the stick goes. Swing the stick right round and the
+//            board comes round with it, to behind the stick. The stick itself is a
+//            separate rigidbody dragged to those targets by a PID and lags behind,
+//            so the blocker is where the stick is being aimed, not where it has got to.
 //   Glove    a mitt on the other hand, the side the stick's blade rests on, held out
 //            to that side of the goalie's own centre line like a hand. With the
 //            stick at its starting aim it is at its configured spot. From there it
-//            follows the stick's aim, a fraction of the way: it lifts when the stick
-//            is lifted and sweeps a little the way the stick sweeps. The sweep is
-//            capped, so it stays on its own side with the stick all the way across.
+//            follows the stick's aim: straight up when the stick is lifted and
+//            straight down when it is lowered, by a configured distance at the
+//            stick's limits, and a little sideways the way the stick sweeps. The
+//            sweep is capped, so it stays on its own side with the stick all the way
+//            across. The goalie wearing them sees both drawn see-through.
 //
-// What went wrong before, so it is not tried again. Laid out in the positioner's own
-// axes, the blocker lay flat (the shaft target stays level whatever the shaft does)
-// and the glove sat out in front (the aim pivot rests turned toward the blade).
-// Upright in the goalie's axes, the blocker ignored the stick's tilt and stood too
-// high. Rigidly following the aim pivot, the glove swung round to the front of the
-// goalie as soon as the stick left its starting aim, because the pivot is not on the
+// What went wrong before, so it is not tried again. Laid out in the shaft target's
+// own axes with the long side along the stick, the blocker lay flat. Upright in the
+// goalie's axes, it ignored the stick altogether and stood too high. Lying along the
+// stick with its face held toward the goalie's front, it was horizontal (the stick
+// is nearer level than upright) and stayed in front however the stick was turned.
+// Rigidly following the aim pivot, the glove swung round to the front of the goalie
+// as soon as the stick left its starting aim, because the pivot is not on the
 // goalie's centre line but out in front of it, and a full swing is most of a turn.
+// On an arm that turned upward with the stick, the glove could not get low or high
+// enough: the stick only has 40 degrees of travel below its starting aim.
 //
 // Three things this rests on.
 //
@@ -69,10 +76,10 @@ namespace DashFallMod
     {
         public const string MessageName = "CPT_sync_gloveblocker";
 
-        // One uint of switches (bit 0 blocker, bit 1 glove) and thirteen floats.
+        // One uint of switches (bit 0 blocker, bit 1 glove) and fifteen floats.
         // Positional like ConfigSyncPackage, so size-checked the same way. Both features
         // ride in one message so a client never holds half of an update.
-        public const int WireSizeBytes = 4 + 13 * 4;
+        public const int WireSizeBytes = 4 + 15 * 4;
 
         private const uint BlockerBit = 1u;
         private const uint GloveBit = 1u << 1;
@@ -109,13 +116,16 @@ namespace DashFallMod
             public Part Blocker;
             public Part Glove;
             public float GloveSwing;
+            public float GloveReachUp;
+            public float GloveReachDown;
         }
 
         private static bool Same(in Part a, in Part b) =>
             a.Enabled == b.Enabled && a.Size == b.Size && a.Offset == b.Offset;
 
         private static bool Same(in Settings a, in Settings b) =>
-            Same(a.Blocker, b.Blocker) && Same(a.Glove, b.Glove) && a.GloveSwing == b.GloveSwing;
+            Same(a.Blocker, b.Blocker) && Same(a.Glove, b.Glove) && a.GloveSwing == b.GloveSwing
+            && a.GloveReachUp == b.GloveReachUp && a.GloveReachDown == b.GloveReachDown;
 
         private static float Num(float v, float fallback, float min, float max)
         {
@@ -136,7 +146,9 @@ namespace DashFallMod
             s.Blocker.Offset = ClampOffset(s.Blocker.Offset);
             s.Glove.Size = ClampSize(s.Glove.Size);
             s.Glove.Offset = ClampOffset(s.Glove.Offset);
-            s.GloveSwing = Num(s.GloveSwing, 1f, 0f, 1f);
+            s.GloveSwing = Num(s.GloveSwing, 0f, 0f, 1f);
+            s.GloveReachUp = Num(s.GloveReachUp, 0f, 0f, MaxOffset);
+            s.GloveReachDown = Num(s.GloveReachDown, 0f, 0f, MaxOffset);
             return s;
         }
 
@@ -159,6 +171,8 @@ namespace DashFallMod
                     Offset = new Vector3(c.GoalieGloveOffsetX, c.GoalieGloveOffsetY, c.GoalieGloveOffsetZ),
                 },
                 GloveSwing = c.GoalieGloveSwing,
+                GloveReachUp = c.GoalieGloveReachUp,
+                GloveReachDown = c.GoalieGloveReachDown,
             });
         }
 
@@ -217,9 +231,9 @@ namespace DashFallMod
         /// <summary>One of the two, as built on one goalie.</summary>
         private sealed class PartObjects
         {
-            public Transform Anchor;      // glove only: sits on the aim pivot and turns with it, parent of Root
+            public Transform Anchor;      // glove only: on the goalie's centre line, turns for the sweep, parent of Root
             public Transform Follow;      // what this is posed from: shaft target (blocker), aim pivot (glove)
-            public Transform Blade;       // blocker only: the blade target, the other end of the stick's line
+            public Transform Blade;       // blocker only: the blade target, whose rotation is the stick's
             public GameObject Root;       // carries the collider
             public BoxCollider Collider;
             public Transform Visual;      // null on a headless server
@@ -244,7 +258,11 @@ namespace DashFallMod
             // Worked out in ApplyLayout, read every tick.
             public float GloveSide = -1f;     // -1 the goalie's left, +1 the right
             public Vector2 RestAim;           // the stick's starting aim: x pitch, y yaw, degrees
+            public float PitchUpRange = DefaultPitchUpRange;       // degrees of aim from there to the stick's highest
+            public float PitchDownRange = DefaultPitchDownRange;   // and to its lowest
+            public float BlockerFaceSign = 1f;   // which way along the stick's own right the board faces
             public Vector3 BlockerOffset;     // metres, in the board's own axes, X already mirrored
+            public Vector3 GloveRest;         // metres from the anchor, with the stick at its starting aim
             public Quaternion BlockerRotation = Quaternion.identity;   // last good one, see PoseBlocker
 
             // Server only: the goalie's own stick, which must pass through both.
@@ -302,7 +320,7 @@ namespace DashFallMod
 
         /// <summary>
         /// Runs after vanilla has rotated the aim pivot and placed the targets for this
-        /// tick, on every peer, so the glove anchor is written from this tick's pose.
+        /// tick, on every peer, so both are posed from this tick's aim and targets.
         ///
         /// Building happens here, lazily, rather than in a spawn hook, because nothing a
         /// build needs is guaranteed at any one spawn: the positioner is parented to the
@@ -412,7 +430,7 @@ namespace DashFallMod
 
             if (rig.Version != _version || rig.Handedness != sp.Handedness) ApplyLayout(rig, sp, s);
             PoseBlocker(rig);
-            PoseGlove(rig, s.GloveSwing);
+            PoseGlove(rig, s);
 
             if (IsServer)
             {
@@ -536,6 +554,8 @@ namespace DashFallMod
                 {
                     // The game hangs the shaft target on the blade target (see
                     // StickPositioner.PrepareShaftTarget), so the parent is the fallback.
+                    // Either way this is the transform the game turns to the stick's
+                    // heading each tick, in PositionBladeTarget.
                     GameObject bladeObject = _bladeTargetRef != null ? _bladeTargetRef(sp) : null;
                     p.Blade = bladeObject != null ? bladeObject.transform : followObject.transform.parent;
                 }
@@ -666,9 +686,15 @@ namespace DashFallMod
 
         private static float Inv(float v) => Mathf.Abs(v) < 1e-4f ? 1f : 1f / v;
 
+        // The game's own aim limits (PlayerInput: pitch -25..80 from a start of 40), used
+        // only if they cannot be read.
+        private const float DefaultPitchUpRange = 65f;
+        private const float DefaultPitchDownRange = 40f;
+
         /// <summary>
-        /// The stick's starting aim (x pitch, y yaw, in degrees) and which side of the
-        /// goalie it points to (-1 left, +1 right).
+        /// The stick's starting aim (x pitch, y yaw, in degrees), which side of the
+        /// goalie it points to (-1 left, +1 right), and how many degrees of pitch the
+        /// aim has above and below it.
         ///
         /// That side is the glove's. Seen in game: a stick whose aim rests to the left
         /// has its blade out to the left and its top hand, where the blocker goes, on
@@ -676,11 +702,13 @@ namespace DashFallMod
         /// the rest yaw the game itself uses rather than from a rule about what Left and
         /// Right mean, so it stays right if a game build flips that convention.
         /// </summary>
-        private static void ReadRest(StickPositioner sp, out Vector2 rest, out float side)
+        private static void ReadRest(StickPositioner sp, out Vector2 rest, out float side, out float upRange, out float downRange)
         {
             // Mirrors PlayerInput.GetInitialStickRaycastOriginAngle, which is private:
             // the prefab's angle, yaw negated for a left-handed player.
             rest = Vector2.zero;
+            upRange = DefaultPitchUpRange;
+            downRange = DefaultPitchDownRange;
             bool known = false;
             try
             {
@@ -689,6 +717,9 @@ namespace DashFallMod
                 {
                     rest = _initialAimRef(input);
                     if (sp.Handedness == PlayerHandedness.Left) rest.y = -rest.y;
+                    // A lower pitch is a higher stick, so "up" runs to the minimum.
+                    upRange = Mathf.Max(1f, rest.x - input.MinimumStickRaycastOriginAngle.x);
+                    downRange = Mathf.Max(1f, input.MaximumStickRaycastOriginAngle.x - rest.x);
                     known = true;
                 }
             }
@@ -711,16 +742,24 @@ namespace DashFallMod
             rig.Version = _version;
             rig.Handedness = sp.Handedness;
 
-            ReadRest(sp, out rig.RestAim, out rig.GloveSide);
+            ReadRest(sp, out rig.RestAim, out rig.GloveSide, out rig.PitchUpRange, out rig.PitchDownRange);
+
+            // The stick's frame looks from the hand end down to the blade, with its
+            // right square to that and level. A stick resting with its blade out to
+            // the goalie's left therefore has its right pointing the way the goalie
+            // faces, and one resting to the right has it pointing back at the net.
+            rig.BlockerFaceSign = -rig.GloveSide;
 
             PartObjects b = rig.Blocker;
             if (b != null && b.Root != null)
             {
                 Transform t = b.Root.transform;
                 t.localScale = InverseScale(t.parent);
-                // X is toward the stick hand's own side, away from the body, so one
-                // number serves both handednesses. Position and rotation are PoseBlocker's.
-                rig.BlockerOffset = new Vector3(-rig.GloveSide * s.Blocker.Offset.x, s.Blocker.Offset.y, s.Blocker.Offset.z);
+                // The board's own X runs away from the blade when it faces along the
+                // stick's right and toward the blade when it faces the other way, so
+                // the same sign that picks the face turns "toward the knob" into the
+                // board's axes. Position and rotation are PoseBlocker's.
+                rig.BlockerOffset = new Vector3(rig.BlockerFaceSign * s.Blocker.Offset.x, s.Blocker.Offset.y, s.Blocker.Offset.z);
                 b.Collider.center = Vector3.zero;
                 b.Collider.size = s.Blocker.Size;
                 if (b.Visual != null) b.Visual.localScale = s.Blocker.Size;
@@ -735,8 +774,10 @@ namespace DashFallMod
                 t.localScale = Vector3.one;
                 t.localRotation = Quaternion.identity;
                 // From the goalie's centre line, at the aim pivot's height: the anchor
-                // PoseGlove keeps there is what this is measured from.
-                t.localPosition = new Vector3(rig.GloveSide * s.Glove.Offset.x, s.Glove.Offset.y, s.Glove.Offset.z);
+                // PoseGlove keeps there is what this is measured from. PoseGlove also
+                // writes the position, every tick, with the lift added.
+                rig.GloveRest = new Vector3(rig.GloveSide * s.Glove.Offset.x, s.Glove.Offset.y, s.Glove.Offset.z);
+                t.localPosition = rig.GloveRest;
                 g.Collider.center = Vector3.zero;
                 g.Collider.size = s.Glove.Size;
                 // A unit sphere is one unit across, so this is the ellipsoid that just
@@ -745,87 +786,113 @@ namespace DashFallMod
             }
         }
 
-        // How far the board's face leans back from "straight ahead" toward "straight
-        // up". Not zero, so that a stick pointing dead ahead still has a face direction.
-        private const float BlockerFaceLift = 0.35f;
-
         /// <summary>
-        /// The blocker is held the way a hand on the stick would hold it.
+        /// The blocker is a board strapped to the hand that holds the stick: upright,
+        /// and fixed to the stick, so it is on the same side of the stick whichever way
+        /// the stick points.
         ///
-        /// Its long side runs along the stick, taken as the line from the blade target up
-        /// to the shaft target: the two points the game pulls the stick's two handles to,
-        /// so the stick ends up along it. The shaft target's own rotation is no use for
-        /// this, it is the blade's heading over the ice and stays level. Its face looks
-        /// out the way the goalie faces, as near as it can while staying square to the
-        /// stick. Its centre is the shaft target plus the configured offset, measured in
-        /// the board's own axes: along the stick, and out in front of it.
+        /// The game turns the blade target to look from the stick's focus point, near
+        /// the hand, down to the blade (StickPositioner.PositionBladeTarget), and pulls
+        /// the stick into that rotation with its roll held at zero (Stick.Server_ResetRoll).
+        /// That transform's right is therefore the stick's own level sideways direction.
+        /// The board faces along it, on the side that is the goalie's front with the
+        /// stick where it starts. Aim the stick across to the other side and the focus
+        /// point ends up on the far side of the blade: the stick has turned round, its
+        /// right now points back at the net, and the board has gone round with it to
+        /// what is now behind the stick.
+        ///
+        /// Upright is the world's up, not the goalie's: it is what the stick's own
+        /// frame is built on, so the board and the stick stay square to each other when
+        /// the goalie leans or goes down.
         /// </summary>
         private static void PoseBlocker(Rig rig)
         {
             PartObjects b = rig.Blocker;
             if (b == null || b.Root == null || b.Follow == null) return;
 
-            Transform t = b.Root.transform;
-            Transform frame = t.parent;
-            if (frame == null) return;
-
-            Vector3 hand = b.Follow.position;
-
-            // Up the stick, from the blade toward the knob.
-            Vector3 along = b.Blade != null ? hand - b.Blade.position : frame.up;
-            if (along.sqrMagnitude < 1e-6f) along = frame.up;
-            along.Normalize();
-
-            // The goalie's forward, with what lies along the stick taken out of it.
-            Vector3 want = frame.forward + frame.up * BlockerFaceLift;
-            Vector3 face = want - along * Vector3.Dot(want, along);
-            // The stick pointing straight down that line has no "front". Keep the last
-            // rotation rather than let the board spin on the spot.
+            Transform stick = b.Blade != null ? b.Blade : b.Follow;
+            Vector3 face = stick.right * rig.BlockerFaceSign;
+            face.y = 0f;
+            // Level already unless the stick's frame has been rolled by something. A
+            // face with nothing level left in it keeps the last rotation rather than
+            // letting the board spin on the spot.
             if (face.sqrMagnitude > 0.01f)
-                rig.BlockerRotation = Quaternion.LookRotation(face.normalized, along);
+                rig.BlockerRotation = Quaternion.LookRotation(face.normalized, Vector3.up);
 
+            Transform t = b.Root.transform;
             t.rotation = rig.BlockerRotation;
-            t.position = hand + rig.BlockerRotation * rig.BlockerOffset;
+            t.position = b.Follow.position + rig.BlockerRotation * rig.BlockerOffset;
+            KeepAboveIce(t, b.Collider);
         }
 
-        // The glove's sweep to either side of its configured spot, and its lift above
-        // and below it, never go past these, whatever GoalieGloveSwing is set to. The
-        // sweep cap is what keeps the glove on its own side: the stick's aim travels the
-        // best part of half a turn from one side to the other, and a glove that went
-        // all that way with it would end up on the blocker's side.
+        // The ice is the plane y = 0: the game itself clamps the blade target to it
+        // (StickPositioner.TrySolveBladePosition).
+        private const float IceClearance = 0.01f;
+
+        /// <summary>
+        /// Stops this file from posing a box into the ice. These are part of the
+        /// goalie's rigidbody and are on the pads' layer, which rests on the ice, so a
+        /// glove lowered through the surface would jack the goalie up off it. A box
+        /// that would dip below is lifted straight up until its lowest corner clears.
+        /// </summary>
+        private static void KeepAboveIce(Transform t, BoxCollider box)
+        {
+            if (box == null) return;
+            Vector3 size = box.size;
+            float half = 0.5f * (Mathf.Abs(t.right.y) * size.x + Mathf.Abs(t.up.y) * size.y + Mathf.Abs(t.forward.y) * size.z);
+            Vector3 p = t.position;
+            float low = p.y - half;
+            if (low >= IceClearance) return;
+            p.y += IceClearance - low;
+            t.position = p;
+        }
+
+        // The glove's sweep to either side of its configured spot never goes past this,
+        // whatever GoalieGloveSwing is set to. It is what keeps the glove on its own
+        // side: the stick's aim travels the best part of half a turn from one side to
+        // the other, and a glove that went all that way with it would end up on the
+        // blocker's side.
         private const float GloveMaxSweep = 30f;
-        private const float GloveMaxLift = 40f;
 
         /// <summary>
         /// The glove hangs on an arm from the goalie's centre line, at the aim pivot's
-        /// height, and the arm follows the stick's aim. Not round the aim pivot itself:
-        /// that sits out in front of the goalie, and a glove carried round it leaves its
-        /// side at once.
+        /// height. Not on the aim pivot itself: that sits out in front of the goalie,
+        /// and a glove carried round it leaves its side at once.
         ///
-        /// With the stick at its starting aim the arm is not turned at all and the glove
-        /// is at its configured spot. Aim the stick across and the arm sweeps the same
-        /// way about the upright axis, by GoalieGloveSwing of the angle. Lift the stick
-        /// and the arm lifts, about the goalie's forward axis, by the same fraction.
+        /// With the stick at its starting aim the glove is at its configured spot. Aim
+        /// the stick across and the arm sweeps the same way about the upright axis, by
+        /// GoalieGloveSwing of the angle. Lift the stick and the glove rises straight
+        /// up, lower it and the glove drops straight down: the fraction of the way the
+        /// aim has gone toward its limit is the fraction of GoalieGloveReachUp or
+        /// GoalieGloveReachDown the glove has moved. A distance at the limit rather
+        /// than a share of the angle, because the aim has less travel below its start
+        /// than above it and the glove has further to go down than up.
         /// </summary>
-        private static void PoseGlove(Rig rig, float swing)
+        private static void PoseGlove(Rig rig, in Settings s)
         {
             PartObjects g = rig.Glove;
-            if (g == null || g.Anchor == null || g.Follow == null) return;
+            if (g == null || g.Root == null || g.Anchor == null || g.Follow == null) return;
 
             // The game writes the pivot's rotation as Euler(pitch, yaw, 0), so these
-            // come back as it wrote them.
+            // come back as it wrote them. It is the smoothed aim, the one the stick is
+            // being moved by, not the raw input.
             Vector3 aim = g.Follow.localEulerAngles;
             float yaw = Mathf.DeltaAngle(rig.RestAim.y, aim.y);
             float pitch = Mathf.DeltaAngle(rig.RestAim.x, aim.x);
 
-            float sweep = Mathf.Clamp(yaw * swing, -GloveMaxSweep, GloveMaxSweep);
-            // A lower pitch is a higher stick. A positive turn about forward carries the
-            // goalie's right up and the left down, so an arm out to the right lifts with
-            // a positive turn and an arm out to the left with a negative one.
-            float lift = Mathf.Clamp(-pitch * swing, -GloveMaxLift, GloveMaxLift) * rig.GloveSide;
+            float sweep = Mathf.Clamp(yaw * s.GloveSwing, -GloveMaxSweep, GloveMaxSweep);
+            // A lower pitch is a higher stick.
+            float lift = pitch < 0f
+                ? s.GloveReachUp * Mathf.Clamp01(-pitch / rig.PitchUpRange)
+                : -s.GloveReachDown * Mathf.Clamp01(pitch / rig.PitchDownRange);
 
             g.Anchor.localPosition = new Vector3(0f, g.Follow.localPosition.y, 0f);
-            g.Anchor.localRotation = Quaternion.AngleAxis(sweep, Vector3.up) * Quaternion.AngleAxis(lift, Vector3.forward);
+            g.Anchor.localRotation = Quaternion.AngleAxis(sweep, Vector3.up);
+            // The anchor only turns about its own upright axis, so "up" inside it is
+            // still the goalie's up.
+            Transform t = g.Root.transform;
+            t.localPosition = rig.GloveRest + new Vector3(0f, lift, 0f);
+            KeepAboveIce(t, g.Collider);
         }
 
         // ------------------------------------------------------------------ visuals
@@ -833,10 +900,17 @@ namespace DashFallMod
         private static readonly string[] _textureProps = { "_BaseMap", "_MainTex", "_BumpMap" };
         private static readonly string[] _colorProps = { "_BaseColor", "_Color" };
 
-        // One material per pad material and team, shared by every glove and blocker
-        // drawn with it. A few entries for the life of the process.
-        private static readonly Dictionary<(Material, PlayerTeam), Material> _materials =
-            new Dictionary<(Material, PlayerTeam), Material>();
+        // How solid the goalie's own glove and blocker are drawn on that goalie's own
+        // screen. They sit between the camera and the play, so the wearer sees through
+        // them; everyone else sees them solid.
+        private const float OwnOpacity = 0.75f;
+
+        // One material per pad material, team and "is the wearer's own", shared by
+        // every glove and blocker drawn with it. A few entries for the life of the process.
+        private static readonly Dictionary<(Material, PlayerTeam, bool), Material> _materials =
+            new Dictionary<(Material, PlayerTeam, bool), Material>();
+
+        private static bool _loggedSeeThrough;
 
         /// <summary>
         /// A board for the blocker, an ellipsoid for the mitt. The asset bundle the mod
@@ -871,7 +945,11 @@ namespace DashFallMod
             Player player = rig.Positioner != null ? rig.Positioner.Player : null;
             if (player != null) team = player.Team;
 
-            Material mat = GetMaterial(padRenderer, team);
+            // The local player's own, on this screen only. A positioner keeps its
+            // player for life, so this is settled once, here.
+            bool mine = player != null && player.IsLocalPlayer;
+
+            Material mat = GetMaterial(padRenderer, team, mine);
             if (mat != null) mr.sharedMaterial = mat;
 
             if (padRenderer != null)
@@ -895,13 +973,19 @@ namespace DashFallMod
         /// <summary>
         /// The pad's own material, so the shader and its lighting match the pads, with
         /// the textures taken off (a pad's texture wrapped round a cube is noise) and
-        /// the colour set to the team's.
+        /// the colour set to the team's. <paramref name="seeThrough"/> is the wearer's
+        /// own copy, drawn at OwnOpacity.
         /// </summary>
-        private static Material GetMaterial(Renderer padRenderer, PlayerTeam team)
+        private static Material GetMaterial(Renderer padRenderer, PlayerTeam team, bool seeThrough)
         {
             Material source = padRenderer != null ? padRenderer.sharedMaterial : null;
-            var key = (source, team);
+            var key = (source, team, seeThrough);
             if (_materials.TryGetValue(key, out Material cached) && cached != null) return cached;
+
+            Color color;
+            try { color = PlayerUtils.GetTeamColor(team); }
+            catch { color = Color.gray; }
+            color.a = seeThrough ? OwnOpacity : 1f;
 
             Material mat;
             if (source != null)
@@ -914,19 +998,77 @@ namespace DashFallMod
                 if (shader == null) return null;   // keep the primitive's default material
                 mat = new Material(shader);
             }
-            mat.name = "CA Goalie Glove Blocker " + team;
-
-            Color color;
-            try { color = PlayerUtils.GetTeamColor(team); }
-            catch { color = Color.gray; }
 
             foreach (string prop in _textureProps)
                 if (mat.HasProperty(prop)) mat.SetTexture(prop, null);
+
+            if (seeThrough && !TryMakeSeeThrough(mat))
+            {
+                // The pad's shader has its blending baked in. Sprites/Default is the
+                // one shader this mod already relies on finding that always blends. It
+                // is flat, with no lighting, which is the price of seeing through it.
+                Shader flat = Shader.Find("Sprites/Default");
+                string was = mat.shader != null ? mat.shader.name : "none";
+                if (flat != null)
+                {
+                    UnityEngine.Object.Destroy(mat);
+                    mat = new Material(flat);
+                }
+                LogSeeThrough(flat != null
+                    ? $"the pad shader '{was}' cannot blend, so your own glove and blocker are drawn flat with '{flat.name}'"
+                    : $"the pad shader '{was}' cannot blend and no shader that can was found, so your own glove and blocker are drawn solid");
+            }
+            else if (seeThrough)
+            {
+                LogSeeThrough($"your own glove and blocker are drawn at {OwnOpacity:P0} with the pad shader '{mat.shader.name}'");
+            }
+
+            mat.name = "CA Goalie Glove Blocker " + team + (seeThrough ? " Own" : "");
             foreach (string prop in _colorProps)
                 if (mat.HasProperty(prop)) mat.SetColor(prop, color);
 
             _materials[key] = mat;
             return mat;
+        }
+
+        /// <summary>
+        /// Switches a copy of the pad's material from solid to blended, the way the
+        /// render pipeline's own material inspector does it: the blend factors and the
+        /// depth write are material properties on the pipeline's lit shaders, and the
+        /// queue moves it behind everything solid. The alpha then comes from the base
+        /// colour. False when the shader has no such properties, which means its
+        /// blending is fixed and nothing set here would show.
+        /// </summary>
+        private static bool TryMakeSeeThrough(Material mat)
+        {
+            if (!mat.HasProperty("_SrcBlend") || !mat.HasProperty("_DstBlend") || !mat.HasProperty("_ZWrite"))
+                return false;
+
+            if (mat.HasProperty("_Surface")) mat.SetFloat("_Surface", 1f);       // transparent
+            if (mat.HasProperty("_Blend")) mat.SetFloat("_Blend", 0f);           // plain alpha
+            if (mat.HasProperty("_AlphaClip")) mat.SetFloat("_AlphaClip", 0f);
+            mat.SetFloat("_SrcBlend", (float)UnityEngine.Rendering.BlendMode.SrcAlpha);
+            mat.SetFloat("_DstBlend", (float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+            if (mat.HasProperty("_SrcBlendAlpha")) mat.SetFloat("_SrcBlendAlpha", (float)UnityEngine.Rendering.BlendMode.One);
+            if (mat.HasProperty("_DstBlendAlpha")) mat.SetFloat("_DstBlendAlpha", (float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+            mat.SetFloat("_ZWrite", 0f);
+
+            mat.DisableKeyword("_ALPHATEST_ON");
+            mat.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+            mat.SetOverrideTag("RenderType", "Transparent");
+            // Out of the depth prepass, or it would hide what is behind it after all.
+            mat.SetShaderPassEnabled("DepthOnly", false);
+            mat.SetShaderPassEnabled("DepthNormals", false);
+            mat.renderQueue = (int)UnityEngine.Rendering.RenderQueue.Transparent;
+            return true;
+        }
+
+        /// <summary>Once per run, on the wearer's own client: which way the see-through copy was made.</summary>
+        private static void LogSeeThrough(string what)
+        {
+            if (_loggedSeeThrough) return;
+            _loggedSeeThrough = true;
+            CompetitiveAdjustments.ConfigManager.Log("Goalie glove/blocker: " + what + ".");
         }
 
         // ------------------------------------------------------------------ server upkeep
@@ -1187,6 +1329,8 @@ namespace DashFallMod
                     WriteVector(writer, s.Glove.Size);
                     WriteVector(writer, s.Glove.Offset);
                     writer.WriteValueSafe(s.GloveSwing);
+                    writer.WriteValueSafe(s.GloveReachUp);
+                    writer.WriteValueSafe(s.GloveReachDown);
                     cmm.SendNamedMessage(MessageName, targetId, writer);
                 }
             }
@@ -1253,6 +1397,8 @@ namespace DashFallMod
                 s.Glove.Size = ReadVector(reader);
                 s.Glove.Offset = ReadVector(reader);
                 reader.ReadValueSafe(out s.GloveSwing);
+                reader.ReadValueSafe(out s.GloveReachUp);
+                reader.ReadValueSafe(out s.GloveReachDown);
 
                 _synced = Sanitize(s);
                 ReapplyAll();
