@@ -5,21 +5,30 @@
 // where they hang: EnableGoalieBlocker and EnableGoalieGlove, each with its own
 // size and offset fields. Either can be on without the other.
 //
-//   Blocker  a board on the stick hand. Child of the positioner's shaft target, the
-//            point the top of the stick is pulled toward. The stick itself is a
-//            separate rigidbody dragged there by a PID and lags behind, so the
+//   Blocker  an upright board in front of the stick hand. It sits on the positioner's
+//            shaft target, the point the top of the stick is pulled toward, and
+//            faces the way the goalie faces. The stick itself is a separate
+//            rigidbody dragged to that point by a PID and lags behind, so the
 //            blocker is where the stick is being aimed, not where it has got to.
-//   Glove    a mitt on the other hand. Follows the positioner's aim pivot (the
-//            "raycast origin" the game rotates by the stick aim input), at a fixed
-//            offset on the non-stick side, so it swings the same way as the stick.
+//   Glove    a mitt on the other hand, the side the stick's blade rests on. It
+//            hangs beside the positioner's aim pivot (the "raycast origin" the game
+//            rotates by the stick aim input). With the stick at its starting aim the
+//            glove is at its configured spot beside the goalie; from there it swings
+//            with the aim, the same way and as far as the stick does.
+//
+// Both are laid out in the goalie's own axes (right, up, forward), not the stick's.
+// The first version hung the blocker on the shaft target's axes and the glove on the
+// aim pivot's, and both were wrong in game: the shaft target is level whatever the
+// shaft does, which laid the board flat, and the aim pivot rests turned well round
+// toward the blade, which put a glove "beside the aim" out in front of the goalie.
 //
 // Three things this rests on.
 //
 // 1. No networking of its own. StickPositioner.FixedUpdate has no server check: every
 //    peer rotates the aim pivot and places the blade and shaft targets on every
-//    physics tick, from the replicated aim input. Anything hung on those transforms
-//    therefore moves on every peer, which is exactly how the leg pads already work
-//    (PlayerLegPad is not networked either, each peer poses its own copy).
+//    physics tick, from the replicated aim input. Anything posed from those
+//    transforms therefore moves on every peer, which is exactly how the leg pads
+//    already work (PlayerLegPad is not networked either, each peer poses its own copy).
 //
 // 2. They are pads, physically. The positioner is a transform child of the PlayerBody,
 //    so a collider under it with no rigidbody of its own joins the body's compound
@@ -203,8 +212,8 @@ namespace DashFallMod
         /// <summary>One of the two, as built on one goalie.</summary>
         private sealed class PartObjects
         {
-            public Transform Anchor;      // glove only: follows the aim pivot, parent of Root
-            public Transform Pivot;       // glove only: the positioner's raycast origin
+            public Transform Anchor;      // glove only: sits on the aim pivot and turns with it, parent of Root
+            public Transform Follow;      // what this is posed from: shaft target (blocker), aim pivot (glove)
             public GameObject Root;       // carries the collider
             public BoxCollider Collider;
             public Transform Visual;      // null on a headless server
@@ -225,6 +234,10 @@ namespace DashFallMod
 
             public PlayerHandedness Handedness;
             public int Version = -1;
+
+            // Worked out in ApplyLayout, read every tick.
+            public Quaternion RestInverse = Quaternion.identity;   // undoes the aim pivot's starting rotation
+            public Vector3 BlockerOffset;                          // in the blocker's parent's units
 
             // Server only: the goalie's own stick, which must pass through both.
             public Stick Stick;
@@ -251,6 +264,15 @@ namespace DashFallMod
         private static readonly AccessTools.FieldRef<StickPositioner, GameObject> _shaftTargetRef = TryFieldRef<GameObject>("shaftTarget");
         private static readonly AccessTools.FieldRef<StickPositioner, LayerMask> _rayMaskRef = TryFieldRef<LayerMask>("raycastLayerMask");
 
+        // The aim the game resets a stick to, before handedness mirrors its yaw.
+        private static readonly AccessTools.FieldRef<PlayerInput, Vector2> _initialAimRef = TryInitialAimRef();
+
+        private static AccessTools.FieldRef<PlayerInput, Vector2> TryInitialAimRef()
+        {
+            try { return AccessTools.FieldRefAccess<PlayerInput, Vector2>("initialStickRaycastOriginAngle"); }
+            catch { return null; }
+        }
+
         // Null when the field is not there, which the build below reports once and
         // then treats as "cannot build", the same idiom as BoardBounceAdjustments_Patch.
         private static AccessTools.FieldRef<StickPositioner, T> TryFieldRef<T>(string name)
@@ -261,6 +283,7 @@ namespace DashFallMod
 
         private static bool _warnedFields;
         private static bool _warnedPads;
+        private static bool _warnedRest;
         private static bool _warnedTick;
         private static bool _warnedSize;
         private static bool _loggedDiag;
@@ -378,6 +401,7 @@ namespace DashFallMod
             }
 
             if (rig.Version != _version || rig.Handedness != sp.Handedness) ApplyLayout(rig, sp, s);
+            PoseBlocker(rig);
             PoseGloveAnchor(rig, s.GloveSwing);
 
             if (IsServer)
@@ -456,13 +480,16 @@ namespace DashFallMod
                 return false;
             }
 
-            GameObject hostObject = isGlove ? _raycastOriginRef(sp) : _shaftTargetRef(sp);
-            if (hostObject == null) return false;
+            GameObject pivotObject = _raycastOriginRef(sp);
+            GameObject followObject = isGlove ? pivotObject : _shaftTargetRef(sp);
+            if (pivotObject == null || followObject == null) return false;
 
-            // The glove does not hang ON the aim pivot but beside it, under the same
-            // parent, on an anchor this file poses each tick. That is what lets
-            // GoalieGloveSwing follow only part of the pivot's rotation.
-            Transform host = isGlove ? hostObject.transform.parent : hostObject.transform;
+            // Neither hangs ON the transform it follows. Both go under the aim pivot's
+            // parent, which is the frame the aim angles are measured in: its forward is
+            // the goalie's forward, where the pivot's own forward is wherever the stick
+            // points and the shaft target's is wherever the blade is. This file then
+            // poses them from the shaft target and the pivot each tick.
+            Transform host = pivotObject.transform.parent;
             if (host == null) return false;
 
             if (!TryFindPadSource(rig.Body, out Collider padCollider, out Renderer padRenderer))
@@ -492,9 +519,9 @@ namespace DashFallMod
                     anchor.layer = layer;
                     anchor.transform.SetParent(host, false);
                     p.Anchor = anchor.transform;
-                    p.Pivot = hostObject.transform;
                     parent = anchor.transform;
                 }
+                p.Follow = followObject.transform;
 
                 var go = new GameObject(isGlove ? GloveName : BlockerName);
                 go.layer = layer;
@@ -622,10 +649,54 @@ namespace DashFallMod
 
         private static float Inv(float v) => Mathf.Abs(v) < 1e-4f ? 1f : 1f / v;
 
+        /// <summary>
+        /// The aim pivot's rotation with the stick at its starting aim, and which side
+        /// of the goalie that aim points to (-1 left, +1 right).
+        ///
+        /// That side is the glove's. Seen in game: a stick whose aim rests to the left
+        /// has its blade out to the left and its top hand, where the blocker goes, on
+        /// the right, which leaves the left hand for the glove. The side is taken from
+        /// the rest yaw the game itself uses rather than from a rule about what Left and
+        /// Right mean, so it stays right if a game build flips that convention.
+        /// </summary>
+        private static void ReadRest(StickPositioner sp, out Quaternion rest, out float side)
+        {
+            // Mirrors PlayerInput.GetInitialStickRaycastOriginAngle, which is private:
+            // the prefab's angle, yaw negated for a left-handed player.
+            Vector2 angle = Vector2.zero;
+            bool known = false;
+            try
+            {
+                PlayerInput input = sp.Player != null ? sp.Player.PlayerInput : null;
+                if (_initialAimRef != null && input != null)
+                {
+                    angle = _initialAimRef(input);
+                    if (sp.Handedness == PlayerHandedness.Left) angle.y = -angle.y;
+                    known = true;
+                }
+            }
+            catch { }
+
+            if (!known && !_warnedRest)
+            {
+                _warnedRest = true;
+                CompetitiveAdjustments.ConfigManager.LogWarning(
+                    "Goalie glove/blocker: could not read the stick's starting aim, so the glove is placed as if " +
+                    "the stick started aimed straight ahead. It may sit on the wrong side; this game build needs a mod update.");
+            }
+
+            rest = Quaternion.Euler(angle);
+            if (Mathf.Abs(angle.y) >= 1f) side = Mathf.Sign(angle.y);
+            else side = sp.Handedness == PlayerHandedness.Left ? -1f : 1f;
+        }
+
         private static void ApplyLayout(Rig rig, StickPositioner sp, Settings s)
         {
             rig.Version = _version;
             rig.Handedness = sp.Handedness;
+
+            ReadRest(sp, out Quaternion rest, out float gloveSide);
+            rig.RestInverse = Quaternion.Inverse(rest);
 
             PartObjects b = rig.Blocker;
             if (b != null && b.Root != null)
@@ -633,10 +704,13 @@ namespace DashFallMod
                 Transform t = b.Root.transform;
                 Vector3 inv = InverseScale(t.parent);
                 t.localScale = inv;
+                // Upright and facing the way the goalie faces, whatever the stick does.
                 t.localRotation = Quaternion.identity;
-                // The offset is metres along the shaft target's axes; localPosition is in
-                // the shaft target's own units.
-                t.localPosition = Vector3.Scale(s.Blocker.Offset, inv);
+                // X is toward the stick hand's own side, away from the body, so one
+                // number serves both handednesses. Kept in the parent's units, because
+                // PoseBlocker adds it to a position measured in them.
+                rig.BlockerOffset = Vector3.Scale(
+                    new Vector3(-gloveSide * s.Blocker.Offset.x, s.Blocker.Offset.y, s.Blocker.Offset.z), inv);
                 b.Collider.center = Vector3.zero;
                 b.Collider.size = s.Blocker.Size;
                 if (b.Visual != null) b.Visual.localScale = s.Blocker.Size;
@@ -647,18 +721,10 @@ namespace DashFallMod
             {
                 g.Anchor.localScale = InverseScale(g.Anchor.parent);
 
-                // The stick rests on the side the game aims it at spawn:
-                // PlayerInput.GetInitialStickRaycastOriginAngle negates its yaw for a
-                // left-handed player. With the prefab's yaw positive that is the left
-                // for Left and the right for Right, so the glove goes the other way.
-                // GoalieGloveOffsetX may be negative, which is the fix from the config
-                // if a game build ever flips that sign.
-                float side = sp.Handedness == PlayerHandedness.Left ? 1f : -1f;
-
                 Transform t = g.Root.transform;
                 t.localScale = Vector3.one;
                 t.localRotation = Quaternion.identity;
-                t.localPosition = new Vector3(s.Glove.Offset.x * side, s.Glove.Offset.y, s.Glove.Offset.z);
+                t.localPosition = new Vector3(gloveSide * s.Glove.Offset.x, s.Glove.Offset.y, s.Glove.Offset.z);
                 g.Collider.center = Vector3.zero;
                 g.Collider.size = s.Glove.Size;
                 // A unit sphere is one unit across, so this is the ellipsoid that just
@@ -668,18 +734,37 @@ namespace DashFallMod
         }
 
         /// <summary>
-        /// The anchor sits on the aim pivot and turns with it. At a swing of 1 it turns
-        /// exactly as far, which is the glove rigidly attached to the pivot. Below 1 it
-        /// turns that fraction of the way from straight ahead, pitch and yaw alike.
+        /// The blocker's centre is the shaft target, moved by the configured offset in
+        /// the goalie's axes. Only the position follows the target: its rotation is the
+        /// blade's heading over the ice, which says nothing about how a hand is held.
+        /// </summary>
+        private static void PoseBlocker(Rig rig)
+        {
+            PartObjects b = rig.Blocker;
+            if (b == null || b.Root == null || b.Follow == null) return;
+
+            Transform t = b.Root.transform;
+            Transform parent = t.parent;
+            if (parent == null) return;
+            t.localPosition = parent.InverseTransformPoint(b.Follow.position) + rig.BlockerOffset;
+        }
+
+        /// <summary>
+        /// The anchor sits on the aim pivot and turns by however far the pivot has
+        /// turned from the stick's starting aim. So at the starting aim the glove is at
+        /// its configured spot in the goalie's axes, and from there it goes round the
+        /// pivot with the stick: across when the stick is swept across, up when it is
+        /// raised. At a swing of 1 it turns exactly as far as the pivot does, which is
+        /// the glove rigidly attached to it. Below 1 it turns that fraction of the way.
         /// </summary>
         private static void PoseGloveAnchor(Rig rig, float swing)
         {
             PartObjects g = rig.Glove;
-            if (g == null || g.Anchor == null || g.Pivot == null) return;
+            if (g == null || g.Anchor == null || g.Follow == null) return;
 
-            Quaternion aim = g.Pivot.localRotation;
-            g.Anchor.localPosition = g.Pivot.localPosition;
-            g.Anchor.localRotation = swing >= 1f ? aim : Quaternion.Slerp(Quaternion.identity, aim, swing);
+            Quaternion turned = g.Follow.localRotation * rig.RestInverse;
+            g.Anchor.localPosition = g.Follow.localPosition;
+            g.Anchor.localRotation = swing >= 1f ? turned : Quaternion.Slerp(Quaternion.identity, turned, swing);
         }
 
         // ------------------------------------------------------------------ visuals
