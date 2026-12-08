@@ -213,7 +213,7 @@ namespace CompetitiveAdjustments {
         // goalie's own stick never collides with their own pads, and
         // DisableGoalieStickBodyCollision still keeps a goalie's stick off the other
         // goalie's pads.  Server-side physics only, not synced.
-        public bool StickPadCollision = true;
+        public bool StickPadCollision = false;
         // What a stick cannot push or turn: to the stick, that part of another player is
         // a wall. See src/StickOnBodyImmovable.cs. One switch each for a skater's body,
         // a goalie's body (leg pads excluded) and a goalie's leg pads. They do not
