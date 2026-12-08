@@ -232,6 +232,10 @@ namespace DashFallMod
             public float NextIgnoreAt;
             public float NextStickRescanAt;
 
+            // Server only: the pad collider the setup was copied from, see FollowPadLayerRule.
+            public Collider PadSource;
+            public float NextPadFollowAt;
+
             // Server only, first rig only: what the diagnostics line compares against.
             public bool DiagArmed;
             public float DiagAt;
@@ -359,8 +363,9 @@ namespace DashFallMod
 
             if (added || removedBlocker || removedGlove)
             {
-                rig.Version = -1;   // lay out again
-                rig.Stick = null;   // and take the own-stick ignores again, below
+                rig.Version = -1;         // lay out again
+                rig.Stick = null;         // and take the own-stick ignores again, below
+                rig.NextPadFollowAt = 0f; // and the pad's layer overrides
                 OnCollidersChanged(rig.Body, added);
             }
 
@@ -378,6 +383,7 @@ namespace DashFallMod
             if (IsServer)
             {
                 UpkeepStickIgnores(rig, sp, now);
+                FollowPadLayerRule(rig, now);
                 if (rig.DiagArmed && now >= rig.DiagAt) LogDiagnostics(rig, sp);
             }
         }
@@ -472,6 +478,7 @@ namespace DashFallMod
             }
 
             ArmDiagnostics(rig, padCollider);
+            rig.PadSource = padCollider;
 
             var p = new PartObjects();
             try
@@ -825,6 +832,40 @@ namespace DashFallMod
                 if (blocker != null) CompetitivePuckTweaks.src.StickPatch.SetIgnore(sc, blocker, true);
                 if (glove != null) CompetitivePuckTweaks.src.StickPatch.SetIgnore(sc, glove, true);
             }
+        }
+
+        /// <summary>
+        /// StickPadCollision decides whether sticks meet a goalie's leg pads by writing
+        /// the stick layer into each pad collider's include and exclude overrides, and
+        /// it finds those colliders under PlayerLegPad, where these are not. The copy
+        /// made at build time is whatever the pad carried at that moment, so a config
+        /// edit afterwards (or StickBodyCollision going off, which puts the pads back to
+        /// vanilla) would leave the glove and blocker on the old rule while the pads
+        /// moved to the new one. Following the pad they were copied from keeps "they are
+        /// pads" true without that feature having to know these exist.
+        ///
+        /// The goalie's own stick is unaffected either way: a pair ignored one by one
+        /// stays ignored whatever the layer overrides say.
+        /// </summary>
+        private static void FollowPadLayerRule(Rig rig, float now)
+        {
+            if (now < rig.NextPadFollowAt) return;
+            rig.NextPadFollowAt = now + IgnoreInterval;
+
+            Collider pad = rig.PadSource;
+            if (pad == null) return;   // Unity null: the pad went, keep what we have
+
+            LayerMask include = pad.includeLayers, exclude = pad.excludeLayers;
+            FollowPad(rig.Blocker, include, exclude);
+            FollowPad(rig.Glove, include, exclude);
+        }
+
+        private static void FollowPad(PartObjects part, LayerMask include, LayerMask exclude)
+        {
+            Collider c = part != null ? part.Collider : null;
+            if (c == null) return;
+            if (c.includeLayers.value != include.value) c.includeLayers = include;
+            if (c.excludeLayers.value != exclude.value) c.excludeLayers = exclude;
         }
 
         /// <summary>

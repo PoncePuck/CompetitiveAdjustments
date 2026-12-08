@@ -47,9 +47,14 @@ namespace DashFallMod.Client
         private readonly Dictionary<KeyChord, List<string>> _skaterChordToActions = new Dictionary<KeyChord, List<string>>();
         private readonly Dictionary<KeyChord, List<string>> _goalieChordToActions = new Dictionary<KeyChord, List<string>>();
 
+        // For each bound chord, the bigger bound chords that contain it: Ctrl+C for C. Only a
+        // chord that has one is listed, so both stay empty until a combination overlaps
+        // another bind. See IsShadowed.
+        private readonly Dictionary<KeyChord, KeyChord[]> _skaterLargerChords = new Dictionary<KeyChord, KeyChord[]>();
+        private readonly Dictionary<KeyChord, KeyChord[]> _goalieLargerChords = new Dictionary<KeyChord, KeyChord[]>();
+
         // Input listeners
         private readonly List<InputAction> _allIA = new List<InputAction>();
-        private readonly Dictionary<InputAction, List<KeyChord>> _iaToChords = new Dictionary<InputAction, List<KeyChord>>();
         private readonly Dictionary<KeyChord, double> _lastFireAt = new Dictionary<KeyChord, double>();
         private readonly HashSet<KeyChord> _downChords = new HashSet<KeyChord>();
 
@@ -86,6 +91,64 @@ namespace DashFallMod.Client
             BindActionList(_goalie.slideinfluencerightkey, "slideinfluenceright", _goalieChordToActions);
             BindActionList(_goalie.slideinfluenceforwardkey, "slideinfluenceforward", _goalieChordToActions);
             BindActionList(_goalie.slideinfluencebackwardkey, "slideinfluencebackward", _goalieChordToActions);
+
+            // The skating keys are skater binds like the rest, so they take part on both sides:
+            // a combination that contains one shadows it, and a skating combination shadows
+            // the smaller bind inside it.
+            var skaterChords = new HashSet<KeyChord>(_skaterChordToActions.Keys);
+            AddChords(skaterChords, _skater.lateralleftkey);
+            AddChords(skaterChords, _skater.lateralrightkey);
+            AddChords(skaterChords, _skater.carvekey);
+            IndexLargerChords(skaterChords, _skaterLargerChords);
+            IndexLargerChords(_goalieChordToActions.Keys, _goalieLargerChords);
+        }
+
+        private static void AddChords(HashSet<KeyChord> into, List<string> specs)
+        {
+            if (specs == null) return;
+            for (int i = 0; i < specs.Count; i++)
+                if (DashFallParsing.TryParseChord(specs[i], out KeyChord kc)) into.Add(kc);
+        }
+
+        private static void IndexLargerChords(IEnumerable<KeyChord> bound, Dictionary<KeyChord, KeyChord[]> into)
+        {
+            into.Clear();
+            var all = bound.ToList();
+            for (int i = 0; i < all.Count; i++)
+            {
+                var chord = all[i];
+                var larger = all.Where(other => other.Contains(chord)).ToArray();
+                if (larger.Length > 0) into[chord] = larger;
+            }
+        }
+
+        /// <summary>
+        /// The most specific bind wins. With C on one action and Ctrl+C on another, Ctrl+C
+        /// must not also be a press of C, so a chord does not count while a bigger bound
+        /// chord that contains it is held.
+        ///
+        /// Only a BOUND bigger chord does this. Ctrl, Shift and Alt are ordinary game keys
+        /// that are held most of the time, so a plain C still fires with Ctrl down when
+        /// nothing is bound to Ctrl+C.
+        /// </summary>
+        private bool IsShadowed(KeyChord kc, bool goalie)
+        {
+            var map = goalie ? _goalieLargerChords : _skaterLargerChords;
+            if (map.Count == 0 || !map.TryGetValue(kc, out var larger)) return false;
+            for (int i = 0; i < larger.Length; i++)
+                if (ChordStillHeld(larger[i])) return true;
+            return false;
+        }
+
+        /// <summary>
+        /// Held state of a skater bind that is read every frame instead of dispatched on its
+        /// press (the skating keys), under the same most-specific-wins rule as the rest.
+        /// </summary>
+        internal static bool SkaterChordActive(KeyChord kc)
+        {
+            if (!ChordStillHeld(kc)) return false;
+            var inst = _instance;
+            return inst == null || !inst.IsShadowed(kc, false);
         }
 
         // Get the action type for a given action name based on current role
@@ -293,6 +356,7 @@ namespace DashFallMod.Client
                 case KeyCode.Space: return kb.spaceKey?.isPressed ?? false;
                 case KeyCode.Tab: return kb.tabKey?.isPressed ?? false;
                 case KeyCode.Escape: return kb.escapeKey?.isPressed ?? false;
+                case KeyCode.CapsLock: return kb.capsLockKey?.isPressed ?? false;
                 case KeyCode.LeftShift: return kb.leftShiftKey?.isPressed ?? false;
                 case KeyCode.RightShift: return kb.rightShiftKey?.isPressed ?? false;
                 case KeyCode.LeftControl: return kb.leftCtrlKey?.isPressed ?? false;
@@ -362,100 +426,59 @@ namespace DashFallMod.Client
 
             foreach (var kc in all)
             {
-                // Modifier-only chords
-                if (kc.Keys.Length == 0 && (kc.Ctrl || kc.Shift || kc.Alt))
-                {
-                    var modPaths = new List<string>();
-                    if (kc.Ctrl) { modPaths.Add("<Keyboard>/leftCtrl"); modPaths.Add("<Keyboard>/rightCtrl"); }
-                    if (kc.Shift) { modPaths.Add("<Keyboard>/leftShift"); modPaths.Add("<Keyboard>/rightShift"); }
-                    if (kc.Alt) { modPaths.Add("<Keyboard>/leftAlt"); modPaths.Add("<Keyboard>/rightAlt"); }
-
-                    foreach (var path in modPaths.Distinct())
-                    {
-                        var ia = new InputAction(type: InputActionType.Button, binding: path);
-
-                        ia.performed += _ =>
-                        {
-                            if (ShouldBlockBinds()) return;
-                            if (!ChordStillHeld(kc)) return;
-
-                            // Use skater binds by default if role not yet detected
-                            bool goalie = _hasRoleCached ? IsGoalieNow() : false;
-                            var map = goalie ? _goalieChordToActions : _skaterChordToActions;
-                            if (_downChords.Contains(kc)) return;
-                            _downChords.Add(kc);
-                            if (map.TryGetValue(kc, out var acts) && acts.Count > 0)
-                                SendActionsToServer(acts, true);
-                        };
-
-                        ia.canceled += _ =>
-                        {
-                            if (!_downChords.Contains(kc)) return;
-                            if (ChordStillHeld(kc)) return;
-
-                            _downChords.Remove(kc);
-
-                            // Use skater binds by default if role not yet detected
-                            bool goalie = _hasRoleCached ? IsGoalieNow() : false;
-                            var map = goalie ? _goalieChordToActions : _skaterChordToActions;
-                            if (map.TryGetValue(kc, out var acts) && acts.Count > 0)
-                                if (!ShouldBlockBinds()) SendActionsToServer(acts, false);
-                        };
-
-                        ia.Enable();
-                        _allIA.Add(ia);
-                        _iaToChords[ia] = new List<KeyChord> { kc };
-                    }
-                    continue;
-                }
-
-                // Chords with non-modifier keys
+                // Every part of the chord is listened to, keys and modifiers alike, so it goes
+                // down on whichever part arrives last and comes up when any part is let go.
+                //
+                // The modifiers used to be listened to only by a chord made of nothing else.
+                // Ctrl+C then fired on Ctrl followed by C but not the other way round, which
+                // two keys pressed "together" are half the time, and letting go of Ctrl left
+                // a held action (slide influence, say) down until C was released as well.
+                var paths = new List<string>();
+                if (kc.Ctrl) { paths.Add("<Keyboard>/leftCtrl"); paths.Add("<Keyboard>/rightCtrl"); }
+                if (kc.Shift) { paths.Add("<Keyboard>/leftShift"); paths.Add("<Keyboard>/rightShift"); }
+                if (kc.Alt) { paths.Add("<Keyboard>/leftAlt"); paths.Add("<Keyboard>/rightAlt"); }
                 for (int keyIdx = 0; keyIdx < kc.Keys.Length; keyIdx++)
+                    if (DashFallParsing.TryGetInputPath(kc.Keys[keyIdx], out var path)) paths.Add(path);
+
+                foreach (var path in paths.Distinct())
                 {
-                    if (!DashFallParsing.TryGetInputPath(kc.Keys[keyIdx], out var path)) continue;
-
                     var ia = new InputAction(type: InputActionType.Button, binding: path);
-
-                    ia.performed += _ =>
-                    {
-                        // Use skater binds by default if role not yet detected
-                        bool goalie = _hasRoleCached ? IsGoalieNow() : false;
-                        if (ShouldBlockBinds()) return;
-                        if (!ChordStillHeld(kc)) return;
-
-                        var map = goalie ? _goalieChordToActions : _skaterChordToActions;
-                        if (_downChords.Contains(kc)) return;
-                        _downChords.Add(kc);
-                        if (map.TryGetValue(kc, out var acts) && acts.Count > 0)
-                        {
-                            SendActionsToServer(acts, true);
-                        }
-                    };
-
-                    ia.canceled += _ =>
-                    {
-                        if (!_downChords.Contains(kc)) return;
-                        if (ChordStillHeld(kc)) return;
-
-                        _downChords.Remove(kc);
-
-                        // Use skater binds by default if role not yet detected
-                        bool goalie = _hasRoleCached ? IsGoalieNow() : false;
-                        var map = goalie ? _goalieChordToActions : _skaterChordToActions;
-                        if (map.TryGetValue(kc, out var acts) && acts.Count > 0)
-                            if (!ShouldBlockBinds()) SendActionsToServer(acts, false);
-                    };
-
+                    ia.performed += _ => OnChordDown(kc);
+                    ia.canceled += _ => OnChordUp(kc);
                     ia.Enable();
                     _allIA.Add(ia);
-                    if (!_iaToChords.TryGetValue(ia, out var list))
-                    {
-                        list = new List<KeyChord>();
-                        _iaToChords[ia] = list;
-                    }
-                    list.Add(kc);
                 }
             }
+        }
+
+        private void OnChordDown(KeyChord kc)
+        {
+            if (ShouldBlockBinds()) return;
+            if (!ChordStillHeld(kc)) return;
+            if (_downChords.Contains(kc)) return;
+
+            // Use skater binds by default if role not yet detected
+            bool goalie = _hasRoleCached ? IsGoalieNow() : false;
+            if (IsShadowed(kc, goalie)) return;
+
+            _downChords.Add(kc);
+            var map = goalie ? _goalieChordToActions : _skaterChordToActions;
+            if (map.TryGetValue(kc, out var acts) && acts.Count > 0)
+                SendActionsToServer(acts, true);
+        }
+
+        private void OnChordUp(KeyChord kc)
+        {
+            if (!_downChords.Contains(kc)) return;
+            if (ChordStillHeld(kc)) return;
+
+            _downChords.Remove(kc);
+
+            // Use skater binds by default if role not yet detected
+            bool goalie = _hasRoleCached ? IsGoalieNow() : false;
+            var map = goalie ? _goalieChordToActions : _skaterChordToActions;
+            if (map.TryGetValue(kc, out var acts) && acts.Count > 0)
+                if (!ShouldBlockBinds()) SendActionsToServer(acts, false);
         }
 
         private void ClearInputActions()
@@ -467,7 +490,6 @@ namespace DashFallMod.Client
                 try { ia.Dispose(); } catch { }
             }
             _allIA.Clear();
-            _iaToChords.Clear();
             _lastFireAt.Clear();
             _downChords.Clear();
             _lastTapTime.Clear();
