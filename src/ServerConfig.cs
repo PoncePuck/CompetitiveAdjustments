@@ -422,23 +422,29 @@ namespace CompetitiveAdjustments {
         // stick raises the glove, by GoalieGloveReachUp metres with the stick
         // lifted as far as it goes, and lowering the stick lowers it, by
         // GoalieGloveReachDown metres with the stick pulled all the way down.
-        // Both 0..1.5. Sideways: GoalieGloveSwing (0..1) is the fraction of the
-        // stick's sweep the glove's arm turns by, capped at 30 degrees whatever
-        // this is set to, which is what keeps the glove on its side with the
-        // stick all the way across. All three at 0 leave the glove at its offset
-        // whatever the stick does.
+        // Sideways, outward: aiming the stick further out to the glove's own side
+        // than where it starts moves the glove straight out, by
+        // GoalieGloveReachOut metres with the stick as far out as it goes. The
+        // stick starts close to that limit, so this is a short push of the aim.
+        // All three reaches are 0..1.5. Sideways, across: GoalieGloveSwing (0..1)
+        // is the fraction of the stick's sweep toward the other side that the
+        // glove's arm turns by, capped at 30 degrees whatever this is set to,
+        // which is what keeps the glove on its side with the stick all the way
+        // across. All four at 0 leave the glove at its offset whatever the stick
+        // does.
         // The default size is an NHL catching glove, 18 inches from heel to tip
-        // and about 9.5 across (0.46 by 0.24 m), near enough as it is.
+        // and about 9.5 across (0.46 by 0.24 m), times 1.1.
         public bool EnableGoalieGlove = false;
-        public float GoalieGloveSizeX = 0.26f;
-        public float GoalieGloveSizeY = 0.46f;
-        public float GoalieGloveSizeZ = 0.13f;
+        public float GoalieGloveSizeX = 0.28f;
+        public float GoalieGloveSizeY = 0.50f;
+        public float GoalieGloveSizeZ = 0.14f;
         public float GoalieGloveOffsetX = 0.65f;
         public float GoalieGloveOffsetY = -0.05f;
         public float GoalieGloveOffsetZ = 0.30f;
         public float GoalieGloveSwing = 0.5f;
         public float GoalieGloveReachUp = 0.45f;
         public float GoalieGloveReachDown = 0.70f;
+        public float GoalieGloveReachOut = 0.35f;
 
         // --- Puck ---
         public float PuckMaxSpeed = 30f;
@@ -1187,7 +1193,7 @@ namespace CompetitiveAdjustments {
                 JsonUtility.FromJsonOverwrite(skatingJson, cfg.CompetitiveSkating);
 
             MigrateArenaScaleAxes(cfg, ParseConfigVersion(clean));
-            MigrateGoalieGloveBlocker(cfg, ParseConfigVersion(clean));
+            MigrateGoalieGloveBlocker(cfg, ParseConfigVersion(clean), clean);
 
             // Admin credentials live in the on-disk file only.  ParseConfig is
             // the disk path, so it is the one place we DO read the Admin block.
@@ -1233,14 +1239,19 @@ namespace CompetitiveAdjustments {
         /// lift the glove as one that only sweeps it). None of them can be converted,
         /// the old axes moved with the stick. They are put back to the defaults, and
         /// the two switches, which have always meant the same, are left alone.
-        /// GoalieGloveReachUp and GoalieGloveReachDown are new in 39, so an older file
-        /// has neither and gets the defaults without help.
+        /// The three GoalieGloveReach fields are new in 39, so an older file has none
+        /// of them and gets the defaults without help.
+        ///
+        /// 39 itself was written out by test builds before it was finished, with the
+        /// glove's default size still changing. Those files lack GoalieGloveReachOut,
+        /// the last field 39 gained, and are treated as one more old version.
         /// </summary>
-        private static void MigrateGoalieGloveBlocker(ServerConfig cfg, int storedVersion) {
+        private static void MigrateGoalieGloveBlocker(ServerConfig cfg, int storedVersion, string clean) {
             CompTweaksConfig c = cfg?.CompTweaks;
             if (c == null) return;
             // Before 33 the fields did not exist, so the file has none to put back.
-            if (storedVersion < 33 || storedVersion >= 39) return;
+            if (storedVersion < 33 || storedVersion > 39) return;
+            if (storedVersion == 39 && clean != null && clean.Contains("\"GoalieGloveReachOut\"")) return;
 
             var d = new CompTweaksConfig();
             bool changed =
@@ -1376,7 +1387,9 @@ namespace CompetitiveAdjustments {
                 // changed what their numbers mean and added no field, so those are
                 // caught by the version alone. See MigrateGoalieGloveBlocker.
                 || !clean.Contains("\"EnableGoalieBlocker\"")
-                || !clean.Contains("\"EnableGoalieGlove\"");
+                || !clean.Contains("\"EnableGoalieGlove\"")
+                // v39, added after its first test builds had written files out.
+                || !clean.Contains("\"GoalieGloveReachOut\"");
         }
 
         // Read the integer ConfigVersion, or -1 if absent/unparseable.  Parsing

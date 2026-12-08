@@ -76,10 +76,10 @@ namespace DashFallMod
     {
         public const string MessageName = "CPT_sync_gloveblocker";
 
-        // One uint of switches (bit 0 blocker, bit 1 glove) and fifteen floats.
+        // One uint of switches (bit 0 blocker, bit 1 glove) and sixteen floats.
         // Positional like ConfigSyncPackage, so size-checked the same way. Both features
         // ride in one message so a client never holds half of an update.
-        public const int WireSizeBytes = 4 + 15 * 4;
+        public const int WireSizeBytes = 4 + 16 * 4;
 
         private const uint BlockerBit = 1u;
         private const uint GloveBit = 1u << 1;
@@ -118,6 +118,7 @@ namespace DashFallMod
             public float GloveSwing;
             public float GloveReachUp;
             public float GloveReachDown;
+            public float GloveReachOut;
         }
 
         private static bool Same(in Part a, in Part b) =>
@@ -125,7 +126,7 @@ namespace DashFallMod
 
         private static bool Same(in Settings a, in Settings b) =>
             Same(a.Blocker, b.Blocker) && Same(a.Glove, b.Glove) && a.GloveSwing == b.GloveSwing
-            && a.GloveReachUp == b.GloveReachUp && a.GloveReachDown == b.GloveReachDown;
+            && a.GloveReachUp == b.GloveReachUp && a.GloveReachDown == b.GloveReachDown && a.GloveReachOut == b.GloveReachOut;
 
         private static float Num(float v, float fallback, float min, float max)
         {
@@ -149,6 +150,7 @@ namespace DashFallMod
             s.GloveSwing = Num(s.GloveSwing, 0f, 0f, 1f);
             s.GloveReachUp = Num(s.GloveReachUp, 0f, 0f, MaxOffset);
             s.GloveReachDown = Num(s.GloveReachDown, 0f, 0f, MaxOffset);
+            s.GloveReachOut = Num(s.GloveReachOut, 0f, 0f, MaxOffset);
             return s;
         }
 
@@ -173,6 +175,7 @@ namespace DashFallMod
                 GloveSwing = c.GoalieGloveSwing,
                 GloveReachUp = c.GoalieGloveReachUp,
                 GloveReachDown = c.GoalieGloveReachDown,
+                GloveReachOut = c.GoalieGloveReachOut,
             });
         }
 
@@ -260,6 +263,7 @@ namespace DashFallMod
             public Vector2 RestAim;           // the stick's starting aim: x pitch, y yaw, degrees
             public float PitchUpRange = DefaultPitchUpRange;       // degrees of aim from there to the stick's highest
             public float PitchDownRange = DefaultPitchDownRange;   // and to its lowest
+            public float YawOutRange = DefaultYawOutRange;         // and to its furthest out on the glove's side
             public float BlockerFaceSign = 1f;   // which way along the stick's own right the board faces
             public Vector3 BlockerOffset;     // metres, in the board's own axes, X already mirrored
             public Vector3 GloveRest;         // metres from the anchor, with the stick at its starting aim
@@ -690,11 +694,12 @@ namespace DashFallMod
         // only if they cannot be read.
         private const float DefaultPitchUpRange = 65f;
         private const float DefaultPitchDownRange = 40f;
+        private const float DefaultYawOutRange = 12.5f;   // yaw starts at 80 of a limit of 92.5
 
         /// <summary>
         /// The stick's starting aim (x pitch, y yaw, in degrees), which side of the
-        /// goalie it points to (-1 left, +1 right), and how many degrees of pitch the
-        /// aim has above and below it.
+        /// goalie it points to (-1 left, +1 right), and how many degrees the aim has
+        /// above it, below it, and further out to that side.
         ///
         /// That side is the glove's. Seen in game: a stick whose aim rests to the left
         /// has its blade out to the left and its top hand, where the blocker goes, on
@@ -702,13 +707,15 @@ namespace DashFallMod
         /// the rest yaw the game itself uses rather than from a rule about what Left and
         /// Right mean, so it stays right if a game build flips that convention.
         /// </summary>
-        private static void ReadRest(StickPositioner sp, out Vector2 rest, out float side, out float upRange, out float downRange)
+        private static void ReadRest(StickPositioner sp, out Vector2 rest, out float side, out float upRange, out float downRange, out float outRange)
         {
             // Mirrors PlayerInput.GetInitialStickRaycastOriginAngle, which is private:
             // the prefab's angle, yaw negated for a left-handed player.
             rest = Vector2.zero;
             upRange = DefaultPitchUpRange;
             downRange = DefaultPitchDownRange;
+            outRange = DefaultYawOutRange;
+            Vector2 min = Vector2.zero, max = Vector2.zero;
             bool known = false;
             try
             {
@@ -718,8 +725,10 @@ namespace DashFallMod
                     rest = _initialAimRef(input);
                     if (sp.Handedness == PlayerHandedness.Left) rest.y = -rest.y;
                     // A lower pitch is a higher stick, so "up" runs to the minimum.
-                    upRange = Mathf.Max(1f, rest.x - input.MinimumStickRaycastOriginAngle.x);
-                    downRange = Mathf.Max(1f, input.MaximumStickRaycastOriginAngle.x - rest.x);
+                    min = input.MinimumStickRaycastOriginAngle;
+                    max = input.MaximumStickRaycastOriginAngle;
+                    upRange = Mathf.Max(1f, rest.x - min.x);
+                    downRange = Mathf.Max(1f, max.x - rest.x);
                     known = true;
                 }
             }
@@ -735,6 +744,10 @@ namespace DashFallMod
 
             if (Mathf.Abs(rest.y) >= 1f) side = Mathf.Sign(rest.y);
             else side = sp.Handedness == PlayerHandedness.Left ? -1f : 1f;
+
+            // What is left of the yaw between the starting aim and the limit on its
+            // own side.
+            if (known) outRange = Mathf.Max(1f, side > 0f ? max.y - rest.y : rest.y - min.y);
         }
 
         private static void ApplyLayout(Rig rig, StickPositioner sp, Settings s)
@@ -742,7 +755,7 @@ namespace DashFallMod
             rig.Version = _version;
             rig.Handedness = sp.Handedness;
 
-            ReadRest(sp, out rig.RestAim, out rig.GloveSide, out rig.PitchUpRange, out rig.PitchDownRange);
+            ReadRest(sp, out rig.RestAim, out rig.GloveSide, out rig.PitchUpRange, out rig.PitchDownRange, out rig.YawOutRange);
 
             // The stick's frame looks from the hand end down to the blade, with its
             // right square to that and level. A stick resting with its blade out to
@@ -860,6 +873,9 @@ namespace DashFallMod
         /// and a glove carried round it leaves its side at once.
         ///
         /// With the stick at its starting aim the glove is at its configured spot. Aim
+        /// the stick further out to the glove's own side and the glove moves straight
+        /// out, GoalieGloveReachOut at the aim's limit; the starting aim is only a few
+        /// degrees short of that limit, so turning an arm by them would move nothing. Aim
         /// the stick across and the arm sweeps the same way about the upright axis, by
         /// GoalieGloveSwing of the angle; the glove on the end of it does not turn, it
         /// keeps facing the way the goalie faces. Lift the stick and the glove rises straight
@@ -881,7 +897,13 @@ namespace DashFallMod
             float yaw = Mathf.DeltaAngle(rig.RestAim.y, aim.y);
             float pitch = Mathf.DeltaAngle(rig.RestAim.x, aim.x);
 
-            float sweep = Mathf.Clamp(yaw * s.GloveSwing, -GloveMaxSweep, GloveMaxSweep);
+            // Sideways is two different moves. Toward the other side, across the
+            // goalie, the arm turns. Further out on the glove's own side the stick has
+            // only a few degrees left, and they push the glove straight out.
+            float outward = yaw * rig.GloveSide;
+            float sweep = 0f, reach = 0f;
+            if (outward > 0f) reach = s.GloveReachOut * Mathf.Clamp01(outward / rig.YawOutRange);
+            else sweep = Mathf.Clamp(yaw * s.GloveSwing, -GloveMaxSweep, GloveMaxSweep);
             // A lower pitch is a higher stick.
             float lift = pitch < 0f
                 ? s.GloveReachUp * Mathf.Clamp01(-pitch / rig.PitchUpRange)
@@ -892,7 +914,7 @@ namespace DashFallMod
             // The anchor only turns about its own upright axis, so "up" inside it is
             // still the goalie's up.
             Transform t = g.Root.transform;
-            t.localPosition = rig.GloveRest + new Vector3(0f, lift, 0f);
+            t.localPosition = rig.GloveRest + new Vector3(rig.GloveSide * reach, lift, 0f);
             // The arm's turn carries the glove sideways, and is then taken back out of
             // the glove itself: its face stays square to the way the goalie faces
             // wherever the stick has carried it, instead of angling in with the sweep.
@@ -908,7 +930,7 @@ namespace DashFallMod
         // How solid the goalie's own glove and blocker are drawn on that goalie's own
         // screen. They sit between the camera and the play, so the wearer sees through
         // them; everyone else sees them solid.
-        private const float OwnOpacity = 0.75f;
+        private const float OwnOpacity = 0.5f;
 
         // One material per pad material, team and "is the wearer's own", shared by
         // every glove and blocker drawn with it. A few entries for the life of the process.
@@ -1336,6 +1358,7 @@ namespace DashFallMod
                     writer.WriteValueSafe(s.GloveSwing);
                     writer.WriteValueSafe(s.GloveReachUp);
                     writer.WriteValueSafe(s.GloveReachDown);
+                    writer.WriteValueSafe(s.GloveReachOut);
                     cmm.SendNamedMessage(MessageName, targetId, writer);
                 }
             }
@@ -1404,6 +1427,7 @@ namespace DashFallMod
                 reader.ReadValueSafe(out s.GloveSwing);
                 reader.ReadValueSafe(out s.GloveReachUp);
                 reader.ReadValueSafe(out s.GloveReachDown);
+                reader.ReadValueSafe(out s.GloveReachOut);
 
                 _synced = Sanitize(s);
                 ReapplyAll();
