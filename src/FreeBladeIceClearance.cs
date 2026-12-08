@@ -161,7 +161,7 @@ namespace CompetitivePuckTweaks.src
 
                 float clearance = cfg.FreeBladeIceClearance;
                 if (float.IsNaN(clearance)) clearance = 0f;
-                clearance = Mathf.Clamp(clearance, 0f, MaxClearance);
+                clearance = Mathf.Clamp(clearance, -MaxClearance, MaxClearance);
 
                 float lift = SolveLift(__instance, stick, ___bladeTarget.transform, angle, lo, hi, clearance);
                 if (lift > 0f)
