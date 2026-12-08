@@ -243,6 +243,7 @@ Blocker, an upright board on the stick hand, in front of the stick. It is fixed 
 - `EnableGoalieBlocker`. Off by default.
 - `GoalieBlockerSizeX/Y/Z`. Default `0.28, 0.52, 0.12`. X is the width, Y the height, Z the thickness. Keep Z at 0.1 or more: a thinner board lets a fast puck through between two physics steps.
 - `GoalieBlockerOffsetX/Y/Z`. From the shaft target, default `-0.10, -0.08, 0.10`. X is along the stick's line over the ice: positive toward the knob, negative toward the blade. Y is up, so a negative Y lowers the blocker. Z is out of the board's face, and is what puts it in front of the stick rather than on it.
+- `GoalieBlockerTilt`. Degrees, `-90..90`, default `15`. Leans the board about its own face. Positive carries its top toward the blade's side, which is to the left for a goalie whose blade rests on the left; negative leans it the other way; `0` is dead upright.
 
 Glove, a mitt on the other hand, held out to that side of the goalie like a hand. Sizes and offsets are metres in the goalie's own axes:
 
@@ -267,7 +268,7 @@ How they look. Code-built shapes in the team colour, using the leg pads' own mat
 
 Limits:
 
-- Replays show neither. Stick aim is not recorded, so there is nothing to hang them on.
+- Replays record where each stick was, not where it was aimed. In a replay the blocker is therefore placed from the replayed stick itself, and the glove from the aim worked back out of where that stick's blade is. The glove's replayed position is close to the live one, not identical: the stick trails its aim and gets knocked about, and the glove follows the stick there.
 - When the game fades a player's model (its `MeshGhoster`), these do not fade with it: that fade only covers what is drawn under the player mesh, and these hang on the stick positioner.
 - The extra colliders shift the goalie's centre of mass and inertia slightly. The server logs the before and after values once.
 - A client older than mod build 7 has no handler for the sync message and draws neither, so a server with either switch on asks such a client to update.
@@ -298,7 +299,7 @@ Puck scale, the goalie leg pad offset and the goalie leg pad scale are server st
 
 ### Server to client sync
 
-When a client connects, `DashFall.ServerBridge` sends `PPKB/GoalTweaks` (arena and goal config) and `Tweaks.PluginCore` sends `CPT_sync_padscale` (goalie leg pad scale, three floats) and `CPT_sync_gloveblocker` (goalie blocker and glove: two switches and sixteen floats) followed by `CPT_sync_config` (physics plus companion-visible flags) via Netcode `CustomMessagingManager`. Receipt of `PPKB/GoalTweaks` flips `_hasSyncedTweaks=true` on the client. This is the single gate that authorises the client to apply server-side state. Clients without this gate stay fully vanilla.
+When a client connects, `DashFall.ServerBridge` sends `PPKB/GoalTweaks` (arena and goal config) and `Tweaks.PluginCore` sends `CPT_sync_padscale` (goalie leg pad scale, three floats) and `CPT_sync_gloveblocker` (goalie blocker and glove: two switches and seventeen floats) followed by `CPT_sync_config` (physics plus companion-visible flags) via Netcode `CustomMessagingManager`. Receipt of `PPKB/GoalTweaks` flips `_hasSyncedTweaks=true` on the client. This is the single gate that authorises the client to apply server-side state. Clients without this gate stay fully vanilla.
 
 ## Vanilla server safety
 

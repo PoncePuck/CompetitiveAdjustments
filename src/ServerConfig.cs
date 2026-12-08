@@ -397,6 +397,10 @@ namespace CompetitiveAdjustments {
         // X along the stick's line over the ice, positive toward the knob and
         // negative toward the blade; Y up, negative lowers it; Z out of the face,
         // which is what puts the board in front of the stick.
+        // GoalieBlockerTilt leans the board, in degrees, about its own face: a
+        // positive number carries its top toward the blade's side (to the left,
+        // for a goalie whose blade rests on the left), a negative one toward the
+        // knob's. -90..90, 0 is dead upright.
         // Sizes are clamped to 0.02..1, offsets to -1.5..1.5. See
         // GoalieGloveBlocker.cs. The default is the NHL's largest legal blocker,
         // 8 by 15 inches (0.20 by 0.38 m), times 1.4: the game's goalie is built
@@ -408,6 +412,7 @@ namespace CompetitiveAdjustments {
         public float GoalieBlockerOffsetX = -0.10f;
         public float GoalieBlockerOffsetY = -0.08f;
         public float GoalieBlockerOffsetZ = 0.10f;
+        public float GoalieBlockerTilt = 15f;
 
         // Goalie glove: a solid mitt on the other hand, which is the side the
         // stick's blade rests on. Independent of the blocker: either can be on
@@ -1389,7 +1394,8 @@ namespace CompetitiveAdjustments {
                 || !clean.Contains("\"EnableGoalieBlocker\"")
                 || !clean.Contains("\"EnableGoalieGlove\"")
                 // v39, added after its first test builds had written files out.
-                || !clean.Contains("\"GoalieGloveReachOut\"");
+                || !clean.Contains("\"GoalieGloveReachOut\"")
+                || !clean.Contains("\"GoalieBlockerTilt\"");
         }
 
         // Read the integer ConfigVersion, or -1 if absent/unparseable.  Parsing
