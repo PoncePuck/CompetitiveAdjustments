@@ -595,7 +595,7 @@ namespace CompetitiveAdjustments {
         // Single source of truth for the config schema version.  Bump this
         // whenever fields are added or removed so existing files are migrated
         // (merged onto the current defaults) on the next load.
-        public const int CURRENT_VERSION = 32;
+        public const int CURRENT_VERSION = 33;
         public int ConfigVersion = CURRENT_VERSION;
         // Top-level section enables.  Each gates a whole feature category so
         // a user who only wants one category can disable the others without
@@ -1256,7 +1256,10 @@ namespace CompetitiveAdjustments {
                 || !clean.Contains("\"DebugSpeedTrace\"")
                 // v32: slash put-back and its trace.
                 || !clean.Contains("\"SlashPutBack\"")
-                || !clean.Contains("\"DebugSlashTrace\"");
+                || !clean.Contains("\"DebugSlashTrace\"")
+                // v33: a free blade turned past the vanilla range is kept out of the ice.
+                || !clean.Contains("\"FreeBladeKeepAboveIce\"")
+                || !clean.Contains("\"FreeBladeIceClearance\"");
         }
 
         // Read the integer ConfigVersion, or -1 if absent/unparseable.  Parsing
