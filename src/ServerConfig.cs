@@ -117,6 +117,17 @@ namespace CompetitiveAdjustments {
 
         // --- Free Blade ---
         public bool FreeBladeEnabled = false;
+        // Stops a blade that has been turned past the vanilla range from sinking into the
+        // ice: the stick is raised just far enough that the lowest point of the blade
+        // rests on the surface (toe down, heel up).  A blade inside the vanilla range is
+        // never touched, so stock stick handling is unchanged; the correction comes in
+        // over the first two steps past that range.  Server only, and inert unless
+        // FreeBlade is on.  See src/FreeBladeIceClearance.cs.
+        public bool FreeBladeKeepAboveIce = true;
+        // Extra gap kept between the blade and the ice, in world units (-0.1 to 0.1).  The
+        // lift is worked out from the blade's collision shape; raise this by a
+        // centimetre or so (0.01) if the drawn blade still shows a sliver in the ice.
+        public float FreeBladeIceClearance = -0.085f;
 
         // --- Stick Spin Fatigue ---
         // A speed limit on the blade that a player earns by spinning it, aimed at the
@@ -584,7 +595,7 @@ namespace CompetitiveAdjustments {
         // Single source of truth for the config schema version.  Bump this
         // whenever fields are added or removed so existing files are migrated
         // (merged onto the current defaults) on the next load.
-        public const int CURRENT_VERSION = 32;
+        public const int CURRENT_VERSION = 33;
         public int ConfigVersion = CURRENT_VERSION;
         // Top-level section enables.  Each gates a whole feature category so
         // a user who only wants one category can disable the others without
@@ -1245,7 +1256,10 @@ namespace CompetitiveAdjustments {
                 || !clean.Contains("\"DebugSpeedTrace\"")
                 // v32: slash put-back and its trace.
                 || !clean.Contains("\"SlashPutBack\"")
-                || !clean.Contains("\"DebugSlashTrace\"");
+                || !clean.Contains("\"DebugSlashTrace\"")
+                // v33: a free blade turned past the vanilla range is kept out of the ice.
+                || !clean.Contains("\"FreeBladeKeepAboveIce\"")
+                || !clean.Contains("\"FreeBladeIceClearance\"");
         }
 
         // Read the integer ConfigVersion, or -1 if absent/unparseable.  Parsing

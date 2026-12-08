@@ -67,6 +67,22 @@ namespace CompetitivePuckTweaks.src
         }
 
         /// <summary>
+        /// The blade angle range the game gave this player, before FreeBlade widened it.
+        /// Falls back to the stock +/-4 for a player whose limits were never captured.
+        /// </summary>
+        internal static void GetVanillaBladeRange(Player player, out int min, out int max)
+        {
+            min = -4;
+            max = 4;
+            if (player == null) return;
+            if (_savedBladeAngles.TryGetValue(player.GetEntityId(), out var saved) && saved.min <= saved.max)
+            {
+                min = saved.min;
+                max = saved.max;
+            }
+        }
+
+        /// <summary>
         /// Re-apply or restore FreeBlade / HighSticking limits on all live players.
         /// Called from /reload and config sync receive so changes take effect at runtime.
         /// </summary>
