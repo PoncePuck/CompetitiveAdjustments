@@ -1000,7 +1000,7 @@ namespace DashFallMod
         private static readonly string[] _colorProps = { "_BaseColor", "_Color" };
 
         // How solid the goalie's own glove and blocker are drawn on that goalie's own
-        // screen. They sit between the camera and the play, so the wearer sees through
+        // screen. See MakeSeeThrough for how. They sit between the camera and the play, so the wearer sees through
         // them; everyone else sees them solid.
         private const float OwnOpacity = 0.5f;
 
@@ -1048,7 +1048,7 @@ namespace DashFallMod
             // player for life, so this is settled once, here.
             bool mine = player != null && player.IsLocalPlayer;
 
-            Material mat = GetMaterial(padRenderer, team, mine);
+            Material mat = GetMaterial(rig.Body, padRenderer, team, mine);
             if (mat != null) mr.sharedMaterial = mat;
 
             if (padRenderer != null)
@@ -1073,9 +1073,10 @@ namespace DashFallMod
         /// The pad's own material, so the shader and its lighting match the pads, with
         /// the textures taken off (a pad's texture wrapped round a cube is noise) and
         /// the colour set to the team's. <paramref name="seeThrough"/> is the wearer's
-        /// own copy, drawn at OwnOpacity.
+        /// own copy, drawn at OwnOpacity, which needs a different shader: see
+        /// MakeSeeThrough.
         /// </summary>
-        private static Material GetMaterial(Renderer padRenderer, PlayerTeam team, bool seeThrough)
+        private static Material GetMaterial(PlayerBody body, Renderer padRenderer, PlayerTeam team, bool seeThrough)
         {
             Material source = padRenderer != null ? padRenderer.sharedMaterial : null;
             var key = (source, team, seeThrough);
@@ -1084,82 +1085,119 @@ namespace DashFallMod
             Color color;
             try { color = PlayerUtils.GetTeamColor(team); }
             catch { color = Color.gray; }
-            color.a = seeThrough ? OwnOpacity : 1f;
+            color.a = 1f;
 
-            Material mat;
-            if (source != null)
-            {
-                mat = new Material(source);
-            }
-            else
-            {
-                Shader shader = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard") ?? Shader.Find("Sprites/Default");
-                if (shader == null) return null;   // keep the primitive's default material
-                mat = new Material(shader);
-            }
+            Material mat = seeThrough ? MakeSeeThrough(body, color) : null;
+            // Not cached when the see-through copy could not be made: the next glove
+            // built tries again rather than inheriting a solid one for good.
+            bool cache = mat != null || !seeThrough;
 
-            foreach (string prop in _textureProps)
-                if (mat.HasProperty(prop)) mat.SetTexture(prop, null);
-
-            if (seeThrough && !TryMakeSeeThrough(mat))
+            if (mat == null)
             {
-                // The pad's shader has its blending baked in. Sprites/Default is the
-                // one shader this mod already relies on finding that always blends. It
-                // is flat, with no lighting, which is the price of seeing through it.
-                Shader flat = Shader.Find("Sprites/Default");
-                string was = mat.shader != null ? mat.shader.name : "none";
-                if (flat != null)
+                if (source != null)
                 {
-                    UnityEngine.Object.Destroy(mat);
-                    mat = new Material(flat);
+                    mat = new Material(source);
                 }
-                LogSeeThrough(flat != null
-                    ? $"the pad shader '{was}' cannot blend, so your own glove and blocker are drawn flat with '{flat.name}'"
-                    : $"the pad shader '{was}' cannot blend and no shader that can was found, so your own glove and blocker are drawn solid");
-            }
-            else if (seeThrough)
-            {
-                LogSeeThrough($"your own glove and blocker are drawn at {OwnOpacity:P0} with the pad shader '{mat.shader.name}'");
+                else
+                {
+                    Shader shader = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard") ?? Shader.Find("Sprites/Default");
+                    if (shader == null) return null;   // keep the primitive's default material
+                    mat = new Material(shader);
+                }
+
+                foreach (string prop in _textureProps)
+                    if (mat.HasProperty(prop)) mat.SetTexture(prop, null);
+                foreach (string prop in _colorProps)
+                    if (mat.HasProperty(prop)) mat.SetColor(prop, color);
             }
 
             mat.name = "CA Goalie Glove Blocker " + team + (seeThrough ? " Own" : "");
-            foreach (string prop in _colorProps)
-                if (mat.HasProperty(prop)) mat.SetColor(prop, color);
-
-            _materials[key] = mat;
+            if (cache) _materials[key] = mat;
             return mat;
         }
 
-        /// <summary>
-        /// Switches a copy of the pad's material from solid to blended, the way the
-        /// render pipeline's own material inspector does it: the blend factors and the
-        /// depth write are material properties on the pipeline's lit shaders, and the
-        /// queue moves it behind everything solid. The alpha then comes from the base
-        /// colour. False when the shader has no such properties, which means its
-        /// blending is fixed and nothing set here would show.
-        /// </summary>
-        private static bool TryMakeSeeThrough(Material mat)
+        private static readonly AccessTools.FieldRef<MeshGhoster, Material> _ghostMaterialRef = TryGhostMaterialRef();
+
+        private static AccessTools.FieldRef<MeshGhoster, Material> TryGhostMaterialRef()
         {
-            if (!mat.HasProperty("_SrcBlend") || !mat.HasProperty("_DstBlend") || !mat.HasProperty("_ZWrite"))
-                return false;
+            try { return AccessTools.FieldRefAccess<MeshGhoster, Material>("ghostMaterial"); }
+            catch { return null; }
+        }
 
-            if (mat.HasProperty("_Surface")) mat.SetFloat("_Surface", 1f);       // transparent
-            if (mat.HasProperty("_Blend")) mat.SetFloat("_Blend", 0f);           // plain alpha
-            if (mat.HasProperty("_AlphaClip")) mat.SetFloat("_AlphaClip", 0f);
-            mat.SetFloat("_SrcBlend", (float)UnityEngine.Rendering.BlendMode.SrcAlpha);
-            mat.SetFloat("_DstBlend", (float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
-            if (mat.HasProperty("_SrcBlendAlpha")) mat.SetFloat("_SrcBlendAlpha", (float)UnityEngine.Rendering.BlendMode.One);
-            if (mat.HasProperty("_DstBlendAlpha")) mat.SetFloat("_DstBlendAlpha", (float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
-            mat.SetFloat("_ZWrite", 0f);
+        private static readonly string[] _ghostProps = { "_GhostFade", "_NearAlpha", "_FarAlpha" };
 
-            mat.DisableKeyword("_ALPHATEST_ON");
-            mat.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
-            mat.SetOverrideTag("RenderType", "Transparent");
-            // Out of the depth prepass, or it would hide what is behind it after all.
-            mat.SetShaderPassEnabled("DepthOnly", false);
-            mat.SetShaderPassEnabled("DepthNormals", false);
-            mat.renderQueue = (int)UnityEngine.Rendering.RenderQueue.Transparent;
+        /// <summary>
+        /// A material for the wearer's own glove and blocker, drawn at OwnOpacity.
+        ///
+        /// Not the pad's material with blending switched on. That was tried and drew
+        /// fully solid in game. The shader's source is not available to say why, but
+        /// the game does not fade players that way either: it ships a second shader
+        /// just for fading them, the one a goalie sees opponents in the crease through
+        /// (MeshGhoster, driven by CreaseGhostView), and swaps materials to it. That
+        /// shader is what is used here, as a copy of the material the game fades with.
+        ///
+        /// Going by the arithmetic MeshGhoster repeats for name tags (GhostAlphaAt), its
+        /// alpha runs from one down to a near and a far value, by distance from the
+        /// camera, scaled by a fade strength. Both ends are set to OwnOpacity and the
+        /// strength to full, so the result should be OwnOpacity at any distance.
+        ///
+        /// If that material cannot be reached, the fallback is Sprites/Default, a
+        /// shader this mod already relies on finding: flat, with no lighting, but it
+        /// does blend. Null when neither is there, and the caller draws solid.
+        /// </summary>
+        private static Material MakeSeeThrough(PlayerBody body, Color color)
+        {
+            Material ghost = FindGhostMaterial(body);
+            if (ghost != null && ghost.shader != null && HasAll(ghost, _ghostProps))
+            {
+                var mat = new Material(ghost);
+                foreach (string prop in _textureProps)
+                    if (mat.HasProperty(prop)) mat.SetTexture(prop, null);
+                foreach (string prop in _colorProps)
+                    if (mat.HasProperty(prop)) mat.SetColor(prop, color);
+                if (mat.HasProperty("_BaseOpacity")) mat.SetFloat("_BaseOpacity", 1f);
+                mat.SetFloat("_NearAlpha", OwnOpacity);
+                mat.SetFloat("_FarAlpha", OwnOpacity);
+                mat.SetFloat("_GhostFade", 1f);
+                LogSeeThrough($"your own glove and blocker are drawn at {OwnOpacity:P0} with the game's fade shader '{mat.shader.name}'");
+                return mat;
+            }
+
+            Shader flat = Shader.Find("Sprites/Default");
+            string why = ghost == null ? "the game's fade material was not found" : $"the game's fade shader '{(ghost.shader != null ? ghost.shader.name : "none")}' has changed";
+            if (flat != null)
+            {
+                var mat = new Material(flat);
+                color.a = OwnOpacity;
+                foreach (string prop in _colorProps)
+                    if (mat.HasProperty(prop)) mat.SetColor(prop, color);
+                LogSeeThrough($"{why}, so your own glove and blocker are drawn flat at {OwnOpacity:P0} with '{flat.name}'");
+                return mat;
+            }
+
+            LogSeeThrough($"{why} and no other shader that blends was found, so your own glove and blocker are drawn solid");
+            return null;
+        }
+
+        private static bool HasAll(Material mat, string[] props)
+        {
+            foreach (string prop in props)
+                if (!mat.HasProperty(prop)) return false;
             return true;
+        }
+
+        /// <summary>The material the game fades this body's model with, or null.</summary>
+        private static Material FindGhostMaterial(PlayerBody body)
+        {
+            if (_ghostMaterialRef == null || body == null) return null;
+            try
+            {
+                PlayerMesh mesh = body.PlayerMesh;
+                MeshGhoster ghoster = mesh != null ? mesh.GetComponent<MeshGhoster>() : null;
+                if (ghoster == null) ghoster = body.GetComponentInChildren<MeshGhoster>(true);
+                return ghoster != null ? _ghostMaterialRef(ghoster) : null;
+            }
+            catch { return null; }
         }
 
         /// <summary>Once per run, on the wearer's own client: which way the see-through copy was made.</summary>
