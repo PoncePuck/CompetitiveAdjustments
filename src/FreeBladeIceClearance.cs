@@ -30,20 +30,28 @@ namespace CompetitivePuckTweaks.src
     /// and the lowest point of the blade ends up resting on the ice: toe down, heel in the
     /// air, the way a real stick stands when it is turned over.
     ///
-    /// VANILLA IS LEFT ALONE, in two ways. A blade whose roll is inside the game's own
-    /// range is never touched, so a server with this on plays exactly as before for anyone
-    /// who stays within +/-4. And past that range the blade is not held to "no contact at
-    /// all" but to "no deeper than the vanilla range could have put it in this same pose":
-    /// the stock stick already dips a little at the ends of its range and at some reaches,
-    /// and correcting THAT would be a change to vanilla stick handling that nobody asked
-    /// for. It also makes the lift start from zero at the edge of the vanilla range rather
-    /// than jump.
+    /// VANILLA IS LEFT ALONE. A blade whose roll is inside the game's own range is never
+    /// touched, so a server with this on plays exactly as before for anyone who stays
+    /// within +/-4. The stock stick already dips a little at the ends of that range and at
+    /// some reaches, and correcting THAT would be a change to vanilla stick handling that
+    /// nobody asked for.
+    ///
+    /// Past the range the blade is held out of the ice altogether. The first version held
+    /// it only to "no deeper than the vanilla range could have put it in this same pose",
+    /// everywhere, and that allowance was plainly visible as a blade still standing in the
+    /// ice at a quarter turn. The allowance now exists only to join the two rules up: it
+    /// is whole at the edge of the vanilla range, so the lift starts from zero there
+    /// instead of jumping, and is gone AllowanceFadeDegrees further round.
     ///
     /// It is the TARGET that moves, not the stick. The stick is a rigidbody pulled to its
-    /// targets by two PID controllers, so it follows the lift with the same lag it follows
-    /// everything else with, and a fast spin through the bottom of the turn can still clip
-    /// the ice for a few frames. Correcting the stick's actual position instead would
-    /// fight those controllers.
+    /// targets by two PID controllers with no integral term, so it follows the lift with
+    /// the same lag it follows everything else with, and it does not sit exactly on its
+    /// target even at rest. Placing the target by geometry alone therefore leaves the
+    /// blade a little low. The second half of the lift closes that gap: a slow trim,
+    /// integrated from how deep the blade's hull ACTUALLY is at the stick's current pose,
+    /// added on top of the geometric lift and bounded by MaxTrim. It is slow enough to
+    /// stay out of the controllers' way, so a fast spin through the bottom of the turn
+    /// can still clip the ice for a few frames.
     ///
     /// Server only. The stick's forces are applied on the server and its pose is
     /// replicated; on a client the blade target only places three audio sources.
@@ -66,6 +74,23 @@ namespace CompetitivePuckTweaks.src
         // failure than a blade in the ice.
         private const float MaxLift = 0.6f;
 
+        // Past the vanilla range, the depth that range could reach is tolerated less and
+        // less, and not at all from this many degrees beyond it. Two stock steps.
+        private const float AllowanceFadeDegrees = 25f;
+
+        // The trim: metres of lift gained per second for each metre the blade is actually
+        // under the ice. The stick's own controllers settle in well under a tenth of a
+        // second, so this is several times slower than they are and cannot ring with them.
+        private const float TrimGain = 6f;
+
+        // The most the trim may add. It is there for the last centimetre or two; anything
+        // more means the stick is being held down by something, and that is not the
+        // positioner's to fight.
+        private const float MaxTrim = 0.03f;
+
+        // The widest clearance the config may ask for.
+        private const float MaxClearance = 0.1f;
+
         // How far above the blade target the ice probe starts, and how far down it looks.
         // A target higher above the ice than the difference cannot have a blade in it.
         private const float IceProbeUp = 0.5f;
@@ -86,8 +111,14 @@ namespace CompetitivePuckTweaks.src
         private static readonly ConditionalWeakTable<UnityEngine.Object, Vector3[]> _hulls =
             new ConditionalWeakTable<UnityEngine.Object, Vector3[]>();
 
+        private sealed class TrimState { public float Trim; public float At = float.NegativeInfinity; }
+
+        // Per stick, and gone with it.
+        private static readonly ConditionalWeakTable<Stick, TrimState> _trims =
+            new ConditionalWeakTable<Stick, TrimState>();
+
         private static int _iceMask = -1;
-        private static bool _loggedLayout;
+        private static float _nextDebugAt;
 
         private static AccessTools.FieldRef<T, F> TryFieldRef<T, F>(string name)
         {
@@ -128,7 +159,11 @@ namespace CompetitivePuckTweaks.src
                 float angle = Mathf.DeltaAngle(0f, player.PlayerInput.BladeAngleInput.ServerValue * step);
                 if (angle >= lo && angle <= hi) return;
 
-                float lift = SolveLift(__instance, stick, ___bladeTarget.transform, angle, lo, hi);
+                float clearance = cfg.FreeBladeIceClearance;
+                if (float.IsNaN(clearance)) clearance = 0f;
+                clearance = Mathf.Clamp(clearance, 0f, MaxClearance);
+
+                float lift = SolveLift(__instance, stick, ___bladeTarget.transform, angle, lo, hi, clearance);
                 if (lift > 0f)
                     ___bladeTarget.transform.position += Vector3.up * lift;
             }
@@ -148,12 +183,13 @@ namespace CompetitivePuckTweaks.src
 
         /// <summary>
         /// How far the blade target has to rise for the blade, rolled by
-        /// <paramref name="angle"/> degrees, to sit no deeper in the ice than the vanilla
-        /// range <paramref name="lo"/>..<paramref name="hi"/> could put it. 0 when it
-        /// already does, or when anything needed to tell is missing.
+        /// <paramref name="angle"/> degrees (outside the vanilla range
+        /// <paramref name="lo"/>..<paramref name="hi"/>), to rest
+        /// <paramref name="clearance"/> above the ice. 0 when it already does, or when
+        /// anything needed to tell is missing.
         /// </summary>
         private static float SolveLift(StickPositioner positioner, Stick stick, Transform bladeTarget,
-                                       float angle, float lo, float hi)
+                                       float angle, float lo, float hi, float clearance)
         {
             // The lift is applied to the blade target and relies on the shaft target
             // coming with it. The game parents one to the other; if a build ever stops
@@ -199,50 +235,88 @@ namespace CompetitivePuckTweaks.src
             Matrix4x4 afterRoll = Matrix4x4.Scale(container.localScale)
                                 * (container.worldToLocalMatrix * blade.transform.localToWorldMatrix);
 
-            float depth = iceY - LowestPoint(hull, beforeRoll, afterRoll, angle);
-            if (depth <= 0f) return 0f;     // clear of the ice: in the air, or simply not dipping
+            // The surface the blade is to rest on.
+            float floorY = iceY + clearance;
 
-            // The deepest the vanilla range gets in this pose. Never negative: a range that
-            // keeps the blade clear of the ice is no reason to demand the same clearance.
+            // 1. By geometry: how far under that surface the blade would be with the stick
+            //    sitting exactly on its target.
+            float depth = floorY - LowestPoint(hull, beforeRoll, afterRoll, angle);
+
+            // What is tolerated of it: the deepest the vanilla range gets in this same
+            // pose, fading to nothing over the first AllowanceFadeDegrees past the range.
+            // Never negative: a range that keeps the blade clear of the ice is no reason
+            // to demand the same clearance.
             float allowed = 0f;
-            int samples = Mathf.Clamp(Mathf.CeilToInt((hi - lo) / ReferenceSpacingDegrees) + 1, 2, MaxReferenceSamples);
-            for (int i = 0; i < samples; i++)
+            float beyond = angle > hi ? angle - hi : lo - angle;
+            float fade = 1f - Mathf.Clamp01(beyond / AllowanceFadeDegrees);
+            if (fade > 0f && depth > 0f)
             {
-                float reference = Mathf.Lerp(lo, hi, i / (float)(samples - 1));
-                float referenceDepth = iceY - LowestPoint(hull, beforeRoll, afterRoll, reference);
-                if (referenceDepth > allowed) allowed = referenceDepth;
-                if (allowed >= depth) return 0f;
+                int samples = Mathf.Clamp(Mathf.CeilToInt((hi - lo) / ReferenceSpacingDegrees) + 1, 2, MaxReferenceSamples);
+                for (int i = 0; i < samples; i++)
+                {
+                    float reference = Mathf.Lerp(lo, hi, i / (float)(samples - 1));
+                    float referenceDepth = iceY - LowestPoint(hull, beforeRoll, afterRoll, reference);
+                    if (referenceDepth > allowed) allowed = referenceDepth;
+                }
+                allowed *= fade;
             }
 
-            float lift = depth - allowed;
-            if (float.IsNaN(lift) || float.IsInfinity(lift)) return 0f;
+            float lift = Mathf.Max(0f, depth - allowed);
 
-            if (!_loggedLayout)
+            // 2. By measurement: how deep the hull really is, at the pose the stick has
+            //    right now. The stick hangs a little under its target and trails it when
+            //    it moves, so the geometric lift alone leaves the blade low; this
+            //    integrates what is left over into a bounded extra lift. A blade that is
+            //    clear of the ice integrates the other way, so the trim drains again as
+            //    soon as it is not needed.
+            float actualDepth = floorY - LowestPoint(hull, blade.transform.localToWorldMatrix);
+
+            TrimState state = _trims.GetOrCreateValue(stick);
+            float now = Time.fixedTime;
+            // Not run last tick: the blade has been back inside the vanilla range (or the
+            // feature off) since, and whatever the trim held belongs to an older pose.
+            if (now - state.At > Time.fixedDeltaTime * 1.5f || now < state.At) state.Trim = 0f;
+            state.At = now;
+            state.Trim = Mathf.Clamp(state.Trim + (actualDepth - allowed) * TrimGain * Time.fixedDeltaTime, 0f, MaxTrim);
+
+            lift += state.Trim;
+            if (float.IsNaN(lift) || float.IsInfinity(lift))
             {
-                _loggedLayout = true;
-                PluginCore.Dbg($"[FreeBladeIce] first lift: {lift:F3} m at roll {angle:F1} deg " +
-                               $"(depth {depth:F3}, vanilla range allows {allowed:F3}), hull points {hull.Length}, " +
-                               $"blade collider {blade.GetType().Name} '{blade.name}', ice y {iceY:F3}");
+                state.Trim = 0f;
+                return 0f;
+            }
+
+            // At most twice a second, and only with debug logs on: enough to read the
+            // numbers off a stick held still, which is what a "still sinks" report needs.
+            if (lift > 0f && Time.unscaledTime >= _nextDebugAt
+                && CompetitiveAdjustments.ConfigManager.Config.Dashfall.EnableDebugLogs)
+            {
+                _nextDebugAt = Time.unscaledTime + 0.5f;
+                PluginCore.Log($"[FreeBladeIce] roll {angle:F1} deg: lift {lift:F3} m (trim {state.Trim:F3}), " +
+                               $"depth on target {depth:F3}, actual depth {actualDepth:F3}, allowed {allowed:F3}, " +
+                               $"hull points {hull.Length}, ice y {iceY:F3}, clearance {clearance:F3}");
             }
 
             return Mathf.Min(lift, MaxLift);
         }
 
-        /// <summary>World height of the lowest hull point with the blade rolled by <paramref name="angle"/>.</summary>
-        private static float LowestPoint(Vector3[] hull, Matrix4x4 beforeRoll, Matrix4x4 afterRoll, float angle)
+        /// <summary>World height of the lowest hull point under <paramref name="colliderToWorld"/>.</summary>
+        private static float LowestPoint(Vector3[] hull, Matrix4x4 colliderToWorld)
         {
-            Matrix4x4 m = beforeRoll * Matrix4x4.Rotate(Quaternion.AngleAxis(angle, Vector3.forward)) * afterRoll;
-
             // Only the height is wanted, which is the second row of the matrix.
             float lowest = float.PositiveInfinity;
             for (int i = 0; i < hull.Length; i++)
             {
                 Vector3 p = hull[i];
-                float y = m.m10 * p.x + m.m11 * p.y + m.m12 * p.z;
+                float y = colliderToWorld.m10 * p.x + colliderToWorld.m11 * p.y + colliderToWorld.m12 * p.z;
                 if (y < lowest) lowest = y;
             }
-            return lowest + m.m13;
+            return lowest + colliderToWorld.m13;
         }
+
+        /// <summary>World height of the lowest hull point with the blade rolled by <paramref name="angle"/>.</summary>
+        private static float LowestPoint(Vector3[] hull, Matrix4x4 beforeRoll, Matrix4x4 afterRoll, float angle)
+            => LowestPoint(hull, beforeRoll * Matrix4x4.Rotate(Quaternion.AngleAxis(angle, Vector3.forward)) * afterRoll);
 
         /// <summary>
         /// Height of the ice under <paramref name="position"/>. Probed rather than assumed
