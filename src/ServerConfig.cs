@@ -202,6 +202,18 @@ namespace CompetitiveAdjustments {
         // skater sticks still collide with the goalie's body.  Server-side physics only,
         // so it is not part of the client sync package.
         public bool DisableGoalieStickBodyCollision = true;
+        // Only meaningful while StickBodyCollision is on.  Whether sticks collide with a
+        // goalie's leg pads.  True: they do, like the rest of the body.  False: a stick
+        // passes through the pads and only meets the goalie's body.
+        //
+        // The pads need a switch of their own because StickBodyCollision opens the stick
+        // layer against ONE body layer (which one depends on ThinSkaterBodies), so
+        // whether the pads were hit came down to the layer they happen to be on.  This
+        // is set on the pad colliders themselves and does not depend on that.  A
+        // goalie's own stick never collides with their own pads, and
+        // DisableGoalieStickBodyCollision still keeps a goalie's stick off the other
+        // goalie's pads.  Server-side physics only, not synced.
+        public bool StickPadCollision = true;
         // What a stick cannot push or turn: to the stick, that part of another player is
         // a wall. See src/StickOnBodyImmovable.cs. One switch each for a skater's body,
         // a goalie's body (leg pads excluded) and a goalie's leg pads. They do not
@@ -595,7 +607,7 @@ namespace CompetitiveAdjustments {
         // Single source of truth for the config schema version.  Bump this
         // whenever fields are added or removed so existing files are migrated
         // (merged onto the current defaults) on the next load.
-        public const int CURRENT_VERSION = 33;
+        public const int CURRENT_VERSION = 34;
         public int ConfigVersion = CURRENT_VERSION;
         // Top-level section enables.  Each gates a whole feature category so
         // a user who only wants one category can disable the others without
@@ -1259,7 +1271,9 @@ namespace CompetitiveAdjustments {
                 || !clean.Contains("\"DebugSlashTrace\"")
                 // v33: a free blade turned past the vanilla range is kept out of the ice.
                 || !clean.Contains("\"FreeBladeKeepAboveIce\"")
-                || !clean.Contains("\"FreeBladeIceClearance\"");
+                || !clean.Contains("\"FreeBladeIceClearance\"")
+                // v34: stick on goalie leg pads has its own switch.
+                || !clean.Contains("\"StickPadCollision\"");
         }
 
         // Read the integer ConfigVersion, or -1 if absent/unparseable.  Parsing

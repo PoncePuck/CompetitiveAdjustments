@@ -144,6 +144,7 @@ namespace CompetitivePuckTweaks.src {
                 _harmony.UnpatchSelf();
                 Slash.Unsubscribe();
                 StickOnBodyImmovable.Unsubscribe();
+                StickOnBodyCollisions.RestoreStickPadRule();
                 if (_physicsListenersLoaded) {
                     utilObj.UnloadListeners();
                     _physicsListenersLoaded = false;
@@ -382,7 +383,8 @@ namespace CompetitivePuckTweaks.src {
             DashFallMod.GoaliePadScale.ReapplyAll();
             DashFallMod.ThinSkaterBodiesPatch.RefreshAllPlayers();
 
-            // Pick up DisableGoalieStickBodyCollision (or StickBodyCollision) edits on /reload.
+            // Pick up DisableGoalieStickBodyCollision, StickPadCollision (or StickBodyCollision)
+            // edits on /reload.
             StickOnBodyCollisions.RefreshStickBodyIgnores();
 
             // Stamina rates and costs live on each body and were only written at spawn,

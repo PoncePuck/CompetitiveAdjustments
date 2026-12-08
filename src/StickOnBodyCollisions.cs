@@ -159,12 +159,150 @@ namespace CompetitivePuckTweaks.src {
             _goalieIgnoredBodies.Remove(stick);
         }
 
+        // ---- StickPadCollision ---------------------------------------------------------
+        //
+        // StickBodyCollision is a layer rule: the stick layer is opened against layer 8, or
+        // against layer 9 instead when ThinSkaterBodies is on.  A goalie's leg pads are on
+        // one of those two, so the same config hit the pads or passed through them
+        // depending on a setting that is about skaters.
+        //
+        // The pads are therefore told directly, with a layer override on each pad collider:
+        // the stick layer included (collides whatever the layer rule says) or excluded
+        // (never collides).  Each collider's own vanilla override is remembered and put back
+        // when StickBodyCollision goes off, so nothing of this is left on a vanilla server.
+        //
+        // The override priority is left alone on purpose: raised, the pad's override would
+        // be the only one consulted, and a stick in the stuck state (excludeLayers =
+        // everything, see Stick_FixedUpdate_Patch) is meant to pass through pads too.
+        // Pairs ignored one by one (a stick and its own body, the goalie-stick rule) are a
+        // separate mechanism and stay ignored.
+        //
+        // NOT verified in game when this was written.  If sticks still pass through the
+        // pads with StickPadCollision on, turn on Dashfall.EnableDebugLogs: the [StickPad]
+        // line gives the pad's layer and whether the layer rule has it open.
+
+        private struct PadVanilla {
+            public bool Included, Excluded;
+        }
+
+        private const int STICK_BIT = 1 << STICK_LAYER;
+
+        private static readonly Dictionary<Collider, PadVanilla> _padVanilla = new Dictionary<Collider, PadVanilla>();
+
+        /// <summary>
+        /// Brings one body's leg pad colliders in line with StickBodyCollision and
+        /// StickPadCollision.  Writes a collider only when its masks have to change.
+        /// </summary>
+        public static void ApplyStickPadRule(PlayerBody body) {
+            try {
+                var cfg = CompetitiveAdjustments.ConfigManager.CompAdjustEffective;
+                bool active = cfg != null && cfg.StickBodyCollision;
+                if (!active && _padVanilla.Count == 0)
+                    return;
+                if (body == null || body.PlayerMesh == null)
+                    return;
+
+                bool collide = active && cfg.StickPadCollision;
+
+                // Skaters carry the same two pad objects switched off.  They get the rule
+                // too, which costs nothing and means there is no role change to follow.
+                foreach (PlayerLegPad pad in body.PlayerMesh.GetComponentsInChildren<PlayerLegPad>(true)) {
+                    if (pad == null)
+                        continue;
+
+                    foreach (Collider c in pad.GetComponentsInChildren<Collider>(true)) {
+                        if (c == null || c.isTrigger)
+                            continue;
+
+                        int include = c.includeLayers.value, exclude = c.excludeLayers.value;
+                        int wantInclude, wantExclude;
+
+                        if (!active) {
+                            if (!_padVanilla.TryGetValue(c, out PadVanilla vanilla))
+                                continue;
+                            _padVanilla.Remove(c);
+                            wantInclude = vanilla.Included ? include | STICK_BIT : include & ~STICK_BIT;
+                            wantExclude = vanilla.Excluded ? exclude | STICK_BIT : exclude & ~STICK_BIT;
+                        }
+                        else {
+                            if (!_padVanilla.ContainsKey(c)) {
+                                _padVanilla[c] = new PadVanilla {
+                                    Included = (include & STICK_BIT) != 0,
+                                    Excluded = (exclude & STICK_BIT) != 0,
+                                };
+
+                                // The one place the pad's layer shows up, for the day this
+                                // stops matching what is seen on the ice.
+                                if (DebugLogs) {
+                                    int layer = c.gameObject.layer;
+                                    CompetitiveAdjustments.ConfigManager.Log(
+                                        $"[StickPad] {body.name}: pad collider '{c.name}' on layer {layer} ({LayerMask.LayerToName(layer)}), " +
+                                        $"which the stick layer rule leaves {(Physics.GetIgnoreLayerCollision(STICK_LAYER, layer) ? "closed" : "open")}. " +
+                                        $"StickPadCollision sets it to {(collide ? "collide" : "pass through")}.");
+                                }
+                            }
+                            wantInclude = collide ? include | STICK_BIT : include & ~STICK_BIT;
+                            wantExclude = collide ? exclude & ~STICK_BIT : exclude | STICK_BIT;
+                        }
+
+                        if (include != wantInclude) c.includeLayers = wantInclude;
+                        if (exclude != wantExclude) c.excludeLayers = wantExclude;
+                    }
+                }
+            }
+            catch (Exception ex) {
+                CompetitiveAdjustments.ConfigManager.LogError($"Error in {nameof(StickOnBodyCollisions)}.{nameof(ApplyStickPadRule)}.\n{ex}");
+            }
+        }
+
+        /// <summary>The same for every body on the ice: config edits, and the plugin going off.</summary>
+        public static void RefreshStickPadRule() {
+            foreach (Player player in GameAccess.GetSpawnedPlayers()) {
+                if (player != null)
+                    ApplyStickPadRule(player.PlayerBody);
+            }
+        }
+
+        /// <summary>
+        /// Puts every pad that was written back to its vanilla override, whatever the config
+        /// says.  For the plugin being disabled, when the layer rule goes back to vanilla too.
+        /// </summary>
+        public static void RestoreStickPadRule() {
+            foreach (KeyValuePair<Collider, PadVanilla> entry in _padVanilla) {
+                Collider c = entry.Key;
+                if (c == null)
+                    continue;
+
+                int include = c.includeLayers.value, exclude = c.excludeLayers.value;
+                int wantInclude = entry.Value.Included ? include | STICK_BIT : include & ~STICK_BIT;
+                int wantExclude = entry.Value.Excluded ? exclude | STICK_BIT : exclude & ~STICK_BIT;
+                if (include != wantInclude) c.includeLayers = wantInclude;
+                if (exclude != wantExclude) c.excludeLayers = wantExclude;
+            }
+            _padVanilla.Clear();
+        }
+
+        private static void ForgetPads(PlayerBody body) {
+            if (_padVanilla.Count == 0 || body == null || body.PlayerMesh == null)
+                return;
+
+            foreach (PlayerLegPad pad in body.PlayerMesh.GetComponentsInChildren<PlayerLegPad>(true)) {
+                if (pad == null)
+                    continue;
+                foreach (Collider c in pad.GetComponentsInChildren<Collider>(true))
+                    _padVanilla.Remove(c);
+            }
+        }
+
         /// <summary>
         /// Single entry point for every hook: re-arms each stick's ignore of its OWN body
-        /// (StickBodyCollision) and applies / undoes the goalie-stick rule
-        /// (DisableGoalieStickBodyCollision).  Cheap, idempotent, safe to call often.
+        /// (StickBodyCollision), applies / undoes the goalie-stick rule
+        /// (DisableGoalieStickBodyCollision) and the leg pad rule (StickPadCollision).
+        /// Cheap, idempotent, safe to call often.
         /// </summary>
         public static void RefreshStickBodyIgnores() {
+            RefreshStickPadRule();
+
             try {
                 if (CompetitiveAdjustments.ConfigManager.CompAdjustEffective?.StickBodyCollision == true) {
                     foreach (Player player in GameAccess.GetSpawnedPlayers()) {
@@ -220,7 +358,9 @@ namespace CompetitivePuckTweaks.src {
         public class PlayerBodyV2_OnNetworkPostSpawn_BodyIgnore_Patch {
             [HarmonyPostfix]
             public static void Postfix(PlayerBodyV2 __instance) {
-                // own stick vs own body, then every goalie stick vs this one new body
+                // this body's pads first, then own stick vs own body, then every goalie
+                // stick vs this one new body
+                ApplyStickPadRule(__instance);
                 StickPatch.UnapplySelfStickOnBodyCollisions(__instance.Stick);
                 if (GoalieStickIgnoreEnabled) {
                     foreach (Player player in GameAccess.GetSpawnedPlayers()) {
@@ -237,6 +377,15 @@ namespace CompetitivePuckTweaks.src {
                         IgnoreBody(goalieStick, __instance);
                     }
                 }
+            }
+        }
+
+        [HarmonyPatch(typeof(PlayerBody), nameof(PlayerBody.OnNetworkDespawn))]
+        public class PlayerBody_OnNetworkDespawn_PadRule_Patch {
+            [HarmonyPrefix]
+            public static void Prefix(PlayerBody __instance) {
+                try { ForgetPads(__instance); }
+                catch { }
             }
         }
 
