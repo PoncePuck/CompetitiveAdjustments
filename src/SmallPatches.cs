@@ -22,7 +22,7 @@ namespace CompetitiveAdjustments
         /// has to remember to append to, and a version that never made the list reads as
         /// current. A number only has to be bigger.
         /// </summary>
-        public const int MOD_BUILD = 6;
+        public const int MOD_BUILD = 7;
 
         /// <summary>
         /// The oldest client build this server will not complain about.
@@ -69,6 +69,15 @@ namespace CompetitiveAdjustments
         /// matching what that player sees. A server with the pads at 1 asks nothing new.
         /// </summary>
         public const int GOALIE_PAD_SCALE_BUILD = 6;
+
+        /// <summary>
+        /// The first build that understands CPT_sync_gloveblocker. A server with the goalie
+        /// blocker or the goalie glove switched on requires at least this: an older client
+        /// has no handler for the message, so it draws neither, while the server stops
+        /// shots on both, and saves happen on something that player cannot see. A server
+        /// with both switched off asks nothing new.
+        /// </summary>
+        public const int GOALIE_GLOVE_BLOCKER_BUILD = 7;
     }
 }
 
