@@ -629,6 +629,16 @@ namespace CompetitiveAdjustments {
         public float StickSpeedDecayLimit = 22f;
         public float StickSpeedDecayRate = 6f;
         public float StickSpeedDecayMin = 500;
+        // Anti-slingshot: a stick that was held by another player's stick or body
+        // returns to its target at no more than StickAntiSlingshotMaxSpeed (m/s) instead
+        // of snapping back. It arms after StickAntiSlingshotContactTime seconds of
+        // contact, so a passing clip during a shot does not trigger it, and a stick that
+        // was never held is untouched. Lower MaxSpeed for a gentler return; note it also
+        // bounds how hard a stick pushes while it is still caught. Server only.
+        // See StickAntiSlingshot.cs.
+        public bool EnableStickAntiSlingshot = false;
+        public float StickAntiSlingshotMaxSpeed = 6f;
+        public float StickAntiSlingshotContactTime = 0.1f;
         public float SoftCollisionForce = 20f;
         public float BladeTargetFocusPointOffsetY = 0f;
 
@@ -676,7 +686,7 @@ namespace CompetitiveAdjustments {
         // Single source of truth for the config schema version.  Bump this
         // whenever fields are added or removed so existing files are migrated
         // (merged onto the current defaults) on the next load.
-        public const int CURRENT_VERSION = 39;
+        public const int CURRENT_VERSION = 40;
         public int ConfigVersion = CURRENT_VERSION;
         // Top-level section enables.  Each gates a whole feature category so
         // a user who only wants one category can disable the others without
@@ -1395,7 +1405,9 @@ namespace CompetitiveAdjustments {
                 || !clean.Contains("\"EnableGoalieGlove\"")
                 // v39, added after its first test builds had written files out.
                 || !clean.Contains("\"GoalieGloveReachOut\"")
-                || !clean.Contains("\"GoalieBlockerTilt\"");
+                || !clean.Contains("\"GoalieBlockerTilt\"")
+                // v40: stick anti-slingshot.
+                || !clean.Contains("\"EnableStickAntiSlingshot\"");
         }
 
         // Read the integer ConfigVersion, or -1 if absent/unparseable.  Parsing
