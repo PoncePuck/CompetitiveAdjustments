@@ -40,7 +40,7 @@ Built as a BepInEx-style plugin DLL loaded from `Puck/Plugins/CompetitiveAdjustm
 
 ### Puck
 - Puck scale, server driven, applied to all live pucks.
-- Drag tuning: speed-dependent drag, height-dependent drag.
+- Drag tuning: speed-dependent drag, height-dependent drag. `PuckHeightLimit` is a height above the ice of the rink the puck is on, so it holds on a MaxPractice practice sheet (see [MaxPractice practice sheets](#maxpractice-practice-sheets)).
 - Ball mode, banana mode.
 - Random puck drop, puck through bodies, puck through groin.
 
@@ -88,9 +88,18 @@ A port of the standalone CompetitiveSkating plugin, off by default (`EnableCompe
 - **Carve.** Hold C on the ice to drop into a carve: sideways speed is shed and partly turned into forward speed, and turning is boosted, at a stamina cost.
 - The forward and backward acceleration shaping, speed caps, softened body hits, rear bumps, first-mover burst and pressure escape that the original shipped alongside them. Each has its own values in the section.
 
-The server runs the model ([CompetitiveSkating.Movement.cs](src/CompetitiveSkating.Movement.cs)); the client only maps the three keys onto the game's own lateral and slide inputs ([CompetitiveSkating.Input.cs](src/CompetitiveSkating.Input.cs)), and only while the server reports the section on. The keys are stored with the other client keybinds, in `config/ModHub/DashFall/PonceKeybinds.Skater.json` as `lateralleftkey`, `lateralrightkey` and `carvekey` (defaults `Q`, `E`, `C`; same chord format as the other entries). A file watcher re-reads the file about half a second after it changes on disk, so an outside settings UI only has to rewrite it. Not carried over from the original: the ESC-menu rebind page, the crossover rhythm boost, and the tackle threshold overrides (CompTweaks owns `Tackle*`).
+The server runs the model ([CompetitiveSkating.Movement.cs](src/CompetitiveSkating.Movement.cs)); the client only maps the three keys onto the game's own lateral and slide inputs ([CompetitiveSkating.Input.cs](src/CompetitiveSkating.Input.cs)), and only while the server reports the section on. The carve key is sent whenever it is held: whether the body is on the ice is the server's call alone, because a client cannot tell on a MaxPractice practice sheet (see below). The keys are stored with the other client keybinds, in `config/ModHub/DashFall/PonceKeybinds.Skater.json` as `lateralleftkey`, `lateralrightkey` and `carvekey` (defaults `Q`, `E`, `C`; same chord format as the other entries). A file watcher re-reads the file about half a second after it changes on disk, so an outside settings UI only has to rewrite it. Not carried over from the original: the ESC-menu rebind page, the crossover rhythm boost, and the tackle threshold overrides (CompTweaks owns `Tackle*`).
 
 If the standalone plugin is still installed alongside, the section stands down and logs a warning, so skating is never applied twice.
+
+### MaxPractice practice sheets
+
+MaxPractice can build extra copies of the arena's rink during warmup (`/rink new`). Its default layout stacks them 40 m below and above the arena, and the two ends get different copies: the server builds a sheet's colliders and nothing else, every client draws it and gets no colliders at all. Two things in this mod did not hold up on a sheet:
+
+- **Anything the client asked of the ice.** `PlayerBody.IsGrounded` is a raycast onto the ice from wherever the body is, so on a client it is false for as long as the player skates on a sheet. The carve key was only sent while it was true, so carving never worked there; it is now sent whenever the key is held and the server, which has the sheet's ice, decides ([CompetitiveSkating.Input.cs](src/CompetitiveSkating.Input.cs), [CompetitiveSkating.Movement.cs](src/CompetitiveSkating.Movement.cs)). Held in the air the chord does nothing until the body lands with it still down. The sprint shoulder trail had the same test; it now goes by the replicated sprint state alone, which the server already ends the moment a body leaves the ice ([SprintShoulderTrail.cs](src/SprintShoulderTrail.cs)).
+- **Heights read straight off world Y.** `PuckHeightLimit` was compared with the puck's world Y, so on the upper sheet a puck lying on the ice was 38 m over it and on the lower one never reached it. It is now measured from the floor of the sheet under the puck, as MaxPractice reports it through `RinkSheets.SheetFloorAt` ([PracticeSheets.cs](src/PracticeSheets.cs)). That is exactly 0 on the arena's rink, so nothing changes there. It is looked up by reflection: without MaxPractice the floor is 0 everywhere, as before. The log says `PracticeSheets: MaxPractice found` once it is in use.
+
+Read through for the same two problems and left as they are, since the code already holds on a sheet (none of this has been tried in game yet): dives, dashes, stances and the skating model test the ice on the server, which has the sheet's colliders; a sheet copies the arena's colliders with their tags and their soft-board material; `StickFollowsBodyTeleport` leaves alone a stick that MaxPractice moves together with its body; and the wire range keeps vanilla's +/-50 m on Y, which is what the stacked layout is sized for.
 
 ### Network
 - **Chunked position sync** ([src/Net/](src/Net/)). Replaces the vanilla 16-bit position quantisation with a per-object chunk offset table. Vanilla precision (1.5 mm grid) is preserved while range extends to +/-4 km. Hysteresis-driven chunk handoffs with deferred apply by tickId. A client-side reject filter guards against the rare cross-channel race.
@@ -122,6 +131,7 @@ src/                            all source
   Tweaks.PuckPatch.cs           puck-side patches
   Tweaks.StickPatch.cs          stick-side patches
   SprintShoulderTrail.cs        sprint shoulder trail visual
+  PracticeSheets.cs             floor of the MaxPractice practice sheet under a point, by reflection
   ModMenuHub.cs                 shared Ponce mod-menu hub, no longer used by this mod (see below)
   ServerConfig.cs               nested JSON config (Dashfall / CompAdjust / CompTweaks / CompetitiveSkating)
   DashFall.Theme.cs             shared design system: palette, geometry, widget factories

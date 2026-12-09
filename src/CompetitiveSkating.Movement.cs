@@ -179,8 +179,16 @@ namespace CompetitiveSkatingMod
             input.LateralLeftInput.ServerValue = false;
             input.LateralRightInput.ServerValue = false;
 
-            __state.IsCarving = __state.RawSlide && rawLeft && rawRight && grounded;
-            __state.IsVanillaSliding = __state.RawSlide && !__state.IsCarving;
+            // Slide with both laterals is the carve key (CompetitiveSkating.Input.cs). The
+            // client sends it whether or not the body is on the ice, because on a
+            // MaxPractice practice sheet it cannot tell, so this is the one ground test.
+            // Held in the air the chord is nothing yet: not a carve, not a slide (the
+            // game's own isSliding needs the ice too) and no lateral push, so a player who
+            // jumps with it held carves on landing and one who lets go first lands
+            // without a slide on record.
+            bool carveKey = __state.RawSlide && rawLeft && rawRight;
+            __state.IsCarving = carveKey && grounded;
+            __state.IsVanillaSliding = __state.RawSlide && !carveKey;
             if (__state.IsCarving && __instance.Stamina <= 0.05f)
             {
                 // Out of stamina: no carve, and no slide standing in for it either.
@@ -189,7 +197,7 @@ namespace CompetitiveSkatingMod
                 __state.IsVanillaSliding = __state.RawSlide;
             }
 
-            if (__state.IsCarving || __state.IsVanillaSliding)
+            if (carveKey || __state.IsVanillaSliding)
             {
                 __state.Left = false;
                 __state.Right = false;
@@ -278,7 +286,8 @@ namespace CompetitiveSkatingMod
 
             BodyContacts.Track(__instance);
 
-            if (__state.RawSlide) state.TimeSinceSlide = 0f;
+            // Not RawSlide: the carve key held in the air sets that too, and is no slide.
+            if (__state.IsCarving || __state.IsVanillaSliding) state.TimeSinceSlide = 0f;
             else state.TimeSinceSlide += dt;
 
             state.StaminaTick++;
