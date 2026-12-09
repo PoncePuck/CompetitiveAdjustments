@@ -77,7 +77,7 @@ namespace CompetitivePuckTweaks.src
             public Vector3 ShaftTargetLocal;
         }
 
-        private static readonly Dictionary<int, State> _states = new Dictionary<int, State>();
+        private static readonly Dictionary<EntityId, State> _states = new Dictionary<EntityId, State>();
 
         private static bool _loggedError;
 
@@ -104,7 +104,7 @@ namespace CompetitivePuckTweaks.src
 
             // No state yet means the limiter has not run for this stick, so there is no
             // tick to stamp. It will exist by the next contact.
-            if (!_states.TryGetValue(stick.GetInstanceID(), out State state)) return;
+            if (!_states.TryGetValue(stick.GetEntityId(), out State state)) return;
 
             Collider other = collision.collider;
             if (other == null) return;
@@ -169,7 +169,7 @@ namespace CompetitivePuckTweaks.src
             Rigidbody bodyRigidbody = body.Rigidbody;
             if (bodyRigidbody == null) return;
 
-            int id = stick.GetInstanceID();
+            EntityId id = stick.GetEntityId();
             if (!_states.TryGetValue(id, out State state))
             {
                 state = new State();
@@ -269,7 +269,7 @@ namespace CompetitivePuckTweaks.src
 
         internal static void Forget(Stick stick)
         {
-            if (stick != null) _states.Remove(stick.GetInstanceID());
+            if (stick != null) _states.Remove(stick.GetEntityId());
         }
 
         // These run every tick for every stick, so a fault is reported once, not per tick.
