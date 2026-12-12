@@ -18,11 +18,16 @@
 //
 //   1. Arm.    The stick touched another player's stick or body for
 //              StickAntiSlingshotContactTime seconds. A passing clip does not arm it.
-//   2. Limit.  While armed, each handle may close on its target at no more than
-//              StickAntiSlingshotMaxSpeed, measured in its own player's frame so it works
-//              the same at a standstill and at full skating speed. A target that is
-//              moving away (the player is swinging) raises the allowance by that speed,
-//              so a deliberate swing still tracks. Everything across that line is vanilla.
+//   2. Limit.  While armed, each handle may close on its target at no more than a
+//              return speed that depends on how far the stick still is from its target:
+//              StickAntiSlingshotMaxSpeed at StickAntiSlingshotSlowdownDistance or more,
+//              easing linearly down to StickAntiSlingshotMinSpeed at the target. So the
+//              stick covers most of the way back quickly and arrives gently where the
+//              player is aiming, which is where the puck usually is. The speed is
+//              measured in the player's own frame so it works the same at a standstill
+//              and at full skating speed. A target that is moving away (the player is
+//              swinging) raises the allowance by that speed, so a deliberate swing still
+//              tracks. Everything across that line is vanilla.
 //   3. Disarm. The stick is free and the limiter has had nothing to do for a moment.
 //
 // Side effect: while still caught, the stick also pushes on whatever holds it with a
@@ -60,7 +65,8 @@ namespace CompetitivePuckTweaks.src
         // one stick, so a half each closes the gap in about a tick without overshooting.
         private const float CORRECTION_PER_TICK = 0.5f;
 
-        private const float MIN_MAX_SPEED = 0.5f;
+        private const float MIN_RETURN_SPEED = 0.5f;
+        private const float MIN_SLOWDOWN_DISTANCE = 0.05f;
         private const float MIN_DISTANCE = 0.01f;
 
         private sealed class State
@@ -179,7 +185,12 @@ namespace CompetitivePuckTweaks.src
 
             // Written this way round so a NaN in the config falls back too.
             float maxSpeed = cfg.StickAntiSlingshotMaxSpeed;
-            if (!(maxSpeed >= MIN_MAX_SPEED)) maxSpeed = MIN_MAX_SPEED;
+            if (!(maxSpeed >= MIN_RETURN_SPEED)) maxSpeed = MIN_RETURN_SPEED;
+            float minSpeed = cfg.StickAntiSlingshotMinSpeed;
+            if (!(minSpeed >= MIN_RETURN_SPEED)) minSpeed = MIN_RETURN_SPEED;
+            if (minSpeed > maxSpeed) minSpeed = maxSpeed;
+            float slowdownDistance = cfg.StickAntiSlingshotSlowdownDistance;
+            if (!(slowdownDistance >= MIN_SLOWDOWN_DISTANCE)) slowdownDistance = MIN_SLOWDOWN_DISTANCE;
             float armAfter = cfg.StickAntiSlingshotContactTime;
             if (!(armAfter >= 0f)) armAfter = 0f;
 
@@ -212,10 +223,20 @@ namespace CompetitivePuckTweaks.src
                 state.IdleTime = 0f;
             }
 
-            bool limited = LimitHandle(stickRigidbody, bodyRigidbody, stick.ShaftHandlePosition,
-                                       shaftTarget, shaftTargetVelocity, maxSpeed, dt, ref shaftHandleForce);
-            limited |= LimitHandle(stickRigidbody, bodyRigidbody, stick.BladeHandlePosition,
-                                   bladeTarget, bladeTargetVelocity, maxSpeed, dt, ref bladeHandleForce);
+            Vector3 shaftHandle = stick.ShaftHandlePosition;
+            Vector3 bladeHandle = stick.BladeHandlePosition;
+
+            // One return speed for the whole stick, from whichever handle has further to
+            // go: fast while far out, easing to minSpeed as the stick arrives. Using each
+            // handle's own distance would brake the near end and swing the far one round.
+            float remaining = Mathf.Max((shaftTarget - shaftHandle).magnitude,
+                                        (bladeTarget - bladeHandle).magnitude);
+            float returnSpeed = Mathf.Lerp(minSpeed, maxSpeed, remaining / slowdownDistance);
+
+            bool limited = LimitHandle(stickRigidbody, bodyRigidbody, shaftHandle,
+                                       shaftTarget, shaftTargetVelocity, returnSpeed, dt, ref shaftHandleForce);
+            limited |= LimitHandle(stickRigidbody, bodyRigidbody, bladeHandle,
+                                   bladeTarget, bladeTargetVelocity, returnSpeed, dt, ref bladeHandleForce);
 
             if (touching || limited)
             {
