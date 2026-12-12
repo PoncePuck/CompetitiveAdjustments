@@ -214,6 +214,16 @@ namespace CompetitiveAdjustments {
         // DisableGoalieStickBodyCollision still keeps a goalie's stick off the other
         // goalie's pads.  Server-side physics only, not synced.
         public bool StickPadCollision = false;
+        // Only meaningful while StickBodyCollision is on.  A stick held back by a body
+        // can be dragged away from its own player.  Once it is further than
+        // StickStuckDistance (m) from its player's body it counts as stuck and passes
+        // through everything, until it is back within StickUnstuckDistance (m), where
+        // its normal collisions are restored.  Keep the unstuck distance below the
+        // stuck one, or a stick at the edge flips between the two every tick; a larger
+        // unstuck distance is read as equal to the stuck one.  Server-side physics
+        // only, not synced.
+        public float StickStuckDistance = 2.675f;
+        public float StickUnstuckDistance = 2.52f;
         // What a stick cannot push or turn: to the stick, that part of another player is
         // a wall. See src/StickOnBodyImmovable.cs. One switch each for a skater's body,
         // a goalie's body (leg pads excluded) and a goalie's leg pads. They do not
@@ -691,7 +701,7 @@ namespace CompetitiveAdjustments {
         // Single source of truth for the config schema version.  Bump this
         // whenever fields are added or removed so existing files are migrated
         // (merged onto the current defaults) on the next load.
-        public const int CURRENT_VERSION = 41;
+        public const int CURRENT_VERSION = 42;
         public int ConfigVersion = CURRENT_VERSION;
         // Top-level section enables.  Each gates a whole feature category so
         // a user who only wants one category can disable the others without
@@ -1414,7 +1424,9 @@ namespace CompetitiveAdjustments {
                 // v40: stick anti-slingshot.
                 || !clean.Contains("\"EnableStickAntiSlingshot\"")
                 // v41: anti-slingshot return eases from MaxSpeed to MinSpeed.
-                || !clean.Contains("\"StickAntiSlingshotMinSpeed\"");
+                || !clean.Contains("\"StickAntiSlingshotMinSpeed\"")
+                // v42: stuck stick distances.
+                || !clean.Contains("\"StickStuckDistance\"");
         }
 
         // Read the integer ConfigVersion, or -1 if absent/unparseable.  Parsing

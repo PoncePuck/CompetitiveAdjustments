@@ -13,6 +13,10 @@ namespace CompetitivePuckTweaks.src {
         // the spawn / role-change hooks fired) and for pairs Unity drops when a collider is
         // disabled and enabled again.  The hooks do most of the work.
         private const float RECONCILE_INTERVAL_SECONDS = 0.5f;
+
+        // Used when the configured stuck distances are missing or not a positive number.
+        private const float DEFAULT_STUCK_DISTANCE = 2.675f;
+        private const float DEFAULT_UNSTUCK_DISTANCE = 2.52f;
         private static float _nextReconcileAt;
 
         // Property rather than `static readonly` so flipping the master flag
@@ -432,8 +436,17 @@ namespace CompetitivePuckTweaks.src {
                 try {
                     float stickToBodyDistance = Vector3.Distance(__instance.Rigidbody.transform.position, __instance.PlayerBody.Rigidbody.transform.position);
 
+                    // Read every tick so a live config edit applies at once. Written this
+                    // way round so a NaN falls back too.
+                    var cfg = CompetitiveAdjustments.ConfigManager.CompAdjustEffective;
+                    float stuckDistance = cfg != null ? cfg.StickStuckDistance : DEFAULT_STUCK_DISTANCE;
+                    if (!(stuckDistance > 0f)) stuckDistance = DEFAULT_STUCK_DISTANCE;
+                    float unstuckDistance = cfg != null ? cfg.StickUnstuckDistance : DEFAULT_UNSTUCK_DISTANCE;
+                    if (!(unstuckDistance > 0f)) unstuckDistance = DEFAULT_UNSTUCK_DISTANCE;
+                    if (unstuckDistance > stuckDistance) unstuckDistance = stuckDistance;
+
                     if (_currentlyIgnoredStickCollisions.TryGetValue(__instance.Rigidbody, out LayerMask layerMask)) {
-                        if (stickToBodyDistance < 2.52f) {
+                        if (stickToBodyDistance < unstuckDistance) {
                             // Debug only, like the line below: this fires every time a stick
                             // is held back by a body and let go, and a log write costs far
                             // more than the check itself.
@@ -445,7 +458,7 @@ namespace CompetitivePuckTweaks.src {
                         return;
                     }
 
-                    if (stickToBodyDistance > 2.675f) {
+                    if (stickToBodyDistance > stuckDistance) {
                         if (DebugLogs)
                             CompetitiveAdjustments.ConfigManager.Log($"Stick is stuck ! Distance to PlayerBody ({__instance.Player.Username}) : {stickToBodyDistance}");
                         _currentlyIgnoredStickCollisions.Add(__instance.Rigidbody, __instance.Rigidbody.excludeLayers);
