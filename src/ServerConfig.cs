@@ -443,14 +443,19 @@ namespace CompetitiveAdjustments {
         public float StickSpeedDecayRate = 6f;
         public float StickSpeedDecayMin = 500;
         // Anti-slingshot: a stick that was held by another player's stick or body
-        // returns to its target at no more than StickAntiSlingshotMaxSpeed (m/s) instead
-        // of snapping back. It arms after StickAntiSlingshotContactTime seconds of
-        // contact, so a passing clip during a shot does not trigger it, and a stick that
-        // was never held is untouched. Lower MaxSpeed for a gentler return; note it also
-        // bounds how hard a stick pushes while it is still caught. Server only.
-        // See StickAntiSlingshot.cs.
+        // returns to its target at a bounded speed instead of snapping back. The bound
+        // is StickAntiSlingshotMaxSpeed (m/s) while the stick is
+        // StickAntiSlingshotSlowdownDistance (m) or more from its target, and eases
+        // linearly down to StickAntiSlingshotMinSpeed (m/s) as it arrives, so it comes
+        // back quickly but lands gently near the player. It arms after
+        // StickAntiSlingshotContactTime seconds of contact, so a passing clip during a
+        // shot does not trigger it, and a stick that was never held is untouched. Note
+        // MaxSpeed also bounds how hard a stick pushes while it is still caught.
+        // Server only. See StickAntiSlingshot.cs.
         public bool EnableStickAntiSlingshot = false;
-        public float StickAntiSlingshotMaxSpeed = 6f;
+        public float StickAntiSlingshotMaxSpeed = 12f;
+        public float StickAntiSlingshotMinSpeed = 3f;
+        public float StickAntiSlingshotSlowdownDistance = 1f;
         public float StickAntiSlingshotContactTime = 0.1f;
         public float SoftCollisionForce = 20f;
         public float BladeTargetFocusPointOffsetY = 0f;
@@ -1133,7 +1138,8 @@ namespace CompetitiveAdjustments {
                 // v21: Slash.
                 || !clean.Contains("\"SlashDisabled\"")
                 // v22: stick anti-slingshot.
-                || !clean.Contains("\"EnableStickAntiSlingshot\"");
+                || !clean.Contains("\"EnableStickAntiSlingshot\"")
+                || !clean.Contains("\"StickAntiSlingshotMinSpeed\"");
         }
 
         // Read the integer ConfigVersion, or -1 if absent/unparseable.  Parsing
