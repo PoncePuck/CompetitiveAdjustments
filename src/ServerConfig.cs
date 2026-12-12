@@ -450,8 +450,8 @@ namespace CompetitiveAdjustments {
         // The default size is an NHL catching glove, 18 inches from heel to tip
         // and about 9.5 across (0.46 by 0.24 m), times 1.1.
         public bool EnableGoalieGlove = false;
-        public float GoalieGloveSizeX = 0.28f;
-        public float GoalieGloveSizeY = 0.50f;
+        public float GoalieGloveSizeX = 0.3f;
+        public float GoalieGloveSizeY = 0.5f;
         public float GoalieGloveSizeZ = 0.14f;
         public float GoalieGloveOffsetX = 0.65f;
         public float GoalieGloveOffsetY = -0.05f;
