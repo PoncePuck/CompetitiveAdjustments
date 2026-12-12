@@ -127,7 +127,7 @@ namespace CompetitiveAdjustments {
         // Extra gap kept between the blade and the ice, in world units (-0.1 to 0.1).  The
         // lift is worked out from the blade's collision shape; raise this by a
         // centimetre or so (0.01) if the drawn blade still shows a sliver in the ice.
-        public float FreeBladeIceClearance = -0.085f;
+        public float FreeBladeIceClearance = -0.08f;
 
         // --- Stick Spin Fatigue ---
         // A speed limit on the blade that a player earns by spinning it, aimed at the
@@ -453,7 +453,7 @@ namespace CompetitiveAdjustments {
         public float GoalieGloveSizeX = 0.3f;
         public float GoalieGloveSizeY = 0.5f;
         public float GoalieGloveSizeZ = 0.14f;
-        public float GoalieGloveOffsetX = 0.65f;
+        public float GoalieGloveOffsetX = 0.68f;
         public float GoalieGloveOffsetY = -0.05f;
         public float GoalieGloveOffsetZ = 0.30f;
         public float GoalieGloveSwing = 0.5f;
