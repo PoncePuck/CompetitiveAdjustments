@@ -605,14 +605,14 @@ namespace CompetitiveAdjustments {
 
         // --- Shot on body fatigue ---
         public bool EnableShotOnBodyFatigue = false;
-        public float ShotOnBodyFatigueMinPuckSpeed = 12f;
+        public float ShotOnBodyFatigueMinPuckSpeed = 20f;
         public float ShotOnBodyFatigueMaxPuckSpeed = 40f;
-        public float ShotOnBodyFatigueStaminaAtMinSpeed = 0.1f;
+        public float ShotOnBodyFatigueStaminaAtMinSpeed = 0.08f;
         public float ShotOnBodyFatigueStaminaAtMaxSpeed = 0.4f;
         public bool ShotOnBodyFatigueAffectGoalies = false;
         public bool ShotOnBodyFatigueDropsPlayerOnLowStam = false;
         public float ShotOnBodyFatigueLowStamThreshold = 0.2f;
-        public float ShotOnBodyFatigueLowStamMinShotSpeedThreshold = 25f;
+        public float ShotOnBodyFatigueLowStamMinShotSpeedThreshold = 35f;
 
         // --- Stick ---
         public bool DisableStickCollision = false;
