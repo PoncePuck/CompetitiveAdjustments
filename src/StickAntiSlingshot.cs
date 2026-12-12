@@ -28,7 +28,12 @@
 //              and at full skating speed. A target that is moving away (the player is
 //              swinging) raises the allowance by that speed, so a deliberate swing still
 //              tracks. Everything across that line is vanilla.
-//   3. Disarm. The stick is free and the limiter has had nothing to do for a moment.
+//   3. Disarm. The stick is free and either has arrived back at its target, or the
+//              limiter has had nothing to do for a moment, or it has simply been free
+//              for long enough to have come back. The last two matter because the
+//              limiter also trims the player's own fast aiming: without them a player
+//              who keeps moving the stick keeps the limiter busy, never disarms, and is
+//              left with a slow stick long after the contact.
 //
 // Side effect: while still caught, the stick also pushes on whatever holds it with a
 // bounded force, because the same pull is what presses it against the obstacle.
@@ -61,6 +66,13 @@ namespace CompetitivePuckTweaks.src
         // Free, and nothing to limit, for this long: stand down.
         private const float DISARM_AFTER_IDLE_SECONDS = 0.2f;
 
+        // Free and this close to the target: the spring is spent, stand down at once.
+        private const float ARRIVED_DISTANCE = 0.1f;
+
+        // Free for this long: stand down whatever the limiter is doing. Long enough for
+        // a stick held at full reach to come back at the default speeds.
+        private const float DISARM_AFTER_FREE_SECONDS = 0.5f;
+
         // Share of the speed error corrected per tick by each handle. Two handles act on
         // one stick, so a half each closes the gap in about a tick without overshooting.
         private const float CORRECTION_PER_TICK = 0.5f;
@@ -76,6 +88,7 @@ namespace CompetitivePuckTweaks.src
             public float ContactTime;
             public bool Armed;
             public float IdleTime;
+            public float FreeTime;
 
             // Where the targets were last tick, in the player's own frame.
             public bool HasTargets;
@@ -221,6 +234,7 @@ namespace CompetitivePuckTweaks.src
                 if (!touching || state.ContactTime < armAfter) return;
                 state.Armed = true;
                 state.IdleTime = 0f;
+                state.FreeTime = 0f;
             }
 
             Vector3 shaftHandle = stick.ShaftHandlePosition;
@@ -238,14 +252,18 @@ namespace CompetitivePuckTweaks.src
             limited |= LimitHandle(stickRigidbody, bodyRigidbody, bladeHandle,
                                    bladeTarget, bladeTargetVelocity, returnSpeed, dt, ref bladeHandleForce);
 
-            if (touching || limited)
+            if (touching)
             {
                 state.IdleTime = 0f;
+                state.FreeTime = 0f;
                 return;
             }
 
-            state.IdleTime += dt;
-            if (state.IdleTime >= DISARM_AFTER_IDLE_SECONDS)
+            state.FreeTime += dt;
+            state.IdleTime = limited ? 0f : state.IdleTime + dt;
+            if (remaining <= ARRIVED_DISTANCE
+                || state.IdleTime >= DISARM_AFTER_IDLE_SECONDS
+                || state.FreeTime >= DISARM_AFTER_FREE_SECONDS)
             {
                 state.Armed = false;
                 state.ContactTime = 0f;
