@@ -420,7 +420,7 @@ namespace CompetitiveAdjustments {
         public float GoalieBlockerSizeY = 0.52f;
         public float GoalieBlockerSizeZ = 0.12f;
         public float GoalieBlockerOffsetX = -0.4f;
-        public float GoalieBlockerOffsetY = -0.2f;
+        public float GoalieBlockerOffsetY = -0.18f;
         public float GoalieBlockerOffsetZ = 0.1f;
         public float GoalieBlockerTilt = 30f;
 
