@@ -222,7 +222,7 @@ namespace CompetitiveAdjustments {
         // stuck one, or a stick at the edge flips between the two every tick; a larger
         // unstuck distance is read as equal to the stuck one.  Server-side physics
         // only, not synced.
-        public float StickStuckDistance = 2.675f;
+        public float StickStuckDistance = 2.67f;
         public float StickUnstuckDistance = 2.52f;
         // What a stick cannot push or turn: to the stick, that part of another player is
         // a wall. See src/StickOnBodyImmovable.cs. One switch each for a skater's body,
