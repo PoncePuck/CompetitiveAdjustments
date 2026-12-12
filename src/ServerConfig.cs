@@ -651,9 +651,9 @@ namespace CompetitiveAdjustments {
         // Server only. See StickAntiSlingshot.cs.
         public bool EnableStickAntiSlingshot = false;
         public float StickAntiSlingshotMaxSpeed = 20f;
-        public float StickAntiSlingshotMinSpeed = 3f;
-        public float StickAntiSlingshotSlowdownDistance = 1f;
-        public float StickAntiSlingshotContactTime = 0.1f;
+        public float StickAntiSlingshotMinSpeed = 6f;
+        public float StickAntiSlingshotSlowdownDistance = 0.5f;
+        public float StickAntiSlingshotContactTime = 0.2f;
         public float SoftCollisionForce = 20f;
         public float BladeTargetFocusPointOffsetY = 0f;
 
