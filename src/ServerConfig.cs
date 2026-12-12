@@ -691,7 +691,7 @@ namespace CompetitiveAdjustments {
         // Single source of truth for the config schema version.  Bump this
         // whenever fields are added or removed so existing files are migrated
         // (merged onto the current defaults) on the next load.
-        public const int CURRENT_VERSION = 40;
+        public const int CURRENT_VERSION = 41;
         public int ConfigVersion = CURRENT_VERSION;
         // Top-level section enables.  Each gates a whole feature category so
         // a user who only wants one category can disable the others without
@@ -1413,6 +1413,7 @@ namespace CompetitiveAdjustments {
                 || !clean.Contains("\"GoalieBlockerTilt\"")
                 // v40: stick anti-slingshot.
                 || !clean.Contains("\"EnableStickAntiSlingshot\"")
+                // v41: anti-slingshot return eases from MaxSpeed to MinSpeed.
                 || !clean.Contains("\"StickAntiSlingshotMinSpeed\"");
         }
 
