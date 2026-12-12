@@ -640,7 +640,7 @@ namespace CompetitiveAdjustments {
         // MaxSpeed also bounds how hard a stick pushes while it is still caught.
         // Server only. See StickAntiSlingshot.cs.
         public bool EnableStickAntiSlingshot = false;
-        public float StickAntiSlingshotMaxSpeed = 10f;
+        public float StickAntiSlingshotMaxSpeed = 20f;
         public float StickAntiSlingshotMinSpeed = 3f;
         public float StickAntiSlingshotSlowdownDistance = 1f;
         public float StickAntiSlingshotContactTime = 0.1f;
