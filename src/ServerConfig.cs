@@ -416,13 +416,13 @@ namespace CompetitiveAdjustments {
         // 8 by 15 inches (0.20 by 0.38 m), times 1.4: the game's goalie is built
         // larger than life and true size read as too small on it.
         public bool EnableGoalieBlocker = false;
-        public float GoalieBlockerSizeX = 0.28f;
+        public float GoalieBlockerSizeX = 0.32f;
         public float GoalieBlockerSizeY = 0.52f;
         public float GoalieBlockerSizeZ = 0.12f;
-        public float GoalieBlockerOffsetX = -0.10f;
-        public float GoalieBlockerOffsetY = -0.08f;
-        public float GoalieBlockerOffsetZ = 0.10f;
-        public float GoalieBlockerTilt = 15f;
+        public float GoalieBlockerOffsetX = -0.4f;
+        public float GoalieBlockerOffsetY = -0.2f;
+        public float GoalieBlockerOffsetZ = 0.1f;
+        public float GoalieBlockerTilt = 30f;
 
         // Goalie glove: a solid mitt on the other hand, which is the side the
         // stick's blade rests on. Independent of the blocker: either can be on
