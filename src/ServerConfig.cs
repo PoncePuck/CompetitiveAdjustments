@@ -637,7 +637,7 @@ namespace CompetitiveAdjustments {
         // bounds how hard a stick pushes while it is still caught. Server only.
         // See StickAntiSlingshot.cs.
         public bool EnableStickAntiSlingshot = false;
-        public float StickAntiSlingshotMaxSpeed = 6f;
+        public float StickAntiSlingshotMaxSpeed = 10f;
         public float StickAntiSlingshotContactTime = 0.1f;
         public float SoftCollisionForce = 20f;
         public float BladeTargetFocusPointOffsetY = 0f;
