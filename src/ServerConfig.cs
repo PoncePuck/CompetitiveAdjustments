@@ -726,7 +726,7 @@ namespace CompetitiveAdjustments {
         // Single source of truth for the config schema version.  Bump this
         // whenever fields are added or removed so existing files are migrated
         // (merged onto the current defaults) on the next load.
-        public const int CURRENT_VERSION = 44;
+        public const int CURRENT_VERSION = 45;
         public int ConfigVersion = CURRENT_VERSION;
         // Top-level section enables.  Each gates a whole feature category so
         // a user who only wants one category can disable the others without
@@ -1463,8 +1463,7 @@ namespace CompetitiveAdjustments {
                 || !clean.Contains("\"StickUnstuck\"")
                 // v44: goalie leg pad position offset.
                 || !clean.Contains("\"GoaliePadOffsetX\"")
-                // Still v44, added before 44 was released: no grunt for a puck on
-                // goalie equipment.
+                // v45: no grunt for a puck on goalie equipment.
                 || !clean.Contains("\"MuteGoalieEquipmentGrunt\"");
         }
 
