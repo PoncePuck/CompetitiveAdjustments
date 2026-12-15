@@ -22,7 +22,7 @@ namespace CompetitiveAdjustments
         /// has to remember to append to, and a version that never made the list reads as
         /// current. A number only has to be bigger.
         /// </summary>
-        public const int MOD_BUILD = 7;
+        public const int MOD_BUILD = 8;
 
         /// <summary>
         /// The oldest client build this server will not complain about.
@@ -78,6 +78,15 @@ namespace CompetitiveAdjustments
         /// with both switched off asks nothing new.
         /// </summary>
         public const int GOALIE_GLOVE_BLOCKER_BUILD = 7;
+
+        /// <summary>
+        /// The first build that understands CPT_sync_padoffset. A server whose goalie pad
+        /// offset is anything other than zero requires at least this: an older client
+        /// has no handler for the message, so it keeps drawing the pads where vanilla
+        /// puts them while the server resolves shots against the moved ones. A server
+        /// with all three offsets at 0 asks nothing new.
+        /// </summary>
+        public const int GOALIE_PAD_OFFSET_BUILD = 8;
     }
 }
 

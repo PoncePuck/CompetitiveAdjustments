@@ -259,6 +259,7 @@ namespace CompetitivePuckTweaks.src {
             // stops re-requesting once CPT_sync_config lands, so anything that should be
             // in place by then has to be sent first.
             DashFallMod.GoaliePadScale.ServerSend(customMessagingManager, targetId);
+            DashFallMod.GoaliePadOffset.ServerSend(customMessagingManager, targetId);
             DashFallMod.GoalieGloveBlocker.ServerSend(customMessagingManager, targetId);
 
             ConfigSyncPackage messageContent = new ConfigSyncPackage(config, CompetitiveAdjustments.ConfigManager.CompAdjustEffective);
@@ -382,6 +383,7 @@ namespace CompetitivePuckTweaks.src {
             // colliders where they were until each goalie respawned.
             DashFallMod.PlayerLegPadPatch.ReapplyAll();
             DashFallMod.GoaliePadScale.ReapplyAll();
+            DashFallMod.GoaliePadOffset.ReapplyAll();
             DashFallMod.GoalieGloveBlocker.ReapplyAll();
             DashFallMod.ThinSkaterBodiesPatch.RefreshAllPlayers();
 

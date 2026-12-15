@@ -399,6 +399,15 @@ namespace CompetitiveAdjustments {
         public float GoaliePadScaleX = 1f;
         public float GoaliePadScaleY = 1f;
         public float GoaliePadScaleZ = 1f;
+        // Goalie leg pad position, in metres, added to the pad in every pose
+        // (standing, butterfly, extended). X is outward from the goalie's centre
+        // line and mirrored per pad, so positive spreads the pads apart. Y is up
+        // from the ice, Z is forward. Each is clamped to -1.5..1.5 and all three
+        // at 0 is vanilla. Separate from ButterflyPadOffset, which only widens
+        // the dropped poses; the two add up. See GoaliePadOffset.cs.
+        public float GoaliePadOffsetX = 0f;
+        public float GoaliePadOffsetY = 0f;
+        public float GoaliePadOffsetZ = 0f;
 
         // Goalie blocker: a solid board on the stick hand, in front of the stick.
         // It stands upright and is fixed to the stick: its centre follows the stick
@@ -709,7 +718,7 @@ namespace CompetitiveAdjustments {
         // Single source of truth for the config schema version.  Bump this
         // whenever fields are added or removed so existing files are migrated
         // (merged onto the current defaults) on the next load.
-        public const int CURRENT_VERSION = 43;
+        public const int CURRENT_VERSION = 44;
         public int ConfigVersion = CURRENT_VERSION;
         // Top-level section enables.  Each gates a whole feature category so
         // a user who only wants one category can disable the others without
@@ -1443,7 +1452,9 @@ namespace CompetitiveAdjustments {
                 // v42: stuck stick distances.
                 || !clean.Contains("\"StickStuckDistance\"")
                 // v43: stick unstuck as its own toggle.
-                || !clean.Contains("\"StickUnstuck\"");
+                || !clean.Contains("\"StickUnstuck\"")
+                // v44: goalie leg pad position offset.
+                || !clean.Contains("\"GoaliePadOffsetX\"");
         }
 
         // Read the integer ConfigVersion, or -1 if absent/unparseable.  Parsing
