@@ -276,6 +276,8 @@ namespace DashFallMod
             public Quaternion BlockerTilt = Quaternion.identity;   // the lean, about the board's own face
             public Vector3 GloveRest;         // metres from the anchor, with the stick at its starting aim
             public Quaternion BlockerRotation = Quaternion.identity;   // last good one, see PoseBlocker
+            public float GloveReach;          // metres out the glove is now, eased toward the aim's, see PoseGlove
+            public float GloveReachVelocity;  // SmoothDamp's own, metres a second
 
             // Server only: the goalie's own stick, which must pass through both.
             public Stick Stick;
@@ -901,6 +903,10 @@ namespace DashFallMod
         // blocker's side.
         private const float GloveMaxSweep = 30f;
 
+        // Seconds the glove takes to close most of the gap to where the aim puts its
+        // reach out. Short enough that the glove still feels tied to the stick.
+        private const float GloveReachSmoothTime = 0.07f;
+
         /// <summary>
         /// The glove hangs on an arm from the goalie's centre line, at the aim pivot's
         /// height. Not on the aim pivot itself: that sits out in front of the goalie,
@@ -939,8 +945,21 @@ namespace DashFallMod
             // only a few degrees left, and they push the glove straight out.
             float outward = yaw * rig.GloveSide;
             float sweep = 0f, reach = 0f;
-            if (outward > 0f) reach = s.GloveReachOut * Mathf.Clamp01(outward / rig.YawOutRange);
+            if (outward > 0f)
+            {
+                // Eased at both ends rather than straight: the whole reach is spent in
+                // a few degrees of aim, so a straight line runs the glove out at full
+                // speed and stops it dead where the aim hits its limit.
+                float f = Mathf.Clamp01(outward / rig.YawOutRange);
+                reach = s.GloveReachOut * f * f * (3f - 2f * f);
+            }
             else sweep = Mathf.Clamp(yaw * s.GloveSwing, -GloveMaxSweep, GloveMaxSweep);
+            // And followed over a moment instead of set, which takes the rest of the
+            // jolt out: the aim arrives at its limit still moving and is clamped
+            // there, and the glove now settles into the end of its reach instead.
+            reach = Mathf.SmoothDamp(rig.GloveReach, reach, ref rig.GloveReachVelocity,
+                GloveReachSmoothTime, Mathf.Infinity, Time.fixedDeltaTime);
+            rig.GloveReach = reach;
             // A lower pitch is a higher stick.
             float lift = pitch < 0f
                 ? s.GloveReachUp * Mathf.Clamp01(-pitch / rig.PitchUpRange)
