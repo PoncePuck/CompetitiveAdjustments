@@ -29,7 +29,8 @@ Built as a BepInEx-style plugin DLL loaded from `Puck/Plugins/CompetitiveAdjustm
 - Stick spin fatigue: a speed limit on the blade, earned by spinning it.
 - Higher stick (activate angle plus max angle).
 - Slash: a stick hit near its knob cannot be moved by another stick; the effect ramps up linearly to vanilla at the middle of the stick (`SlashDisabled`, `SlashImmovableUntil`, `SlashVanillaFrom`, as fractions of stick length from the knob).
-- Stick-body collision.
+- Stick-body collision (`StickBodyCollision`).
+- Stick unstuck: a stick dragged too far from its own player's body stops colliding with everything until it is back within reach, so it cannot stay trapped (`StickUnstuck`). Independent of stick-body collision; a config from before the toggle existed inherits its `StickBodyCollision` value.
 - Anti-slingshot: a stick that was caught on another player's stick or body returns to its target at a bounded speed instead of snapping back and hitting the puck (`EnableStickAntiSlingshot`, `StickAntiSlingshotMaxSpeed` in m/s, `StickAntiSlingshotContactTime` in seconds of contact before it arms). Sticks that were never held are untouched. Off by default.
 - Mid-stick collider, disable shaft/stick collision, alter stick positioner output, stick speed decay.
 - Client-side blade spin clamp (Free Blade Spin Lock) with configurable min/max.

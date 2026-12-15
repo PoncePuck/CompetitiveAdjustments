@@ -23,6 +23,11 @@ namespace CompetitivePuckTweaks.src {
         private static bool _disablePatch =>
             CompetitiveAdjustments.ConfigManager.CompAdjustEffective?.StickBodyCollision != true;
 
+        // Stick unstuck has its own flag (StickUnstuck) and does not depend on
+        // StickBodyCollision.  A property for the same reason as _disablePatch.
+        private static bool _disableUnstuck =>
+            CompetitiveAdjustments.ConfigManager.CompAdjustEffective?.StickUnstuck != true;
+
         private static readonly LockDictionary<Rigidbody, LayerMask> _currentlyIgnoredStickCollisions = [];
 
         // ---- DisableGoalieStickBodyCollision -------------------------------------------
@@ -261,10 +266,20 @@ namespace CompetitivePuckTweaks.src {
         public class Stick_FixedUpdate_Patch {
             [HarmonyPrefix]
             public static void Postfix(Stick __instance) {
-                if (_disablePatch || !__instance.Player)
+                if (!__instance.Player)
                     return;
 
                 try {
+                    if (_disableUnstuck) {
+                        // Turned off while this stick was passing through everything:
+                        // give it its collisions back rather than leave it a ghost.
+                        if (__instance.Rigidbody && _currentlyIgnoredStickCollisions.TryGetValue(__instance.Rigidbody, out LayerMask savedMask)) {
+                            __instance.Rigidbody.excludeLayers = savedMask;
+                            _currentlyIgnoredStickCollisions.Remove(__instance.Rigidbody);
+                        }
+                        return;
+                    }
+
                     float stickToBodyDistance = Vector3.Distance(__instance.Rigidbody.transform.position, __instance.PlayerBody.Rigidbody.transform.position);
 
                     if (_currentlyIgnoredStickCollisions.TryGetValue(__instance.Rigidbody, out LayerMask layerMask)) {

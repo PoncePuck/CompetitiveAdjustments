@@ -175,6 +175,15 @@ namespace CompetitiveAdjustments {
         // so it is not part of the client sync package.
         public bool DisableGoalieStickBodyCollision = true;
 
+        // --- Stick Unstuck ---
+        // A stick dragged too far from its own player's body (caught behind a net, a
+        // board or another player) stops colliding with everything until it is back
+        // within reach, so it cannot stay trapped.  Its own toggle, independent of
+        // StickBodyCollision: either can be on without the other.  A config file from
+        // before this field existed inherits its StickBodyCollision value, which is
+        // what the feature was gated on until then (see ParseConfig).
+        public bool StickUnstuck = false;
+
         // --- Ball Mode ---
         public bool BallMode = false;
     }
@@ -500,7 +509,7 @@ namespace CompetitiveAdjustments {
         // Single source of truth for the config schema version.  Bump this
         // whenever fields are added or removed so existing files are migrated
         // (merged onto the current defaults) on the next load.
-        public const int CURRENT_VERSION = 22;
+        public const int CURRENT_VERSION = 23;
         public int ConfigVersion = CURRENT_VERSION;
         // Top-level section enables.  Each gates a whole feature category so
         // a user who only wants one category can disable the others without
@@ -582,6 +591,7 @@ namespace CompetitiveAdjustments {
             HighStickingEnabled = false,
             SlashDisabled = false,
             StickBodyCollision = false,
+            StickUnstuck = false,
             BallMode = false,
         };
 
@@ -1014,6 +1024,12 @@ namespace CompetitiveAdjustments {
             if (!string.IsNullOrEmpty(compTweaksJson))
                 JsonUtility.FromJsonOverwrite(compTweaksJson, cfg.CompTweaks);
 
+            // v23: StickUnstuck became its own toggle.  Until then it was simply on
+            // whenever StickBodyCollision was, so a file without the field keeps that
+            // behaviour instead of silently losing (or gaining) the feature.
+            if (!clean.Contains("\"StickUnstuck\""))
+                cfg.CompAdjust.StickUnstuck = cfg.CompAdjust.StickBodyCollision;
+
             string skatingJson = ExtractSection(clean, "CompetitiveSkating");
             if (!string.IsNullOrEmpty(skatingJson))
                 JsonUtility.FromJsonOverwrite(skatingJson, cfg.CompetitiveSkating);
@@ -1133,7 +1149,9 @@ namespace CompetitiveAdjustments {
                 // v21: Slash.
                 || !clean.Contains("\"SlashDisabled\"")
                 // v22: stick anti-slingshot.
-                || !clean.Contains("\"EnableStickAntiSlingshot\"");
+                || !clean.Contains("\"EnableStickAntiSlingshot\"")
+                // v23: stick unstuck as its own toggle.
+                || !clean.Contains("\"StickUnstuck\"");
         }
 
         // Read the integer ConfigVersion, or -1 if absent/unparseable.  Parsing
