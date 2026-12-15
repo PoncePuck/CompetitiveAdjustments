@@ -196,6 +196,7 @@ namespace DashFallMod.Client
             // The next server may be vanilla or predate the pad scale message, and either
             // way sends nothing to undo this one's pads.
             try { GoaliePadScale.ResetSynced(); } catch (Exception e) { ConfigManager.Dbg("GoaliePadScale.ResetSynced failed: " + e.Message); }
+            try { GoaliePadOffset.ResetSynced(); } catch (Exception e) { ConfigManager.Dbg("GoaliePadOffset.ResetSynced failed: " + e.Message); }
             // Same for its glove and blocker: nothing the next server sends takes them off.
             try { GoalieGloveBlocker.ResetSynced(); } catch (Exception e) { ConfigManager.Dbg("GoalieGloveBlocker.ResetSynced failed: " + e.Message); }
             // Drop per-body InstanceID-keyed state. PlayerBodyV2.OnNetworkDespawn

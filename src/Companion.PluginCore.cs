@@ -126,6 +126,7 @@ namespace CompetitiveCompanion
                 // Before the main handler: the server sends the pad scale first, and both
                 // must be listening by the time the request below is answered.
                 DashFallMod.GoaliePadScale.ClientRegister(NetworkManager.Singleton.CustomMessagingManager);
+                DashFallMod.GoaliePadOffset.ClientRegister(NetworkManager.Singleton.CustomMessagingManager);
                 DashFallMod.GoalieGloveBlocker.ClientRegister(NetworkManager.Singleton.CustomMessagingManager);
                 NetworkManager.Singleton.CustomMessagingManager.RegisterNamedMessageHandler(CMM_SYNC_CONFIG, ReceiveMessage);
                 Debug.Log($"[{CompetitiveAdjustments.SharedConstants.MOD_NAME}] Registered config sync message handler");
@@ -170,6 +171,7 @@ namespace CompetitiveCompanion
             if (cmm != null)
             {
                 DashFallMod.GoaliePadScale.ClientUnregister(cmm);
+                DashFallMod.GoaliePadOffset.ClientUnregister(cmm);
                 DashFallMod.GoalieGloveBlocker.ClientUnregister(cmm);
                 try { cmm.UnregisterNamedMessageHandler(CMM_SYNC_CONFIG); }
                 catch (Exception e) { Debug.LogWarning($"[{CompetitiveAdjustments.SharedConstants.MOD_NAME}] UnloadSyncHandler unregister failed: {e.Message}"); }
@@ -180,6 +182,7 @@ namespace CompetitiveCompanion
             HasReceivedConfigSync = false;
             ResetPuckScale();
             DashFallMod.GoaliePadScale.ResetSynced();
+            DashFallMod.GoaliePadOffset.ResetSynced();
             DashFallMod.GoalieGloveBlocker.ResetSynced();
         }
 
