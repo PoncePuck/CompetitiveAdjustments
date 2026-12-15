@@ -244,8 +244,6 @@ namespace CompetitiveAdjustments {
         public bool StickImmovableGoalies = false;
         public bool StickImmovableGoaliePads = false;
 
-        
-
         // --- Ball Mode ---
         public bool BallMode = false;
     }
@@ -662,7 +660,7 @@ namespace CompetitiveAdjustments {
         public bool EnableStickAntiSlingshot = false;
         public float StickAntiSlingshotMaxSpeed = 20f;
         public float StickAntiSlingshotMinSpeed = 6f;
-        public float StickAntiSlingshotSlowdownDistance = 0.5f;
+        public float StickAntiSlingshotSlowdownDistance = 0.6f;
         public float StickAntiSlingshotContactTime = 0.2f;
         public float SoftCollisionForce = 20f;
         public float BladeTargetFocusPointOffsetY = 0f;
