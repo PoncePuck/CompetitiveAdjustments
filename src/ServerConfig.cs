@@ -464,10 +464,10 @@ namespace CompetitiveAdjustments {
         public float GoalieGloveOffsetX = 0.68f;
         public float GoalieGloveOffsetY = -0.05f;
         public float GoalieGloveOffsetZ = 0.30f;
-        public float GoalieGloveSwing = 0.5f;
-        public float GoalieGloveReachUp = 0.45f;
-        public float GoalieGloveReachDown = 0.70f;
-        public float GoalieGloveReachOut = 0.35f;
+        public float GoalieGloveSwing = 0.6f;
+        public float GoalieGloveReachUp = 0.525f;
+        public float GoalieGloveReachDown = 0.725f;
+        public float GoalieGloveReachOut = 0.4f;
 
         // --- Puck ---
         public float PuckMaxSpeed = 30f;
