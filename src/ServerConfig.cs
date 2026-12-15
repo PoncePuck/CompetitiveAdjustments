@@ -214,14 +214,13 @@ namespace CompetitiveAdjustments {
         // DisableGoalieStickBodyCollision still keeps a goalie's stick off the other
         // goalie's pads.  Server-side physics only, not synced.
         public bool StickPadCollision = false;
-        // Only meaningful while StickBodyCollision is on.  A stick held back by a body
-        // can be dragged away from its own player.  Once it is further than
-        // StickStuckDistance (m) from its player's body it counts as stuck and passes
-        // through everything, until it is back within StickUnstuckDistance (m), where
-        // its normal collisions are restored.  Keep the unstuck distance below the
-        // stuck one, or a stick at the edge flips between the two every tick; a larger
-        // unstuck distance is read as equal to the stuck one.  Server-side physics
-        // only, not synced.
+        // Only meaningful while StickUnstuck (below) is on.  A stick held back by a body,
+        // a net or the boards can be dragged away from its own player.  Once it is
+        // further than StickStuckDistance (m) from its player's body it counts as stuck
+        // and passes through everything, until it is back within StickUnstuckDistance
+        // (m), where its normal collisions are restored.  Keep the unstuck distance
+        // below the stuck one, or a stick at the edge flips between the two every tick;
+        // a larger unstuck distance is read as equal to the stuck one.
         public float StickStuckDistance = 2.665f;
         public float StickUnstuckDistance = 2.52f;
         // What a stick cannot push or turn: to the stick, that part of another player is
@@ -235,6 +234,14 @@ namespace CompetitiveAdjustments {
         public bool StickImmovableSkaters = false;
         public bool StickImmovableGoalies = false;
         public bool StickImmovableGoaliePads = false;
+
+        // --- Stick Unstuck ---
+        // The stuck-stick release described at StickStuckDistance above.  Its own
+        // toggle, independent of StickBodyCollision: either can be on without the
+        // other.  A config file from before this field existed inherits its
+        // StickBodyCollision value, which is what the feature was gated on until then
+        // (see ParseConfig).
+        public bool StickUnstuck = false;
 
         // --- Ball Mode ---
         public bool BallMode = false;
@@ -701,7 +708,7 @@ namespace CompetitiveAdjustments {
         // Single source of truth for the config schema version.  Bump this
         // whenever fields are added or removed so existing files are migrated
         // (merged onto the current defaults) on the next load.
-        public const int CURRENT_VERSION = 42;
+        public const int CURRENT_VERSION = 43;
         public int ConfigVersion = CURRENT_VERSION;
         // Top-level section enables.  Each gates a whole feature category so
         // a user who only wants one category can disable the others without
@@ -786,6 +793,7 @@ namespace CompetitiveAdjustments {
             StickImmovableSkaters = false,
             StickImmovableGoalies = false,
             StickImmovableGoaliePads = false,
+            StickUnstuck = false,
             BallMode = false,
         };
 
@@ -1218,6 +1226,12 @@ namespace CompetitiveAdjustments {
             if (!string.IsNullOrEmpty(compTweaksJson))
                 JsonUtility.FromJsonOverwrite(compTweaksJson, cfg.CompTweaks);
 
+            // v43: StickUnstuck became its own toggle.  Until then it was simply on
+            // whenever StickBodyCollision was, so a file without the field keeps that
+            // behaviour instead of silently losing (or gaining) the feature.
+            if (!clean.Contains("\"StickUnstuck\""))
+                cfg.CompAdjust.StickUnstuck = cfg.CompAdjust.StickBodyCollision;
+
             string skatingJson = ExtractSection(clean, "CompetitiveSkating");
             if (!string.IsNullOrEmpty(skatingJson))
                 JsonUtility.FromJsonOverwrite(skatingJson, cfg.CompetitiveSkating);
@@ -1426,7 +1440,9 @@ namespace CompetitiveAdjustments {
                 // v41: anti-slingshot return eases from MaxSpeed to MinSpeed.
                 || !clean.Contains("\"StickAntiSlingshotMinSpeed\"")
                 // v42: stuck stick distances.
-                || !clean.Contains("\"StickStuckDistance\"");
+                || !clean.Contains("\"StickStuckDistance\"")
+                // v43: stick unstuck as its own toggle.
+                || !clean.Contains("\"StickUnstuck\"");
         }
 
         // Read the integer ConfigVersion, or -1 if absent/unparseable.  Parsing

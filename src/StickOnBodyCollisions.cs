@@ -27,6 +27,11 @@ namespace CompetitivePuckTweaks.src {
         private static bool _disablePatch =>
             CompetitiveAdjustments.ConfigManager.CompAdjustEffective?.StickBodyCollision != true;
 
+        // Stick unstuck has its own flag (StickUnstuck) and does not depend on
+        // StickBodyCollision.  A property for the same reason as _disablePatch.
+        private static bool _disableUnstuck =>
+            CompetitiveAdjustments.ConfigManager.CompAdjustEffective?.StickUnstuck != true;
+
         private static readonly LockDictionary<Rigidbody, LayerMask> _currentlyIgnoredStickCollisions = [];
 
         // Checked before the message is built, so nothing is formatted while it is off.
@@ -413,7 +418,7 @@ namespace CompetitivePuckTweaks.src {
             public static void Postfix(Stick __instance) {
                 Rigidbody stickBody = __instance.Rigidbody;
 
-                if (_disablePatch) {
+                if (_disableUnstuck) {
                     // Switched off while this stick was in the stuck state. It was left
                     // excluding every layer, the puck included, until it despawned.
                     if (_currentlyIgnoredStickCollisions.Count > 0 && stickBody != null

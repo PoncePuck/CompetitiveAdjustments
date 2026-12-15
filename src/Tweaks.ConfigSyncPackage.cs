@@ -70,6 +70,8 @@ namespace CompetitivePuckTweaks.src
             if (df?.HighStickingEnabled        == true) b |= 1u << 19;
             if (df?.BallMode                  == true) b |= 1u << 20;
             if (df?.StickBodyCollision        == true) b |= 1u << 21;
+            // Its own spare bit, so the wire size is unchanged.  An older server sends 0.
+            if (df?.StickUnstuck              == true) b |= 1u << 16;
             // A spare bit in the existing uint rather than a new field, which is what makes
             // this safe to add: WireSizeBytes does not move, so no peer's size check trips
             // and no field shifts onto another field's slot. A server too old to set it
@@ -133,6 +135,7 @@ namespace CompetitivePuckTweaks.src
             df.HighStickingMaxAngle         = pkg.HighStickingMaxAngle;
             df.BallMode                     = (pkg.BoolFlags & (1u << 20)) != 0;
             df.StickBodyCollision           = (pkg.BoolFlags & (1u << 21)) != 0;
+            df.StickUnstuck                 = (pkg.BoolFlags & (1u << 16)) != 0;
             // Server wrapping status. Deliberately NOT stored on the config object: it is
             // replicated state, and a config field would also travel in the ConfigFull JSON
             // carrying the server's stale on-disk value, clobbering this one.
