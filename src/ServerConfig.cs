@@ -478,6 +478,14 @@ namespace CompetitiveAdjustments {
         public float GoalieGloveReachDown = 0.725f;
         public float GoalieGloveReachOut = 0.4f;
 
+        // A puck off a goalie's leg pads, blocker or glove does not make the goalie
+        // grunt. Vanilla grunts on every puck that hits any part of a player, pads
+        // included, so a goalie grunts on every save. With this on, only a puck on
+        // the goalie's body itself (torso, groin, head) grunts; body checks and
+        // sticks are untouched. False is vanilla. Server-side only, not synced: the
+        // server is what plays the grunt. See GoalieEquipmentGrunt.cs.
+        public bool MuteGoalieEquipmentGrunt = false;
+
         // --- Puck ---
         public float PuckMaxSpeed = 30f;
         public float PuckStickTensorX = 0.006f;
@@ -1454,7 +1462,10 @@ namespace CompetitiveAdjustments {
                 // v43: stick unstuck as its own toggle.
                 || !clean.Contains("\"StickUnstuck\"")
                 // v44: goalie leg pad position offset.
-                || !clean.Contains("\"GoaliePadOffsetX\"");
+                || !clean.Contains("\"GoaliePadOffsetX\"")
+                // Still v44, added before 44 was released: no grunt for a puck on
+                // goalie equipment.
+                || !clean.Contains("\"MuteGoalieEquipmentGrunt\"");
         }
 
         // Read the integer ConfigVersion, or -1 if absent/unparseable.  Parsing

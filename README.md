@@ -14,6 +14,7 @@ Built as a BepInEx-style plugin DLL loaded from `Puck/Plugins/CompetitiveAdjustm
 - Goalie leg pad offset: `GoaliePadOffsetX/Y/Z`, in metres, server driven, added to the pads in every pose. X is outward from the goalie's centre line (mirrored per pad, so positive spreads the pads apart), Y is up from the ice, Z is forward. Clamped to -1.5..1.5, `0` is vanilla. Separate from `ButterflyPadOffset`, which only widens the dropped poses; the two add up.
 - Goalie blocker (`EnableGoalieBlocker`): a solid upright board on the stick hand, in front of the stick. It follows the stick positioner's shaft target and is fixed to the stick, so it goes round with the stick when the stick is swung to the other side. Server driven, off by default.
 - Goalie glove (`EnableGoalieGlove`): a solid mitt on the other hand, held out to that side of the goalie. It rises and drops with the stick's aim and sweeps a little with it, but stays on its own side. Server driven, off by default, and independent of the blocker. Both deflect the puck the way a leg pad does; there is no catching. See [Goalie blocker and glove](#goalie-blocker-and-glove).
+- No grunt on equipment saves (`MuteGoalieEquipmentGrunt`): a puck off a goalie's leg pads, blocker or glove does not play the goalie's grunt. A puck on the goalie's body itself still does, and so do body checks. Server side only, off by default (vanilla grunts on every save).
 
 ### Stamina
 - Separate skater and goalie regeneration and drain curves.
@@ -124,6 +125,7 @@ src/                            all source
   CompetitiveSkating.{Config,Input,Movement,BodyContacts,Separation}.cs   lateral skating and carve
   GoalieDashExtend.cs / Stances.cs     goalie dash extend, stances
   GoalieGloveBlocker.cs         goalie blocker and glove, hung on the stick positioner
+  GoalieEquipmentGrunt.cs       no grunt for a puck on goalie pads, blocker or glove
   BallModePatch.cs              puck physics flavour switch
   BoardColliderPatch.cs         soft boards / bounce
   Tweaks.PlayerBodyPatch.cs     custom torso mesh, clip brushes

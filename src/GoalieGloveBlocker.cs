@@ -1354,6 +1354,23 @@ namespace DashFallMod
             }
         }
 
+        /// <summary>
+        /// Whether <paramref name="collider"/> is one of the glove or blocker colliders
+        /// built here, on any goalie. For GoalieEquipmentGrunt, where a puck on either
+        /// counts as a puck on a pad.
+        /// </summary>
+        internal static bool IsGloveOrBlocker(Collider collider)
+        {
+            if (collider == null || _rigs.Count == 0) return false;
+
+            foreach (Rig rig in _rigs.Values)
+            {
+                if (rig.Blocker != null && rig.Blocker.Collider == collider) return true;
+                if (rig.Glove != null && rig.Glove.Collider == collider) return true;
+            }
+            return false;
+        }
+
         // ------------------------------------------------------------------ diagnostics
 
         private static void ArmDiagnostics(Rig rig, Collider padCollider)
