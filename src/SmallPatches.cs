@@ -22,7 +22,7 @@ namespace CompetitiveAdjustments
         /// has to remember to append to, and a version that never made the list reads as
         /// current. A number only has to be bigger.
         /// </summary>
-        public const int MOD_BUILD = 7;
+        public const int MOD_BUILD = 8;
 
         /// <summary>
         /// The oldest client build this server will not complain about.
@@ -77,7 +77,7 @@ namespace CompetitiveAdjustments
         /// shots on both, and saves happen on something that player cannot see. A server
         /// with both switched off asks nothing new.
         /// </summary>
-        public const int GOALIE_GLOVE_BLOCKER_BUILD = 7;
+        public const int GOALIE_GLOVE_BLOCKER_BUILD = 8;
     }
 }
 
