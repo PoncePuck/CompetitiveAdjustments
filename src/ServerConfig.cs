@@ -214,7 +214,15 @@ namespace CompetitiveAdjustments {
         // DisableGoalieStickBodyCollision still keeps a goalie's stick off the other
         // goalie's pads.  Server-side physics only, not synced.
         public bool StickPadCollision = false;
-        // Only meaningful while StickUnstuck (below) is on.  A stick held back by a body,
+
+        // --- Stick Unstuck ---
+        // The stuck-stick release described at StickStuckDistance above.  Its own
+        // toggle, independent of StickBodyCollision: either can be on without the
+        // other.  A config file from before this field existed inherits its
+        // StickBodyCollision value, which is what the feature was gated on until then
+        // (see ParseConfig).
+        public bool StickUnstuck = false;
+        // Only meaningful while StickUnstuck (above) is on.  A stick held back by a body,
         // a net or the boards can be dragged away from its own player.  Once it is
         // further than StickStuckDistance (m) from its player's body it counts as stuck
         // and passes through everything, until it is back within StickUnstuckDistance
@@ -223,6 +231,7 @@ namespace CompetitiveAdjustments {
         // a larger unstuck distance is read as equal to the stuck one.
         public float StickStuckDistance = 2.66f;
         public float StickUnstuckDistance = 2.52f;
+
         // What a stick cannot push or turn: to the stick, that part of another player is
         // a wall. See src/StickOnBodyImmovable.cs. One switch each for a skater's body,
         // a goalie's body (leg pads excluded) and a goalie's leg pads. They do not
@@ -235,13 +244,7 @@ namespace CompetitiveAdjustments {
         public bool StickImmovableGoalies = false;
         public bool StickImmovableGoaliePads = false;
 
-        // --- Stick Unstuck ---
-        // The stuck-stick release described at StickStuckDistance above.  Its own
-        // toggle, independent of StickBodyCollision: either can be on without the
-        // other.  A config file from before this field existed inherits its
-        // StickBodyCollision value, which is what the feature was gated on until then
-        // (see ParseConfig).
-        public bool StickUnstuck = false;
+        
 
         // --- Ball Mode ---
         public bool BallMode = false;
