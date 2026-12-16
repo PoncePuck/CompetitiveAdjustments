@@ -98,7 +98,7 @@ namespace CompetitiveAdjustments
         ///
         /// A current client answers within a frame or two of IsConnectedClient, so five
         /// seconds is many times the honest worst case, and with PollSeconds below the notice
-        /// lands about five seconds after the player appears rather than twenty.
+        /// lands six to eight seconds after the player appears rather than twenty.
         /// </summary>
         private const float GraceSeconds = 5f;
 
@@ -112,10 +112,17 @@ namespace CompetitiveAdjustments
         /// <summary>
         /// Sweep cadence. Also the slop on both ends of GraceSeconds, since the clock cannot
         /// start until a sweep sees the player and the verdict cannot land until the next one
-        /// after it expires. Half a second keeps that slop small enough not to matter now
-        /// that the grace itself is short.
+        /// after it expires.
+        ///
+        /// This was half a second, which was more often than anything here needs: the
+        /// sweep walks every connected client and looks each one up in the player registry,
+        /// and the only thing it buys is how soon a warning lands. At two seconds a client
+        /// that never reports is told six to eight seconds after joining instead of about
+        /// five, and one that reports too low a build two to four seconds after joining.
+        /// Nobody can act on the notice faster than that. It also bounds how long a feature
+        /// switched on mid-session takes to reach the players already connected.
         /// </summary>
-        private const float PollSeconds = 0.5f;
+        private const float PollSeconds = 2f;
 
         /// <summary>
         /// Whisper (false) or post publicly with the player's name (true), the way Ruleset
@@ -143,8 +150,8 @@ namespace CompetitiveAdjustments
         // Doubles, because these are absolute times on a machine that stays up for weeks.
         // Time.unscaledTime is a float, and past about 97 days of uptime `now + PollSeconds`
         // stops being distinguishable from `now`, at which point _nextPoll never advances and
-        // the sweep below degrades from twice a second to every frame. Halving PollSeconds
-        // brought that day forward, which is what made it worth fixing rather than noting.
+        // the sweep below degrades from its normal cadence to every frame. A short PollSeconds
+        // brings that day forward, which is what made it worth fixing rather than noting.
         private static readonly Dictionary<ulong, double> _firstSeen = new Dictionary<ulong, double>();
         private static readonly Dictionary<ulong, int> _reportedBuild = new Dictionary<ulong, int>();
         private static readonly Dictionary<ulong, double> _lastNotified = new Dictionary<ulong, double>();
