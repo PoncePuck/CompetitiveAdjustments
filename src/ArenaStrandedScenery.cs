@@ -117,6 +117,16 @@ namespace DashFallMod
                 return _mapField;
             }
 
+            // When the last full pass ran, and what it saw. The pass walks every crowd member
+            // through a non-generic dictionary (reflection, boxing, a transform read each), too much
+            // for every frame. Members the game spawns are already on their seats, so a pass is only
+            // needed when the hide switch flips, members come or go, or the rink may have been rescaled.
+            private static float _nextPassAt;
+            private static int _lastCount = -1;
+            private static bool _lastHide;
+            private static CrowdManager _lastManager;
+            private const float RecheckSeconds = 1f;
+
             internal static void Sync(bool hide)
             {
                 var manager = MonoSingleton<CrowdManager>.Instance;
@@ -127,6 +137,13 @@ namespace DashFallMod
 
                 if (!(field.GetValue(manager) is IDictionary map)) return;
 
+                float now = Time.unscaledTime;
+                if (hide == _lastHide && map.Count == _lastCount && manager == _lastManager && now < _nextPassAt)
+                    return;
+                _lastHide = hide;
+                _lastCount = map.Count;
+                _lastManager = manager;
+                _nextPassAt = now + RecheckSeconds;
                 foreach (DictionaryEntry entry in map)
                 {
                     var seat = entry.Key as Component;
@@ -160,6 +177,7 @@ namespace DashFallMod
             /// <summary>Undoes the hide. Seating needs no undo: the seats ARE the vanilla answer.</summary>
             internal static void Release()
             {
+                _lastCount = -1;   // the next Sync does a full pass
                 if (_hidden.Count == 0) return;
 
                 var manager = MonoSingleton<CrowdManager>.Instance;
