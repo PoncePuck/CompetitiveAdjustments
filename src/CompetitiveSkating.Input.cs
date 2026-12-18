@@ -5,7 +5,9 @@
 //   left / right  -> LateralLeftInput / LateralRightInput
 //   carve         -> SlideInput plus BOTH lateral inputs, forward/back input zeroed.
 //                    "Slide with both laterals held" is how the server tells a carve
-//                    from an ordinary slide, so no extra message is needed.
+//                    from an ordinary slide, so no extra message is needed. It is sent
+//                    whenever the key is held; whether the body is on the ice is the
+//                    server's call (see UpdateInputs_Patch).
 //
 // Nothing here is sent by this mod: the game already replicates these inputs.
 
@@ -97,9 +99,15 @@ namespace CompetitiveSkatingMod
             bool left = SkatingBinds.LeftHeld;
             bool right = SkatingBinds.RightHeld;
             bool carve = SkatingBinds.CarveHeld;
-            bool grounded = player.PlayerBody != null && player.PlayerBody.IsGrounded;
 
-            if (carve && grounded)
+            // No ground test here: the server makes it (FixedUpdate_Patch.Prefix), and only
+            // the server can. PlayerBody.IsGrounded is a raycast onto the ice from wherever
+            // the body is drawn, and a MaxPractice practice sheet is drawn on clients without
+            // any colliders (its physics copy exists on the server only). So on a sheet that
+            // test is false on every client for as long as the player skates there, and
+            // gating on it meant the carve was never sent. Held in the air, the chord is
+            // simply ignored by the server until the body lands with the key still down.
+            if (carve)
             {
                 __instance.SlideInput.ClientValue = true;
                 __instance.LateralLeftInput.ClientValue = true;

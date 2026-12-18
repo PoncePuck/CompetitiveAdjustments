@@ -270,9 +270,16 @@ namespace CompetitivePuckTweaks.src {
             float newDrag = PluginCore.config.PuckDrag * (1 + PluginCore.config.PuckDragFactor * delta * delta * delta);
             __instance.Rigidbody.linearDamping = Mathf.Max(PluginCore.config.PuckDrag, newDrag);
 
-            if (PluginCore.config.PuckHeightDependentDrag) {
-                if (__instance.Rigidbody.position.y > PluginCore.config.PuckHeightLimit && __instance.Rigidbody.linearVelocity.y > 0) {
-                    float overheight = __instance.Rigidbody.position.y - PluginCore.config.PuckHeightLimit;
+            if (PluginCore.config.PuckHeightDependentDrag && __instance.Rigidbody.linearVelocity.y > 0) {
+                // Height above the ice of the rink the puck is on. This used to be world Y,
+                // which put a puck resting on a MaxPractice sheet stacked 40 m up 38 m over
+                // the limit (slammed down the moment it rose at all) and one on a sheet below
+                // forever under it. The floor is exactly 0 on the arena's rink, so the
+                // arithmetic there is unchanged. See PracticeSheets.
+                UnityEngine.Vector3 position = __instance.Rigidbody.position;
+                float height = position.y - CompetitiveAdjustments.PracticeSheets.FloorAt(position);
+                if (height > PluginCore.config.PuckHeightLimit) {
+                    float overheight = height - PluginCore.config.PuckHeightLimit;
                     float heightDrag = PluginCore.config.PuckHeightDragFactor * overheight;
                     __instance.Rigidbody.AddForce(new UnityEngine.Vector3(0f, -heightDrag, 0f), ForceMode.VelocityChange);
                 }

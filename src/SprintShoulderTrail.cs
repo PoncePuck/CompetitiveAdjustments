@@ -82,8 +82,12 @@ namespace DashFallMod
             bool serverEnabled = !PoncePuck.Keybinds.ServerBridge.HasReceivedFeatures ||
                                  PoncePuck.Keybinds.ServerBridge.ReceivedFeatures.SprintShoulderTrailEnabled;
 
+            // No IsGrounded here. The server already ends a sprint the tick the body leaves
+            // the ice (PlayerBody.ApplyInputs), so the replicated IsSprinting says it, and the
+            // client's own IsGrounded is a raycast that finds no ice on a MaxPractice practice
+            // sheet (drawn on clients without colliders), which kept the trail off there.
             bool emitting = clientEnabled && serverEnabled &&
-                            _body.IsSprinting && _body.IsGrounded && !_body.IsSliding;
+                            _body.IsSprinting && !_body.IsSliding;
 
             if (emitting != _wasEmitting)
             {
