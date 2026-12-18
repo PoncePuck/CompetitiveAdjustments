@@ -40,15 +40,35 @@ internal static class GameAccess
 {
     // ── player body state ────────────────────────────────────────────────────────────
     // Up to B1231 these were public network variables (body.Stamina.Value = x). The beta
-    // keeps the same variables but makes them private behind get-only properties, so
-    // reads go through the property and writes go through here to the variable itself.
-    // Writing the variable is what the old code did, so replication is unchanged.
+    // made them private behind get-only properties, so reads go through the property and
+    // writes go through here.
+    //
+    // Stamina and speed have had two shapes in the beta. At first they stayed network
+    // variables (CompressedNetworkVariable<float, byte>) and a write went to the variable.
+    // A later build made them plain floats that the server sends to the owner itself, one
+    // byte each, from PlayerBody.Server_SendOwnerState; a write goes through the game's
+    // private SetStamina / SetSpeed, which also raise the change events the HUD listens to.
+    // Which shape this build has is read once from the field's type, so the same mod DLL
+    // runs on both.
+
+    private static readonly bool OwnerStateIsPlainFloat =
+        AccessTools.Field(typeof(PlayerBody), "stamina")?.FieldType == typeof(float);
 
     private static readonly AccessTools.FieldRef<PlayerBody, CompressedNetworkVariable<float, byte>> StaminaRef =
-        AccessTools.FieldRefAccess<PlayerBody, CompressedNetworkVariable<float, byte>>("stamina");
+        OwnerStateIsPlainFloat ? null : AccessTools.FieldRefAccess<PlayerBody, CompressedNetworkVariable<float, byte>>("stamina");
 
     private static readonly AccessTools.FieldRef<PlayerBody, CompressedNetworkVariable<float, byte>> SpeedRef =
-        AccessTools.FieldRefAccess<PlayerBody, CompressedNetworkVariable<float, byte>>("speed");
+        OwnerStateIsPlainFloat ? null : AccessTools.FieldRefAccess<PlayerBody, CompressedNetworkVariable<float, byte>>("speed");
+
+    private static readonly Action<PlayerBody, float> SetStaminaFloat = OwnerStateIsPlainFloat
+        ? AccessTools.MethodDelegate<Action<PlayerBody, float>>(
+            AccessTools.Method(typeof(PlayerBody), "SetStamina", new[] { typeof(float) }))
+        : null;
+
+    private static readonly Action<PlayerBody, float> SetSpeedFloat = OwnerStateIsPlainFloat
+        ? AccessTools.MethodDelegate<Action<PlayerBody, float>>(
+            AccessTools.Method(typeof(PlayerBody), "SetSpeed", new[] { typeof(float) }))
+        : null;
 
     private static readonly AccessTools.FieldRef<PlayerBody, NetworkVariable<bool>> IsExtendedLeftRef =
         AccessTools.FieldRefAccess<PlayerBody, NetworkVariable<bool>>("isExtendedLeft");
@@ -61,6 +81,20 @@ internal static class GameAccess
     /// </summary>
     public static void SetStamina(this PlayerBody body, float value)
     {
+        if (OwnerStateIsPlainFloat)
+        {
+            if (!StaminaRounding.Enabled)
+            {
+                SetStaminaFloat(body, value);
+                return;
+            }
+
+            byte byteBefore = StaminaRounding.ByteOf(body.Stamina);
+            SetStaminaFloat(body, value);
+            body.RoundStaminaIfByteChanged(byteBefore);
+            return;
+        }
+
         CompressedNetworkVariable<float, byte> stamina = StaminaRef(body);
         if (!StaminaRounding.Enabled)
         {
@@ -74,16 +108,30 @@ internal static class GameAccess
     }
 
     /// <summary>The 0..255 step the body's stamina currently replicates as.</summary>
-    public static byte StaminaByte(this PlayerBody body) => StaminaRounding.ByteOf(StaminaRef(body));
+    public static byte StaminaByte(this PlayerBody body) =>
+        OwnerStateIsPlainFloat ? StaminaRounding.ByteOf(body.Stamina) : StaminaRounding.ByteOf(StaminaRef(body));
 
     /// <summary>
     /// Rounds the body's stamina down to its replicated step if that step is no longer
     /// <paramref name="byteBefore"/>: what B1231 did after any write that moved it.
     /// </summary>
-    public static void RoundStaminaIfByteChanged(this PlayerBody body, byte byteBefore) =>
-        StaminaRounding.RoundIfByteChanged(StaminaRef(body), byteBefore);
+    public static void RoundStaminaIfByteChanged(this PlayerBody body, byte byteBefore)
+    {
+        if (!OwnerStateIsPlainFloat)
+        {
+            StaminaRounding.RoundIfByteChanged(StaminaRef(body), byteBefore);
+            return;
+        }
 
-    public static void SetSpeed(this PlayerBody body, float value) => SpeedRef(body).Value = value;
+        if (StaminaRounding.TryRound(body.Stamina, byteBefore, out float rounded))
+            SetStaminaFloat(body, rounded);
+    }
+
+    public static void SetSpeed(this PlayerBody body, float value)
+    {
+        if (OwnerStateIsPlainFloat) SetSpeedFloat(body, value);
+        else SpeedRef(body).Value = value;
+    }
 
     public static void SetIsExtendedLeft(this PlayerBody body, bool value) => IsExtendedLeftRef(body).Value = value;
 
@@ -217,14 +265,26 @@ internal static class GameAccess
 internal static class StaminaRounding
 {
     // The variable's own private setter for the float, so its change event still fires.
+    // Only exists, and is only needed, on builds where stamina is still a network variable;
+    // where it is a plain float the rounded value is written through PlayerBody.SetStamina.
     private static readonly Action<CompressedNetworkVariable<float, byte>, float> SetRaw;
+
+    private static readonly bool Available;
 
     static StaminaRounding()
     {
         try
         {
+            if (AccessTools.Field(typeof(PlayerBody), "stamina")?.FieldType == typeof(float))
+            {
+                Available = AccessTools.Method(typeof(PlayerBody), "SetStamina", new[] { typeof(float) }) != null;
+                if (!Available) throw new MissingMethodException("PlayerBody.SetStamina(float)");
+                return;
+            }
+
             SetRaw = AccessTools.MethodDelegate<Action<CompressedNetworkVariable<float, byte>, float>>(
                 AccessTools.Method(typeof(CompressedNetworkVariable<float, byte>), "SetRawValue"));
+            Available = SetRaw != null;
         }
         catch (Exception e)
         {
@@ -241,7 +301,7 @@ internal static class StaminaRounding
     {
         get
         {
-            if (SetRaw == null) return false;
+            if (!Available) return false;
             var config = CompetitiveAdjustments.ConfigManager.Config;
             return config != null && config.CompTweaks != null && config.CompTweaks.LegacyStaminaRounding;
         }
@@ -259,12 +319,43 @@ internal static class StaminaRounding
 
     public static byte ByteOf(CompressedNetworkVariable<float, byte> stamina) => ((NetworkVariable<byte>)stamina).Value;
 
+    /// <summary>
+    /// The step a plain-float stamina goes on the wire as. Same arithmetic as the game's
+    /// NetworkUtils.CompressFloatToUnsignedByte(value, 0, 1), which is also what the
+    /// network variable used before it: clamp to 0..1, times 255, truncated.
+    /// </summary>
+    public static byte ByteOf(float stamina) => (byte)(Mathf.Clamp01(stamina) * 255f);
+
     public static void RoundIfByteChanged(CompressedNetworkVariable<float, byte> stamina, byte byteBefore)
     {
         byte now = ByteOf(stamina);
         if (now == byteBefore || SetRaw == null) return;
         if (now > byteBefore && !RoundRecovery) return;
         SetRaw(stamina, now / 255f);
+    }
+
+    /// <summary>
+    /// The plain-float form of <see cref="RoundIfByteChanged"/>: false when nothing is to be
+    /// rounded, otherwise the value to store.
+    ///
+    /// The network variable kept the byte beside the float, so after rounding the byte was
+    /// still the step that was rounded to. A plain float has no byte beside it; the step is
+    /// worked out from the float again on the next write, and step / 255 does not always
+    /// truncate back to the same step in single precision. The value is therefore nudged up
+    /// by the smallest amount that makes it read back as its own step, so the next write
+    /// compares against the same "before" step the variable would have held.
+    /// </summary>
+    public static bool TryRound(float stamina, byte byteBefore, out float rounded)
+    {
+        rounded = stamina;
+        byte now = ByteOf(stamina);
+        if (now == byteBefore) return false;
+        if (now > byteBefore && !RoundRecovery) return false;
+
+        rounded = now / 255f;
+        for (int i = 0; i < 4 && ByteOf(rounded) < now; i++)
+            rounded = BitConverter.Int32BitsToSingle(BitConverter.SingleToInt32Bits(rounded) + 1);
+        return true;
     }
 }
 
