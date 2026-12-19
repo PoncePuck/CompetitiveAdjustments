@@ -100,16 +100,22 @@ namespace CompetitiveSkatingMod
         // The game methods this section patches; the standalone plugin it was ported from
         // patches the same ones, which is the double-apply this check guards against.
         private static System.Reflection.MethodBase[] _skatingTargets;
+        private static bool _skatingTargetsResolved;
 
         /// <summary>
         /// Whether the legacy plugin owns a patch on any of this section's target methods.
         /// Harmony.HasAnyPatches(id) walks every patched method in the game and reads each
         /// one's patch info, which gets slow with other mods loaded. GetPatchInfo on four
         /// known methods is a dictionary lookup.
+        ///
+        /// If any of the four cannot be found (a game update renamed it), the lookup can no
+        /// longer be trusted to see the plugin, so the slow check is used instead. It is
+        /// only polled every few seconds.
         /// </summary>
         private static bool LegacyPatchesSkatingMethods()
         {
             if (_skatingTargets == null)
+            {
                 _skatingTargets = new System.Reflection.MethodBase[]
                 {
                     AccessTools.Method(typeof(PlayerInput), "UpdateInputs"),
@@ -117,9 +123,11 @@ namespace CompetitiveSkatingMod
                     AccessTools.Method(typeof(PlayerBodyV2), "OnCollisionEnter"),
                     AccessTools.Method(typeof(PlayerBodyV2), "OnDestroy"),
                 };
+                _skatingTargetsResolved = System.Array.TrueForAll(_skatingTargets, m => m != null);
+            }
+            if (!_skatingTargetsResolved) return Harmony.HasAnyPatches(LegacyHarmonyId);
             foreach (var m in _skatingTargets)
             {
-                if (m == null) continue;
                 var info = Harmony.GetPatchInfo(m);
                 if (info != null && info.Owners.Contains(LegacyHarmonyId)) return true;
             }

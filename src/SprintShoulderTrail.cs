@@ -172,6 +172,9 @@ namespace DashFallMod
             t.SetParent(_shoulderParent, false);
             t.localPosition = localOffset;
             t.localRotation = Quaternion.identity;
+            // Detaching keeps the world scale and attaching keeps the local one, so without this
+            // a scaled shoulder bone would compound into the trail on every reuse.
+            t.localScale = Vector3.one;
             trail.Clear();   // or the new trail would start with a line back to where the old one ended
         }
 
@@ -283,16 +286,6 @@ namespace DashFallMod
                 }
             );
             trail.colorGradient = gradient;
-        }
-
-        private sealed class SprintTrailAutoDestroy : MonoBehaviour
-        {
-            public float Lifetime = 0.5f;
-
-            private void Start()
-            {
-                Destroy(gameObject, Lifetime);
-            }
         }
     }
 }
