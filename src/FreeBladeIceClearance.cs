@@ -66,6 +66,16 @@ namespace CompetitivePuckTweaks.src
     /// blade handles like the stock one rather than like a blade held off the ice. The
     /// two rules are independent and the larger lift wins.
     ///
+    /// EQUAL REACH (CustomBladeEqualReach). The game puts one fixed point of the stick, the
+    /// blade handle, on the end of its reach ray and never looks at the blade, so a blade
+    /// that another mod has made longer reaches further by exactly what was added past
+    /// that point. With this on, the blade target of such a stick is moved back along the
+    /// length of the blade by how far its toe stands out past the stock blade's toe. The
+    /// toe then lands where the stock toe would, at any aim and any roll, and what the
+    /// blade has gained in length lies toward the player instead. Both blades are
+    /// measured from their colliders, so no length is configured. This runs before the
+    /// rules above, which then see the stick where it is going to be.
+    ///
     /// Server only. The stick's forces are applied on the server and its pose is
     /// replicated; on a client the blade target only places three audio sources.
     /// </remarks>
@@ -109,6 +119,12 @@ namespace CompetitivePuckTweaks.src
         private const float IceProbeUp = 0.5f;
         private const float IceProbeLength = 3f;
 
+        // Equal reach: a toe that stands out by less than this fraction of the stock
+        // blade's length is left alone (a curve alone moves the toe by about this much),
+        // and one that stands out by more than the second fraction was misread.
+        private const float MinOverhangFraction = 0.01f;
+        private const float MaxOverhangFraction = 0.6f;
+
         // Directions the hull is probed along when its vertices cannot be read, and the
         // most vertices kept when they can.
         private const int HullDirections = 256;
@@ -148,6 +164,9 @@ namespace CompetitivePuckTweaks.src
             // The game's own blade for this stick, in the same space as Hull. Null when
             // the stick still has that blade, or when it could not be read.
             public Vector3[] StockHull;
+            // From the stock blade's toe to this blade's toe, along the length of the
+            // blade, in the same space as Hull. Zero when this blade reaches no further.
+            public Vector3 ToeOverhang;
         }
 
         // Per stick, and gone with it.
@@ -178,7 +197,8 @@ namespace CompetitivePuckTweaks.src
                 var cfg = StickAngleRefs.Cfg;
                 bool freeOn = cfg.FreeBladeEnabled && cfg.FreeBladeKeepAboveIce;
                 bool customOn = cfg.CustomBladeKeepAboveIce;
-                if (!freeOn && !customOn) return;
+                bool reachOn = cfg.CustomBladeEqualReach;
+                if (!freeOn && !customOn && !reachOn) return;
                 if (NetworkManager.Singleton == null || !NetworkManager.Singleton.IsServer) return;
                 if (_rotationContainerRef == null || _shaftTargetRef == null || ___bladeTarget == null) return;
 
@@ -207,7 +227,13 @@ namespace CompetitivePuckTweaks.src
                 // The custom blade rule is skipped for a stick that still has the game's
                 // own blade, which is every stick on a server without such a mod.
                 StickState state = _trims.GetOrCreateValue(stick);
-                if (free || customOn) RefreshShape(state, player, stick, blade);
+                if (free || customOn || reachOn) RefreshShape(state, player, stick, blade);
+
+                // Equal reach first: it moves the target sideways, and the lift below is
+                // worked out for the place the stick ends up in.
+                if (reachOn && state.StockHull != null && state.ToeOverhang != Vector3.zero)
+                    PullBackToStockReach(__instance, stick, blade, state, ___bladeTarget.transform, angle);
+
                 bool custom = customOn && state.StockHull != null;
                 if (!free && !custom) return;
 
@@ -248,47 +274,13 @@ namespace CompetitivePuckTweaks.src
                                        Transform bladeTarget, float angle, float lo, float hi,
                                        bool free, float freeClearance, bool custom, float customClearance)
         {
-            // The lift is applied to the blade target and relies on the shaft target
-            // coming with it. The game parents one to the other; if a build ever stops
-            // doing that, lifting one end alone would tilt the stick instead.
-            GameObject shaftTarget = _shaftTargetRef(positioner);
-            if (shaftTarget == null || !shaftTarget.transform.IsChildOf(bladeTarget)) return 0f;
-
-            GameObject containerObject = _rotationContainerRef(stick);
-            if (containerObject == null) return 0f;
-
-            Transform root = stick.transform;
-            Transform container = containerObject.transform;
-            Transform containerParent = container.parent;
-
-            // The roll is applied to rotationContainer. A blade collider that is not under
-            // it does not turn with the blade, so there is nothing here to correct.
-            if (containerParent == null || container == root || !blade.transform.IsChildOf(container)) return 0f;
-
             Vector3[] hull = state.Hull;
             if (hull.Length == 0) return 0f;
 
-            Vector3 targetPosition = bladeTarget.position;
-            if (!TryGetIceHeight(targetPosition, out float iceY)) return 0f;
+            if (!TryGetIceHeight(bladeTarget.position, out float iceY)) return 0f;
 
-            // Where the stick sits once its blade handle is on the target: the pose the
-            // game's own GetStickPose describes, and the one the PID controllers pull to.
-            // Server_ResetRoll keeps the rigidbody's own roll at zero, as LookRotation does.
-            Quaternion targetRotation = bladeTarget.rotation;
-            Vector3 rootScale = root.lossyScale;
-            Vector3 handleInRoot = root.InverseTransformPoint(stick.BladeHandlePosition);
-            Vector3 rootPosition = targetPosition - targetRotation * Vector3.Scale(rootScale, handleInRoot);
-
-            // world = [stick root at its target] * [container's parent in the root]
-            //         * [container position] * ROLL * [container scale] * [collider in the container]
-            // Only ROLL changes between the poses compared below, so the two sides of it
-            // are built once. Both are read off the live hierarchy rather than cached: none
-            // of it depends on where the stick is or how far it is rolled right now.
-            Matrix4x4 beforeRoll = Matrix4x4.TRS(rootPosition, targetRotation, rootScale)
-                                 * (root.worldToLocalMatrix * containerParent.localToWorldMatrix)
-                                 * Matrix4x4.Translate(container.localPosition);
-            Matrix4x4 afterRoll = Matrix4x4.Scale(container.localScale)
-                                * (container.worldToLocalMatrix * blade.transform.localToWorldMatrix);
+            if (!TryGetTargetPose(positioner, stick, blade, bladeTarget, out Matrix4x4 beforeRoll, out Matrix4x4 afterRoll))
+                return 0f;
 
             // The lowest point of the blade: where it would be with the stick sitting
             // exactly on its target, and where it really is at the pose the stick has
@@ -373,6 +365,151 @@ namespace CompetitivePuckTweaks.src
             return Mathf.Min(lift, MaxLift);
         }
 
+        /// <summary>
+        /// The blade collider's place in the world with the stick sitting on its targets,
+        /// split around the roll: world = beforeRoll * ROLL * afterRoll. False when the
+        /// stick is not put together the way this relies on.
+        /// </summary>
+        private static bool TryGetTargetPose(StickPositioner positioner, Stick stick, Collider blade, Transform bladeTarget,
+                                             out Matrix4x4 beforeRoll, out Matrix4x4 afterRoll)
+        {
+            beforeRoll = afterRoll = Matrix4x4.identity;
+
+            // The target is moved and the shaft target is relied on to come with it. The
+            // game parents one to the other; if a build ever stops doing that, moving one
+            // end alone would tilt the stick instead.
+            GameObject shaftTarget = _shaftTargetRef(positioner);
+            if (shaftTarget == null || !shaftTarget.transform.IsChildOf(bladeTarget)) return false;
+
+            GameObject containerObject = _rotationContainerRef(stick);
+            if (containerObject == null) return false;
+
+            Transform root = stick.transform;
+            Transform container = containerObject.transform;
+            Transform containerParent = container.parent;
+
+            // The roll is applied to rotationContainer. A blade collider that is not under
+            // it does not turn with the blade, so there is nothing here to correct.
+            if (containerParent == null || container == root || !blade.transform.IsChildOf(container)) return false;
+
+            // Where the stick sits once its blade handle is on the target: the pose the
+            // game's own GetStickPose describes, and the one the PID controllers pull to.
+            // Server_ResetRoll keeps the rigidbody's own roll at zero, as LookRotation does.
+            Vector3 targetPosition = bladeTarget.position;
+            Quaternion targetRotation = bladeTarget.rotation;
+            Vector3 rootScale = root.lossyScale;
+            Vector3 handleInRoot = root.InverseTransformPoint(stick.BladeHandlePosition);
+            Vector3 rootPosition = targetPosition - targetRotation * Vector3.Scale(rootScale, handleInRoot);
+
+            // world = [stick root at its target] * [container's parent in the root]
+            //         * [container position] * ROLL * [container scale] * [collider in the container]
+            // Only ROLL changes between the poses compared, so the two sides of it are
+            // built once. Both are read off the live hierarchy rather than cached: none
+            // of it depends on where the stick is or how far it is rolled right now.
+            beforeRoll = Matrix4x4.TRS(rootPosition, targetRotation, rootScale)
+                       * (root.worldToLocalMatrix * containerParent.localToWorldMatrix)
+                       * Matrix4x4.Translate(container.localPosition);
+            afterRoll = Matrix4x4.Scale(container.localScale)
+                      * (container.worldToLocalMatrix * blade.transform.localToWorldMatrix);
+            return true;
+        }
+
+        /// <summary>
+        /// Equal reach: moves the blade target back by the toe overhang of this blade, as
+        /// that overhang lies in the world with the stick on its target and the blade
+        /// rolled by <paramref name="angle"/> degrees.
+        /// </summary>
+        private static void PullBackToStockReach(StickPositioner positioner, Stick stick, Collider blade, StickState state,
+                                                 Transform bladeTarget, float angle)
+        {
+            if (!TryGetTargetPose(positioner, stick, blade, bladeTarget, out Matrix4x4 beforeRoll, out Matrix4x4 afterRoll))
+                return;
+
+            // A direction, so the stick's position drops out and only its turn, the roll
+            // and the scales on the way down to the collider are left.
+            Matrix4x4 toWorld = beforeRoll * Matrix4x4.Rotate(Quaternion.AngleAxis(angle, Vector3.forward)) * afterRoll;
+            Vector3 overhang = toWorld.MultiplyVector(state.ToeOverhang);
+
+            float length = overhang.magnitude;
+            if (float.IsNaN(length) || float.IsInfinity(length) || length <= 0f || length > MaxLift) return;
+
+            bladeTarget.position -= overhang;
+
+            if (Time.unscaledTime >= _nextReachDebugAt
+                && CompetitiveAdjustments.ConfigManager.Config.Dashfall.EnableDebugLogs)
+            {
+                _nextReachDebugAt = Time.unscaledTime + 2f;
+                PluginCore.Log($"[FreeBladeIce] equal reach on '{stick.name}': target moved back {length:F3} m " +
+                               $"({overhang.x:F3}, {overhang.y:F3}, {overhang.z:F3}) at roll {angle:F1} deg");
+            }
+        }
+
+        private static float _nextReachDebugAt;
+
+        /// <summary>
+        /// How far the toe of <paramref name="hull"/> stands out past the toe of
+        /// <paramref name="stock"/>, as a vector along the length of the stock blade.
+        /// Zero when it does not, or when the length of the blade cannot be told.
+        /// </summary>
+        private static Vector3 MeasureToeOverhang(Vector3[] hull, Vector3[] stock, out string report)
+        {
+            report = "not measured";
+            if (hull == null || stock == null || hull.Length < 2 || stock.Length < 4) return Vector3.zero;
+
+            // The length of the blade is the direction the stock blade is longest in: the
+            // main axis of its points. A blade is several times longer than it is high.
+            Vector3 mean = Vector3.zero;
+            for (int i = 0; i < stock.Length; i++) mean += stock[i];
+            mean /= stock.Length;
+
+            float xx = 0f, xy = 0f, xz = 0f, yy = 0f, yz = 0f, zz = 0f;
+            for (int i = 0; i < stock.Length; i++)
+            {
+                Vector3 d = stock[i] - mean;
+                xx += d.x * d.x; xy += d.x * d.y; xz += d.x * d.z;
+                yy += d.y * d.y; yz += d.y * d.z; zz += d.z * d.z;
+            }
+
+            // Power iteration, started from the largest of the three axes so it cannot
+            // start at right angles to the answer.
+            Vector3 axis = xx >= yy && xx >= zz ? Vector3.right : (yy >= zz ? Vector3.up : Vector3.forward);
+            for (int i = 0; i < 32; i++)
+            {
+                Vector3 next = new Vector3(xx * axis.x + xy * axis.y + xz * axis.z,
+                                           xy * axis.x + yy * axis.y + yz * axis.z,
+                                           xz * axis.x + yz * axis.y + zz * axis.z);
+                float magnitude = next.magnitude;
+                if (magnitude < 1e-12f || float.IsNaN(magnitude)) { report = "stock blade has no length"; return Vector3.zero; }
+                axis = next / magnitude;
+            }
+
+            Extent(stock, axis, out float stockMin, out float stockMax);
+            Extent(hull, axis, out float min, out float max);
+            float stockLength = stockMax - stockMin;
+            if (stockLength <= 1e-5f) { report = "stock blade has no length"; return Vector3.zero; }
+
+            // The heel end is where the blade joins the shaft and stays put when a blade
+            // is made longer, so the end that moved out further is the toe.
+            float over = max - stockMax, under = stockMin - min;
+            float amount = Mathf.Max(over, under);
+            report = $"stock blade {stockLength:F3} long, this one {max - min:F3}, toe out by {amount:F3}";
+            if (amount < stockLength * MinOverhangFraction) { report += " (reaches no further)"; return Vector3.zero; }
+            if (amount > stockLength * MaxOverhangFraction) { report += " (too much to be a longer blade, ignored)"; return Vector3.zero; }
+            return over >= under ? axis * amount : -axis * amount;
+        }
+
+        private static void Extent(Vector3[] points, Vector3 axis, out float min, out float max)
+        {
+            min = float.PositiveInfinity;
+            max = float.NegativeInfinity;
+            for (int i = 0; i < points.Length; i++)
+            {
+                float d = Vector3.Dot(points[i], axis);
+                if (d < min) min = d;
+                if (d > max) max = d;
+            }
+        }
+
         /// <summary>World height of the lowest hull point under <paramref name="colliderToWorld"/>.</summary>
         private static float LowestPoint(Vector3[] hull, Matrix4x4 colliderToWorld)
         {
@@ -451,6 +588,7 @@ namespace CompetitivePuckTweaks.src
             state.MainMesh = mainMesh;
             state.Signature = signature;
             state.StockHull = null;
+            state.ToeOverhang = Vector3.zero;
 
             try
             {
@@ -470,15 +608,19 @@ namespace CompetitivePuckTweaks.src
                         Vector3[] stock = GetStockHull(stockMesh, stockCollider);
                         if (stock.Length > 0 && state.Hull.Length > 0) state.StockHull = stock;
                     }
+                    string reach = "not measured";
+                    if (state.StockHull != null) state.ToeOverhang = MeasureToeOverhang(state.Hull, state.StockHull, out reach);
                     PluginCore.Dbg($"[FreeBladeIce] custom blade on '{stick.name}': {state.Hull.Length} hull points from {source}, " +
                                    (state.StockHull != null ? $"stock blade {state.StockHull.Length} points"
-                                                            : "stock blade not readable, custom blade rule off for this stick"));
+                                                            : "stock blade not readable, custom blade rules off for this stick") +
+                                   $"; reach: {reach}");
                 }
             }
             catch (Exception ex)
             {
                 state.Hull = Array.Empty<Vector3>();
                 state.StockHull = null;
+                state.ToeOverhang = Vector3.zero;
                 if (!_loggedShapeFailure)
                 {
                     _loggedShapeFailure = true;

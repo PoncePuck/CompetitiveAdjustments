@@ -142,6 +142,15 @@ namespace CompetitiveAdjustments {
         // deep as the stock blade would be; raise it by a centimetre or so (0.01) if the
         // drawn blade still shows in the ice, lower it to let the blade sink further.
         public float CustomBladeIceClearance = 0.01f;
+        // The game puts a fixed point of the stick at the end of its reach and never
+        // looks at the blade, so a blade another mod has made longer reaches further by
+        // what was added.  With this on, such a stick is held back along its blade by how
+        // far its toe stands out past the stock blade's toe: every blade length reaches
+        // exactly as far as the stock blade, and the added length lies toward the player.
+        // Measured from the colliders, so there is no length to set.  A stick that still
+        // has the game's own blade is never touched.  Server only.  See
+        // src/FreeBladeIceClearance.cs.
+        public bool CustomBladeEqualReach = true;
 
         // --- Stick Spin Fatigue ---
         // A speed limit on the blade that a player earns by spinning it, aimed at the
@@ -740,7 +749,7 @@ namespace CompetitiveAdjustments {
         // Single source of truth for the config schema version.  Bump this
         // whenever fields are added or removed so existing files are migrated
         // (merged onto the current defaults) on the next load.
-        public const int CURRENT_VERSION = 46;
+        public const int CURRENT_VERSION = 47;
         public int ConfigVersion = CURRENT_VERSION;
         // Top-level section enables.  Each gates a whole feature category so
         // a user who only wants one category can disable the others without
@@ -1481,7 +1490,9 @@ namespace CompetitiveAdjustments {
                 || !clean.Contains("\"MuteGoalieEquipmentGrunt\"")
                 // v46: a custom (longer, curved) blade is kept as high as the stock one.
                 || !clean.Contains("\"CustomBladeKeepAboveIce\"")
-                || !clean.Contains("\"CustomBladeIceClearance\"");
+                || !clean.Contains("\"CustomBladeIceClearance\"")
+                // v47: every blade length reaches as far as the stock blade.
+                || !clean.Contains("\"CustomBladeEqualReach\"");
         }
 
         // Read the integer ConfigVersion, or -1 if absent/unparseable.  Parsing
