@@ -1210,32 +1210,18 @@ namespace DashFallMod
         // each one's name, and it ran on every body spawn. It is redone when the level
         // spawns again (ResetCapturedBaselines), when the remembered node is destroyed or switched
         // off (the search only ever sees active objects), or when scenery has been parented over it.
-        //
-        // It is also redone every few seconds. The search is a scored vote, and the winner can
-        // change without the old one going away: in a custom scene the real rink can appear after
-        // the first search ran, and a weaker candidate that is still alive would otherwise be
-        // kept until the next level.
         private static Transform _arenaRootCache;
-        private static float _arenaRootSearchedAt = float.NegativeInfinity;
-        private const float ArenaRootRecheckSeconds = 5f;
 
-        internal static void ForgetArenaRoot()
-        {
-            _arenaRootCache = null;
-            _arenaRootSearchedAt = float.NegativeInfinity;
-        }
+        internal static void ForgetArenaRoot() => _arenaRootCache = null;
 
         private static Transform FindArenaRoot()
         {
-            float now = Time.realtimeSinceStartup;
             var cached = _arenaRootCache;
-            if (cached != null && now - _arenaRootSearchedAt < ArenaRootRecheckSeconds &&
-                cached.gameObject.activeInHierarchy && !IsSceneryLoaderOwned(cached))
+            if (cached != null && cached.gameObject.activeInHierarchy && !IsSceneryLoaderOwned(cached))
                 return cached;
 
             var found = SearchArenaRoot();
             _arenaRootCache = found;
-            _arenaRootSearchedAt = now;
             return found;
         }
 

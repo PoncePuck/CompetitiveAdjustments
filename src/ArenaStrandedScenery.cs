@@ -121,13 +121,6 @@ namespace DashFallMod
             // through a non-generic dictionary (reflection, boxing, a transform read each), too much
             // for every frame. Members the game spawns are already on their seats, so a pass is only
             // needed when the hide switch flips, members come or go, or the rink may have been rescaled.
-            //
-            // A rescale is noticed the frame it happens through one seat remembered from the last
-            // pass: the seats ride the scaled level root, so when that seat has moved they all have.
-            // That is a single transform read, and without it the crowd trailed a live rescale by up
-            // to RecheckSeconds and stepped to its seats once a second while a scale was dragged.
-            private static Transform _probeSeat;
-            private static Vector3 _probeSeatPosition;
             private static float _nextPassAt;
             private static int _lastCount = -1;
             private static bool _lastHide;
@@ -145,26 +138,17 @@ namespace DashFallMod
                 if (!(field.GetValue(manager) is IDictionary map)) return;
 
                 float now = Time.unscaledTime;
-                bool seatsMoved = _probeSeat != null && _probeSeat.position != _probeSeatPosition;
-                if (!seatsMoved && hide == _lastHide && map.Count == _lastCount && manager == _lastManager &&
-                    now < _nextPassAt)
+                if (hide == _lastHide && map.Count == _lastCount && manager == _lastManager && now < _nextPassAt)
                     return;
                 _lastHide = hide;
                 _lastCount = map.Count;
                 _lastManager = manager;
                 _nextPassAt = now + RecheckSeconds;
-                _probeSeat = null;
                 foreach (DictionaryEntry entry in map)
                 {
                     var seat = entry.Key as Component;
                     var member = entry.Value as Component;
                     if (seat == null || member == null) continue;
-
-                    if (_probeSeat == null)
-                    {
-                        _probeSeat = seat.transform;
-                        _probeSeatPosition = _probeSeat.position;
-                    }
 
                     var memberTransform = member.transform;
                     EntityId id = memberTransform.gameObject.GetEntityId();
