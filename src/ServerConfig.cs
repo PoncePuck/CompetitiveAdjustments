@@ -141,7 +141,7 @@ namespace CompetitiveAdjustments {
         // Extra height for a custom blade, in world units (-0.1 to 0.1).  0 holds it as
         // deep as the stock blade would be; raise it by a centimetre or so (0.01) if the
         // drawn blade still shows in the ice, lower it to let the blade sink further.
-        public float CustomBladeIceClearance = 0f;
+        public float CustomBladeIceClearance = 0.01f;
 
         // --- Stick Spin Fatigue ---
         // A speed limit on the blade that a player earns by spinning it, aimed at the
