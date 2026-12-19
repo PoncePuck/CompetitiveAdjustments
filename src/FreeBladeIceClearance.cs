@@ -53,6 +53,19 @@ namespace CompetitivePuckTweaks.src
     /// stay out of the controllers' way, so a fast spin through the bottom of the turn
     /// can still clip the ice for a few frames.
     ///
+    /// CUSTOM BLADES (CustomBladeKeepAboveIce). Another mod can give the stick a blade
+    /// that is not the game's: CurvedStick replaces the blade collider with a row of
+    /// convex slices of a curved blade that is also longer than the stock one. A longer
+    /// blade reaches further from the shaft, so the same roll swings its toe further down,
+    /// and it stands in the ice inside the vanilla range, FreeBlade or not. For such a
+    /// blade a second rule applies at every roll: it is never deeper in the ice than the
+    /// STOCK blade of the same stick would be in the same pose at the same roll. The
+    /// stock blade is read from the stick prefab the player's stick was spawned from. A
+    /// stick that still has the game's own blade is never touched by this rule, and the
+    /// rule is worth nothing more than the difference between the two blades, so a custom
+    /// blade handles like the stock one rather than like a blade held off the ice. The
+    /// two rules are independent and the larger lift wins.
+    ///
     /// Server only. The stick's forces are applied on the server and its pose is
     /// replicated; on a client the blade target only places three audio sources.
     /// </remarks>
@@ -111,11 +124,37 @@ namespace CompetitivePuckTweaks.src
         private static readonly ConditionalWeakTable<UnityEngine.Object, Vector3[]> _hulls =
             new ConditionalWeakTable<UnityEngine.Object, Vector3[]>();
 
-        private sealed class TrimState { public float Trim; public float At = float.NegativeInfinity; }
+        private static readonly AccessTools.FieldRef<Player, Stick> _stickAttackerPrefabRef =
+            TryFieldRef<Player, Stick>("stickAttackerPrefab");
+
+        private static readonly AccessTools.FieldRef<Player, Stick> _stickGoaliePrefabRef =
+            TryFieldRef<Player, Stick>("stickGoaliePrefab");
+
+        // How often a stick's blade colliders are looked at again for a change that did
+        // not replace the main collider's mesh. Seconds.
+        private const float ShapeRecheckSeconds = 0.5f;
+
+        private sealed class StickState
+        {
+            public float Trim;
+            public float At = float.NegativeInfinity;
+
+            // The blade as it was last read: what it was read from, and what was read.
+            public Collider Blade;
+            public Mesh MainMesh;
+            public int Signature;
+            public float RecheckAt = float.NegativeInfinity;
+            public Vector3[] Hull = Array.Empty<Vector3>();
+            // The game's own blade for this stick, in the same space as Hull. Null when
+            // the stick still has that blade, or when it could not be read.
+            public Vector3[] StockHull;
+        }
 
         // Per stick, and gone with it.
-        private static readonly ConditionalWeakTable<Stick, TrimState> _trims =
-            new ConditionalWeakTable<Stick, TrimState>();
+        private static readonly ConditionalWeakTable<Stick, StickState> _trims =
+            new ConditionalWeakTable<Stick, StickState>();
+
+        private static readonly List<MeshCollider> _colliderScratch = new List<MeshCollider>(8);
 
         private static int _iceMask = -1;
         private static float _nextDebugAt;
@@ -137,7 +176,9 @@ namespace CompetitivePuckTweaks.src
             try
             {
                 var cfg = StickAngleRefs.Cfg;
-                if (!cfg.FreeBladeEnabled || !cfg.FreeBladeKeepAboveIce) return;
+                bool freeOn = cfg.FreeBladeEnabled && cfg.FreeBladeKeepAboveIce;
+                bool customOn = cfg.CustomBladeKeepAboveIce;
+                if (!freeOn && !customOn) return;
                 if (NetworkManager.Singleton == null || !NetworkManager.Singleton.IsServer) return;
                 if (_rotationContainerRef == null || _shaftTargetRef == null || ___bladeTarget == null) return;
 
@@ -145,25 +186,34 @@ namespace CompetitivePuckTweaks.src
                 if (player == null || player.PlayerInput == null) return;
                 Stick stick = player.Stick;
                 if (stick == null) return;
+                StickMesh stickMesh = stick.StickMesh;
+                Collider blade = stickMesh != null ? stickMesh.BladeCollider : null;
+                if (blade == null) return;
 
                 float step = CompetitiveAdjustments.StickSpinFatigue.BladeStepDegrees(stick);
                 if (step <= 0f) step = FallbackStepDegrees;
 
-                // Everything below is skipped for a blade inside the range the game itself
-                // allows, which is every blade on a server where nobody free spins. The
-                // angle is folded first: uncapped spin rolls the value over whole turns, so
-                // a large value can be a pose well inside the vanilla range.
+                // The angle is folded first: uncapped spin rolls the value over whole
+                // turns, so a large value can be a pose well inside the vanilla range.
                 StickAngleRefs.GetVanillaBladeRange(player, out int vanillaMin, out int vanillaMax);
                 float lo = vanillaMin * step;
                 float hi = vanillaMax * step;
                 float angle = Mathf.DeltaAngle(0f, player.PlayerInput.BladeAngleInput.ServerValue * step);
-                if (angle >= lo && angle <= hi) return;
 
-                float clearance = cfg.FreeBladeIceClearance;
-                if (float.IsNaN(clearance)) clearance = 0f;
-                clearance = Mathf.Clamp(clearance, -MaxClearance, MaxClearance);
+                // The free blade rule is skipped for a blade inside the range the game
+                // itself allows, which is every blade on a server where nobody free spins.
+                bool free = freeOn && (angle < lo || angle > hi);
 
-                float lift = SolveLift(__instance, stick, ___bladeTarget.transform, angle, lo, hi, clearance);
+                // The custom blade rule is skipped for a stick that still has the game's
+                // own blade, which is every stick on a server without such a mod.
+                StickState state = _trims.GetOrCreateValue(stick);
+                if (free || customOn) RefreshShape(state, player, stick, blade);
+                bool custom = customOn && state.StockHull != null;
+                if (!free && !custom) return;
+
+                float lift = SolveLift(__instance, stick, blade, state, ___bladeTarget.transform, angle, lo, hi,
+                                       free, ClampClearance(cfg.FreeBladeIceClearance),
+                                       custom, ClampClearance(cfg.CustomBladeIceClearance));
                 if (lift > 0f)
                     ___bladeTarget.transform.position += Vector3.up * lift;
             }
@@ -181,15 +231,22 @@ namespace CompetitivePuckTweaks.src
 
         private static bool _loggedFailure;
 
+        private static float ClampClearance(float clearance)
+            => float.IsNaN(clearance) ? 0f : Mathf.Clamp(clearance, -MaxClearance, MaxClearance);
+
         /// <summary>
         /// How far the blade target has to rise for the blade, rolled by
-        /// <paramref name="angle"/> degrees (outside the vanilla range
-        /// <paramref name="lo"/>..<paramref name="hi"/>), to rest
-        /// <paramref name="clearance"/> above the ice. 0 when it already does, or when
+        /// <paramref name="angle"/> degrees, to satisfy the rules that apply:
+        /// <paramref name="free"/> (the roll is outside the vanilla range
+        /// <paramref name="lo"/>..<paramref name="hi"/> and the blade is to rest
+        /// <paramref name="freeClearance"/> above the ice) and <paramref name="custom"/>
+        /// (the blade is not the game's own, and is to be no deeper than that one would
+        /// be, <paramref name="customClearance"/> higher). 0 when it already does, or when
         /// anything needed to tell is missing.
         /// </summary>
-        private static float SolveLift(StickPositioner positioner, Stick stick, Transform bladeTarget,
-                                       float angle, float lo, float hi, float clearance)
+        private static float SolveLift(StickPositioner positioner, Stick stick, Collider blade, StickState state,
+                                       Transform bladeTarget, float angle, float lo, float hi,
+                                       bool free, float freeClearance, bool custom, float customClearance)
         {
             // The lift is applied to the blade target and relies on the shaft target
             // coming with it. The game parents one to the other; if a build ever stops
@@ -198,9 +255,7 @@ namespace CompetitivePuckTweaks.src
             if (shaftTarget == null || !shaftTarget.transform.IsChildOf(bladeTarget)) return 0f;
 
             GameObject containerObject = _rotationContainerRef(stick);
-            StickMesh stickMesh = stick.StickMesh;
-            Collider blade = stickMesh != null ? stickMesh.BladeCollider : null;
-            if (containerObject == null || blade == null) return 0f;
+            if (containerObject == null) return 0f;
 
             Transform root = stick.transform;
             Transform container = containerObject.transform;
@@ -210,7 +265,7 @@ namespace CompetitivePuckTweaks.src
             // it does not turn with the blade, so there is nothing here to correct.
             if (containerParent == null || container == root || !blade.transform.IsChildOf(container)) return 0f;
 
-            Vector3[] hull = GetHull(blade);
+            Vector3[] hull = state.Hull;
             if (hull.Length == 0) return 0f;
 
             Vector3 targetPosition = bladeTarget.position;
@@ -235,49 +290,65 @@ namespace CompetitivePuckTweaks.src
             Matrix4x4 afterRoll = Matrix4x4.Scale(container.localScale)
                                 * (container.worldToLocalMatrix * blade.transform.localToWorldMatrix);
 
-            // The surface the blade is to rest on.
-            float floorY = iceY + clearance;
+            // The lowest point of the blade: where it would be with the stick sitting
+            // exactly on its target, and where it really is at the pose the stick has
+            // right now. The stick hangs a little under its target and trails it when it
+            // moves, so the first alone leaves the blade low.
+            float lowestOnTarget = LowestPoint(hull, beforeRoll, afterRoll, angle);
+            float lowestActual = LowestPoint(hull, blade.transform.localToWorldMatrix);
 
-            // 1. By geometry: how far under that surface the blade would be with the stick
-            //    sitting exactly on its target.
-            float depth = floorY - LowestPoint(hull, beforeRoll, afterRoll, angle);
+            // Each rule gives a surface the blade is to rest on and how far under it the
+            // blade is tolerated. "need" is what is left of the first after the second,
+            // by geometry and by measurement; the larger of the rules wins.
+            float need = float.NegativeInfinity, actualNeed = float.NegativeInfinity;
+            float freeAllowed = 0f, customAllowed = 0f;
 
-            // What is tolerated of it: the deepest the vanilla range gets in this same
-            // pose, fading to nothing over the first AllowanceFadeDegrees past the range.
-            // Never negative: a range that keeps the blade clear of the ice is no reason
-            // to demand the same clearance.
-            float allowed = 0f;
-            float beyond = angle > hi ? angle - hi : lo - angle;
-            float fade = 1f - Mathf.Clamp01(beyond / AllowanceFadeDegrees);
-            if (fade > 0f && depth > 0f)
+            if (free)
             {
-                int samples = Mathf.Clamp(Mathf.CeilToInt((hi - lo) / ReferenceSpacingDegrees) + 1, 2, MaxReferenceSamples);
-                for (int i = 0; i < samples; i++)
+                // Tolerated: the deepest the vanilla range gets in this same pose, fading
+                // to nothing over the first AllowanceFadeDegrees past the range. Never
+                // negative: a range that keeps the blade clear of the ice is no reason
+                // to demand the same clearance.
+                float depth = iceY + freeClearance - lowestOnTarget;
+                float beyond = angle > hi ? angle - hi : lo - angle;
+                float fade = 1f - Mathf.Clamp01(beyond / AllowanceFadeDegrees);
+                if (fade > 0f && depth > 0f)
                 {
-                    float reference = Mathf.Lerp(lo, hi, i / (float)(samples - 1));
-                    float referenceDepth = iceY - LowestPoint(hull, beforeRoll, afterRoll, reference);
-                    if (referenceDepth > allowed) allowed = referenceDepth;
+                    int samples = Mathf.Clamp(Mathf.CeilToInt((hi - lo) / ReferenceSpacingDegrees) + 1, 2, MaxReferenceSamples);
+                    for (int i = 0; i < samples; i++)
+                    {
+                        float reference = Mathf.Lerp(lo, hi, i / (float)(samples - 1));
+                        float referenceDepth = iceY - LowestPoint(hull, beforeRoll, afterRoll, reference);
+                        if (referenceDepth > freeAllowed) freeAllowed = referenceDepth;
+                    }
+                    freeAllowed *= fade;
                 }
-                allowed *= fade;
+                need = depth - freeAllowed;
+                actualNeed = iceY + freeClearance - lowestActual - freeAllowed;
             }
 
-            float lift = Mathf.Max(0f, depth - allowed);
+            if (custom)
+            {
+                // Tolerated: as deep as the game's own blade would be on this stick, in
+                // this pose, at this roll. Never negative, for the same reason.
+                customAllowed = Mathf.Max(0f, iceY - LowestPoint(state.StockHull, beforeRoll, afterRoll, angle));
+                need = Mathf.Max(need, iceY + customClearance - lowestOnTarget - customAllowed);
+                actualNeed = Mathf.Max(actualNeed, iceY + customClearance - lowestActual - customAllowed);
+            }
 
-            // 2. By measurement: how deep the hull really is, at the pose the stick has
-            //    right now. The stick hangs a little under its target and trails it when
-            //    it moves, so the geometric lift alone leaves the blade low; this
-            //    integrates what is left over into a bounded extra lift. A blade that is
-            //    clear of the ice integrates the other way, so the trim drains again as
-            //    soon as it is not needed.
-            float actualDepth = floorY - LowestPoint(hull, blade.transform.localToWorldMatrix);
+            // 1. By geometry.
+            float lift = Mathf.Max(0f, need);
 
-            TrimState state = _trims.GetOrCreateValue(stick);
+            // 2. By measurement: what is left over at the stick's real pose is integrated
+            //    into a bounded extra lift. A blade that is clear of the ice integrates
+            //    the other way, so the trim drains again as soon as it is not needed.
             float now = Time.fixedTime;
-            // Not run last tick: the blade has been back inside the vanilla range (or the
-            // feature off) since, and whatever the trim held belongs to an older pose.
+            // Not run last tick: no rule has applied since (the blade has been back inside
+            // the vanilla range, or the feature off), and whatever the trim held belongs
+            // to an older pose.
             if (now - state.At > Time.fixedDeltaTime * 1.5f || now < state.At) state.Trim = 0f;
             state.At = now;
-            state.Trim = Mathf.Clamp(state.Trim + (actualDepth - allowed) * TrimGain * Time.fixedDeltaTime, 0f, MaxTrim);
+            state.Trim = Mathf.Clamp(state.Trim + actualNeed * TrimGain * Time.fixedDeltaTime, 0f, MaxTrim);
 
             lift += state.Trim;
             if (float.IsNaN(lift) || float.IsInfinity(lift))
@@ -293,8 +364,10 @@ namespace CompetitivePuckTweaks.src
             {
                 _nextDebugAt = Time.unscaledTime + 0.5f;
                 PluginCore.Log($"[FreeBladeIce] roll {angle:F1} deg: lift {lift:F3} m (trim {state.Trim:F3}), " +
-                               $"depth on target {depth:F3}, actual depth {actualDepth:F3}, allowed {allowed:F3}, " +
-                               $"hull points {hull.Length}, ice y {iceY:F3}, clearance {clearance:F3}");
+                               $"depth on target {iceY - lowestOnTarget:F3}, actual depth {iceY - lowestActual:F3}, " +
+                               (free ? $"free blade allows {freeAllowed:F3} (clearance {freeClearance:F3}), " : "") +
+                               (custom ? $"stock blade allows {customAllowed:F3} (clearance {customClearance:F3}), " : "") +
+                               $"hull points {hull.Length}, ice y {iceY:F3}");
             }
 
             return Mathf.Min(lift, MaxLift);
@@ -344,14 +417,112 @@ namespace CompetitivePuckTweaks.src
         // ── The blade's shape ───────────────────────────────────────────────────
 
         /// <summary>
+        /// Brings <paramref name="state"/> up to date with the blade the stick has now:
+        /// its hull, and the game's own blade when the stick no longer has that one.
+        /// Costs two property reads on a tick where nothing changed.
+        /// </summary>
+        private static void RefreshShape(StickState state, Player player, Stick stick, Collider blade)
+        {
+            MeshCollider main = blade as MeshCollider;
+            Mesh mainMesh = main != null ? main.sharedMesh : null;
+            float now = Time.unscaledTime;
+
+            // A mod that reshapes the blade replaces the mesh of the game's collider, so
+            // that is watched every tick. Colliders added beside it without touching it
+            // are caught by the slower look.
+            bool changed = !ReferenceEquals(blade, state.Blade) || !ReferenceEquals(mainMesh, state.MainMesh);
+            if (!changed && now < state.RecheckAt && now >= state.RecheckAt - ShapeRecheckSeconds) return;
+            state.RecheckAt = now + ShapeRecheckSeconds;
+
+            // Every mesh collider on the blade's object is part of the blade: CurvedStick
+            // puts one convex slice of its curved blade in each, the game's own first.
+            _colliderScratch.Clear();
+            if (main != null) blade.GetComponents(_colliderScratch);
+            int signature = _colliderScratch.Count;
+            for (int i = 0; i < _colliderScratch.Count; i++)
+            {
+                MeshCollider c = _colliderScratch[i];
+                Mesh m = c != null && c.enabled ? c.sharedMesh : null;
+                signature = unchecked(signature * 31 + (m != null ? m.GetHashCode() : 0));
+            }
+
+            if (!changed && signature == state.Signature) { _colliderScratch.Clear(); return; }
+            state.Blade = blade;
+            state.MainMesh = mainMesh;
+            state.Signature = signature;
+            state.StockHull = null;
+
+            try
+            {
+                Mesh stockMesh = GetStockBladeMesh(player, stick, out MeshCollider stockCollider);
+                bool stockShape = main == null
+                               || (_colliderScratch.Count <= 1 && (stockMesh == null || ReferenceEquals(mainMesh, stockMesh)));
+
+                if (stockShape)
+                {
+                    state.Hull = GetHull(blade, main, mainMesh);
+                }
+                else
+                {
+                    state.Hull = BuildCombinedHull(_colliderScratch, out string source);
+                    if (stockMesh != null)
+                    {
+                        Vector3[] stock = GetStockHull(stockMesh, stockCollider);
+                        if (stock.Length > 0 && state.Hull.Length > 0) state.StockHull = stock;
+                    }
+                    PluginCore.Dbg($"[FreeBladeIce] custom blade on '{stick.name}': {state.Hull.Length} hull points from {source}, " +
+                                   (state.StockHull != null ? $"stock blade {state.StockHull.Length} points"
+                                                            : "stock blade not readable, custom blade rule off for this stick"));
+                }
+            }
+            catch (Exception ex)
+            {
+                state.Hull = Array.Empty<Vector3>();
+                state.StockHull = null;
+                if (!_loggedShapeFailure)
+                {
+                    _loggedShapeFailure = true;
+                    Debug.LogWarning($"[COMPADJUST] FreeBladeKeepAboveIce: could not read the blade of '{stick.name}': {ex}");
+                }
+            }
+            finally
+            {
+                _colliderScratch.Clear();
+            }
+        }
+
+        private static bool _loggedShapeFailure;
+
+        /// <summary>
+        /// The mesh of the blade collider on the prefab <paramref name="stick"/> was spawned
+        /// from: the blade the game gave it. Null when it cannot be told.
+        /// </summary>
+        private static Mesh GetStockBladeMesh(Player player, Stick stick, out MeshCollider stockCollider)
+        {
+            stockCollider = null;
+            Stick attacker = _stickAttackerPrefabRef != null ? _stickAttackerPrefabRef(player) : null;
+            Stick goalie = _stickGoaliePrefabRef != null ? _stickGoaliePrefabRef(player) : null;
+
+            // By name first: an instance is named after its prefab, and the role can
+            // change before the stick does.
+            Stick prefab = null;
+            string name = stick.gameObject.name;
+            if (goalie != null && name.StartsWith(goalie.gameObject.name, StringComparison.Ordinal)) prefab = goalie;
+            if (attacker != null && name.StartsWith(attacker.gameObject.name, StringComparison.Ordinal)
+                && (prefab == null || attacker.gameObject.name.Length > goalie.gameObject.name.Length)) prefab = attacker;
+            if (prefab == null) prefab = player.Role == PlayerRole.Goalie ? goalie : attacker;
+            if (prefab == null || prefab.StickMesh == null) return null;
+
+            stockCollider = prefab.StickMesh.BladeCollider as MeshCollider;
+            return stockCollider != null ? stockCollider.sharedMesh : null;
+        }
+
+        /// <summary>
         /// The blade collider's hull as points in the collider's own space. Empty when it
         /// cannot be worked out, which switches the lift off for that shape.
         /// </summary>
-        private static Vector3[] GetHull(Collider blade)
+        private static Vector3[] GetHull(Collider blade, MeshCollider meshCollider, Mesh mesh)
         {
-            MeshCollider meshCollider = blade as MeshCollider;
-            Mesh mesh = meshCollider != null ? meshCollider.sharedMesh : null;
-
             // Sticks of one kind share a mesh, so key on that where there is one and the
             // work is done once per kind of stick rather than once per spawn.
             UnityEngine.Object key = mesh != null ? (UnityEngine.Object)mesh : blade;
@@ -377,6 +548,111 @@ namespace CompetitivePuckTweaks.src
 
             _hulls.Add(key, hull);
             return hull;
+        }
+
+        /// <summary>
+        /// The hull of the game's own blade mesh, which no collider in the scene may hold
+        /// any more. Shares the cache of <see cref="GetHull"/>: a stick that still has
+        /// this mesh has already answered.
+        /// </summary>
+        private static Vector3[] GetStockHull(Mesh stockMesh, MeshCollider prefabCollider)
+        {
+            if (_hulls.TryGetValue(stockMesh, out Vector3[] cached)) return cached;
+
+            Vector3[] hull = Array.Empty<Vector3>();
+            string source = "nothing";
+            try
+            {
+                if (stockMesh.isReadable)
+                {
+                    Vector3[] vertices = stockMesh.vertices;
+                    if (vertices != null && vertices.Length > 0)
+                    {
+                        hull = vertices.Length <= HullDirections ? vertices : ExtremePoints(vertices);
+                        source = $"mesh vertices ({vertices.Length})";
+                    }
+                }
+
+                // Not readable: the prefab is not in the physics scene and cannot be
+                // asked, so a collider is put in it with the same mesh for the length of
+                // the question. Out of the way, and switched off again before anything
+                // can touch it.
+                if (hull.Length == 0)
+                {
+                    var probe = new GameObject("CompAdjust stock blade probe");
+                    try
+                    {
+                        probe.layer = 2; // Ignore Raycast
+                        probe.transform.position = new Vector3(0f, -5000f, 0f);
+                        MeshCollider collider = probe.AddComponent<MeshCollider>();
+                        if (prefabCollider != null) collider.cookingOptions = prefabCollider.cookingOptions;
+                        collider.convex = true;
+                        collider.isTrigger = true;
+                        collider.sharedMesh = stockMesh;
+                        Vector3[] probed = ProbeHull(collider);
+                        if (probed.Length >= 4)
+                        {
+                            hull = probed;
+                            source = "physics hull probe";
+                        }
+                    }
+                    finally
+                    {
+                        probe.SetActive(false);
+                        UnityEngine.Object.Destroy(probe);
+                    }
+                }
+
+                if (hull.Length == 0)
+                {
+                    hull = Corners(stockMesh.bounds);
+                    source = "mesh bounds";
+                }
+            }
+            catch (Exception ex)
+            {
+                hull = Array.Empty<Vector3>();
+                source = "failed: " + ex.Message;
+            }
+
+            PluginCore.Dbg($"[FreeBladeIce] stock blade mesh '{stockMesh.name}': {hull.Length} hull points from {source}");
+            _hulls.Add(stockMesh, hull);
+            return hull;
+        }
+
+        /// <summary>
+        /// One hull for a blade made of several mesh colliders on the same object, as
+        /// points in that object's space. Not cached by mesh: such meshes are baked per
+        /// stick, and the caller keeps the answer with the stick.
+        /// </summary>
+        private static Vector3[] BuildCombinedHull(List<MeshCollider> colliders, out string source)
+        {
+            var points = new List<Vector3>(512);
+            int read = 0, probed = 0, boxed = 0;
+            for (int i = 0; i < colliders.Count; i++)
+            {
+                MeshCollider c = colliders[i];
+                Mesh m = c != null && c.enabled ? c.sharedMesh : null;
+                if (m == null) continue;
+
+                if (m.isReadable)
+                {
+                    Vector3[] vertices = m.vertices;
+                    if (vertices != null && vertices.Length > 0) { points.AddRange(vertices); read++; continue; }
+                }
+                if (c.convex && c.gameObject.activeInHierarchy)
+                {
+                    Vector3[] hull = ProbeHull(c);
+                    if (hull.Length >= 4) { points.AddRange(hull); probed++; continue; }
+                }
+                points.AddRange(Corners(m.bounds));
+                boxed++;
+            }
+
+            source = $"{read + probed + boxed} colliders ({read} by vertices, {probed} probed, {boxed} by bounds)";
+            if (points.Count == 0) return Array.Empty<Vector3>();
+            Vector3[] all = points.ToArray();
+            return all.Length <= HullDirections ? all : ExtremePoints(all);
         }
 
         private static Vector3[] BuildHull(Collider blade, MeshCollider meshCollider, Mesh mesh, out string source)

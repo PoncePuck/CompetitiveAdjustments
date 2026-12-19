@@ -129,6 +129,20 @@ namespace CompetitiveAdjustments {
         // centimetre or so (0.01) if the drawn blade still shows a sliver in the ice.
         public float FreeBladeIceClearance = -0.08f;
 
+        // --- Custom blades (CurvedStick's longer, curved blade) ---
+        // A blade another mod has made longer or reshaped dips further into the ice than
+        // the game's own when it is turned, inside the vanilla range too.  With this on,
+        // such a blade is never deeper in the ice than the stock blade of the same stick
+        // would be in the same pose: the stick is raised by the difference.  A stick that
+        // still has the game's own blade is never touched, so this is inert without such
+        // a mod.  Server only, and independent of FreeBlade.  See
+        // src/FreeBladeIceClearance.cs.
+        public bool CustomBladeKeepAboveIce = true;
+        // Extra height for a custom blade, in world units (-0.1 to 0.1).  0 holds it as
+        // deep as the stock blade would be; raise it by a centimetre or so (0.01) if the
+        // drawn blade still shows in the ice, lower it to let the blade sink further.
+        public float CustomBladeIceClearance = 0f;
+
         // --- Stick Spin Fatigue ---
         // A speed limit on the blade that a player earns by spinning it, aimed at the
         // free spinning (bearing) mouse wheels that can hold the blade at full speed
@@ -726,7 +740,7 @@ namespace CompetitiveAdjustments {
         // Single source of truth for the config schema version.  Bump this
         // whenever fields are added or removed so existing files are migrated
         // (merged onto the current defaults) on the next load.
-        public const int CURRENT_VERSION = 45;
+        public const int CURRENT_VERSION = 46;
         public int ConfigVersion = CURRENT_VERSION;
         // Top-level section enables.  Each gates a whole feature category so
         // a user who only wants one category can disable the others without
@@ -1464,7 +1478,10 @@ namespace CompetitiveAdjustments {
                 // v44: goalie leg pad position offset.
                 || !clean.Contains("\"GoaliePadOffsetX\"")
                 // v45: no grunt for a puck on goalie equipment.
-                || !clean.Contains("\"MuteGoalieEquipmentGrunt\"");
+                || !clean.Contains("\"MuteGoalieEquipmentGrunt\"")
+                // v46: a custom (longer, curved) blade is kept as high as the stock one.
+                || !clean.Contains("\"CustomBladeKeepAboveIce\"")
+                || !clean.Contains("\"CustomBladeIceClearance\"");
         }
 
         // Read the integer ConfigVersion, or -1 if absent/unparseable.  Parsing
