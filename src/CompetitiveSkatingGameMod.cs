@@ -76,14 +76,13 @@ namespace CompetitiveSkatingMod
         {
             get
             {
-                // HasAnyPatches walks every patched method, so it is polled, not asked
-                // on every physics tick. The plugin can load after this one does, which
-                // is why it is polled at all rather than checked once at enable.
+                // Polled, not asked on every physics tick: the plugin can load after this
+                // one does, so it is rechecked every few seconds rather than once at enable.
                 float now = Time.realtimeSinceStartup;
                 if (now - _legacyCheckedAt < LegacyRecheckSeconds) return _legacyActive;
                 _legacyCheckedAt = now;
 
-                try { _legacyActive = Harmony.HasAnyPatches(LegacyHarmonyId); }
+                try { _legacyActive = LegacyPatchesSkatingMethods(); }
                 catch { _legacyActive = false; }
 
                 if (_legacyActive && !_legacyWarned)
@@ -96,6 +95,35 @@ namespace CompetitiveSkatingMod
                 }
                 return _legacyActive;
             }
+        }
+
+        // The game methods this section patches; the standalone plugin it was ported from
+        // patches the same ones, which is the double-apply this check guards against.
+        private static System.Reflection.MethodBase[] _skatingTargets;
+
+        /// <summary>
+        /// Whether the legacy plugin owns a patch on any of this section's target methods.
+        /// Harmony.HasAnyPatches(id) walks every patched method in the game and reads each
+        /// one's patch info, which gets slow with other mods loaded. GetPatchInfo on four
+        /// known methods is a dictionary lookup.
+        /// </summary>
+        private static bool LegacyPatchesSkatingMethods()
+        {
+            if (_skatingTargets == null)
+                _skatingTargets = new System.Reflection.MethodBase[]
+                {
+                    AccessTools.Method(typeof(PlayerInput), "UpdateInputs"),
+                    AccessTools.Method(typeof(PlayerBodyV2), "FixedUpdate"),
+                    AccessTools.Method(typeof(PlayerBodyV2), "OnCollisionEnter"),
+                    AccessTools.Method(typeof(PlayerBodyV2), "OnDestroy"),
+                };
+            foreach (var m in _skatingTargets)
+            {
+                if (m == null) continue;
+                var info = Harmony.GetPatchInfo(m);
+                if (info != null && info.Owners.Contains(LegacyHarmonyId)) return true;
+            }
+            return false;
         }
 
         /// <summary>True on a server (or host) that should run the skating model.</summary>

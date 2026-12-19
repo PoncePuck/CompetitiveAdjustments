@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Reflection;
 using HarmonyLib;
 using UnityEngine;
@@ -29,8 +30,23 @@ namespace DashFallMod
         private static Material _trailMaterial;
 
         private PlayerBodyV2 _body;
-        private TrailRenderer _leftTrail;
-        private TrailRenderer _rightTrail;
+        // Trails are reused rather than built per sprint. Every sprint used to create two
+        // GameObjects with a TrailRenderer and a Gradient, and every stop added a component that
+        // destroyed them, which adds up with many players starting and stopping sprints. A
+        // stopped pair is still detached and left to fade in place, as
+        // before; it goes back into the pool once its tail has faded out.
+        private sealed class TrailPair
+        {
+            public TrailRenderer Left, Right;
+            public float FreeAt;   // Time.time after which the faded pair can be reused
+            public int Stamp;      // settings the pair was last configured with
+        }
+
+        private static readonly Vector3 LeftOffset = new Vector3(-0.22f, 0.08f, 0f);
+        private static readonly Vector3 RightOffset = new Vector3(0.22f, 0.08f, 0f);
+
+        private readonly List<TrailPair> _pool = new List<TrailPair>(2);
+        private TrailPair _active;
         private bool _wasEmitting;
         private Transform _shoulderParent;
 
@@ -67,7 +83,7 @@ namespace DashFallMod
                 return;
             }
 
-            EnsureTrailRenderers();
+            _pool.Add(NewPair());   // built at spawn, so the first sprint has nothing to build
         }
 
         private void LateUpdate()
@@ -89,38 +105,111 @@ namespace DashFallMod
             {
                 if (emitting)
                 {
-                    EnsureTrailRenderers();
-                    _leftTrail.emitting = true;
-                    _rightTrail.emitting = true;
+                    _active = TakePair();
+                    _active.Left.emitting = true;
+                    _active.Right.emitting = true;
                 }
-                else
+                else if (_active != null)
                 {
-                    DetachAndFade(_leftTrail);
-                    DetachAndFade(_rightTrail);
-                    _leftTrail = null;
-                    _rightTrail = null;
+                    Detach(_active.Left);
+                    Detach(_active.Right);
+                    _active.FreeAt = Time.time + TrailTime + 0.1f;
+                    _pool.Add(_active);
+                    _active = null;
                 }
 
                 _wasEmitting = emitting;
             }
         }
 
-        private void EnsureTrailRenderers()
+        private TrailPair NewPair()
         {
-            if (_leftTrail == null)
-                _leftTrail = CreateShoulderTrail("SprintTrail_Left", _shoulderParent, new Vector3(-0.22f, 0.08f, 0f));
-            if (_rightTrail == null)
-                _rightTrail = CreateShoulderTrail("SprintTrail_Right", _shoulderParent, new Vector3(0.22f, 0.08f, 0f));
+            return new TrailPair
+            {
+                Left = CreateShoulderTrail("SprintTrail_Left", _shoulderParent, LeftOffset),
+                Right = CreateShoulderTrail("SprintTrail_Right", _shoulderParent, RightOffset),
+                Stamp = SettingsStamp(),
+            };
         }
 
-        private static void DetachAndFade(TrailRenderer trail)
+        /// <summary>A pair whose old tail has faded, back on the shoulders and emptied; a new one
+        /// only if every pooled pair is still fading.</summary>
+        private TrailPair TakePair()
+        {
+            float now = Time.time;
+            for (int i = 0; i < _pool.Count; i++)
+            {
+                var pair = _pool[i];
+                if (pair.Left == null || pair.Right == null)
+                {
+                    DestroyPair(pair, 0f);
+                    _pool.RemoveAt(i--);
+                    continue;
+                }
+                if (pair.FreeAt > now) continue;
+
+                _pool.RemoveAt(i);
+                Attach(pair.Left, LeftOffset);
+                Attach(pair.Right, RightOffset);
+
+                // Settings are read when a sprint starts, as they were when each sprint built its
+                // own trails, so a change in the menu still shows on the next sprint.
+                int stamp = SettingsStamp();
+                if (pair.Stamp != stamp)
+                {
+                    ApplySettings(pair.Left);
+                    ApplySettings(pair.Right);
+                    pair.Stamp = stamp;
+                }
+                return pair;
+            }
+            return NewPair();
+        }
+
+        private void Attach(TrailRenderer trail, Vector3 localOffset)
+        {
+            var t = trail.transform;
+            t.SetParent(_shoulderParent, false);
+            t.localPosition = localOffset;
+            t.localRotation = Quaternion.identity;
+            trail.Clear();   // or the new trail would start with a line back to where the old one ended
+        }
+
+        private static void Detach(TrailRenderer trail)
         {
             if (trail == null) return;
             trail.emitting = false;
             trail.transform.SetParent(null, true);
+        }
 
-            var autoDestroy = trail.gameObject.AddComponent<SprintTrailAutoDestroy>();
-            autoDestroy.Lifetime = TrailTime + 0.1f;
+        private static void DestroyPair(TrailPair pair, float delay)
+        {
+            if (pair.Left != null) Destroy(pair.Left.gameObject, delay);
+            if (pair.Right != null) Destroy(pair.Right.gameObject, delay);
+        }
+
+        private void OnDestroy()
+        {
+            // Pooled pairs are detached, so they do not go with the body. Fading ones finish first.
+            float now = Time.time;
+            foreach (var pair in _pool) DestroyPair(pair, Mathf.Max(0f, pair.FreeAt - now));
+            _pool.Clear();
+            if (_active != null) { DestroyPair(_active, 0f); _active = null; }
+        }
+
+        private static int SettingsStamp()
+        {
+            var c = DashFallConfigLoader.ClientConfig;
+            unchecked
+            {
+                int h = c.SprintShoulderTrailTime.GetHashCode();
+                h = h * 31 + c.SprintShoulderTrailWidth.GetHashCode();
+                h = h * 31 + (c.SprintShoulderTrailStartColorHex ?? "").GetHashCode();
+                h = h * 31 + (c.SprintShoulderTrailEndColorHex ?? "").GetHashCode();
+                h = h * 31 + c.SprintShoulderTrailStartAlpha.GetHashCode();
+                h = h * 31 + c.SprintShoulderTrailEndAlpha.GetHashCode();
+                return h;
+            }
         }
 
         private static Transform ResolveShoulderParent(PlayerBodyV2 body)
@@ -149,8 +238,6 @@ namespace DashFallMod
             go.transform.localRotation = Quaternion.identity;
 
             var trail = go.AddComponent<TrailRenderer>();
-            trail.time = TrailTime;
-            trail.startWidth = TrailWidth;
             trail.endWidth = 0.01f;
             trail.minVertexDistance = 0.02f;
             trail.alignment = LineAlignment.View;
@@ -162,7 +249,22 @@ namespace DashFallMod
             trail.lightProbeUsage = UnityEngine.Rendering.LightProbeUsage.Off;
             trail.reflectionProbeUsage = UnityEngine.Rendering.ReflectionProbeUsage.Off;
             trail.autodestruct = false;
+            ApplySettings(trail);
+            if (_trailMaterial == null)
+            {
+                _trailMaterial = new Material(Shader.Find("Sprites/Default"));
+                _trailMaterial.color = TRAIL_WHITE;
+            }
+            trail.material = _trailMaterial;
+            trail.emitting = false;
+            return trail;
+        }
 
+        /// <summary>The parts of a trail the client config controls.</summary>
+        private static void ApplySettings(TrailRenderer trail)
+        {
+            trail.time = TrailTime;
+            trail.startWidth = TrailWidth;
             var gradient = new Gradient();
             var startColor = TrailStartColor;
             var endColor = TrailEndColor;
@@ -181,16 +283,6 @@ namespace DashFallMod
                 }
             );
             trail.colorGradient = gradient;
-
-            if (_trailMaterial == null)
-            {
-                _trailMaterial = new Material(Shader.Find("Sprites/Default"));
-                _trailMaterial.color = TRAIL_WHITE;
-            }
-            trail.material = _trailMaterial;
-            trail.emitting = false;
-
-            return trail;
         }
 
         private sealed class SprintTrailAutoDestroy : MonoBehaviour

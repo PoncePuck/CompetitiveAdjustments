@@ -584,6 +584,7 @@ namespace DashFallMod
         internal static void ResetCapturedBaselines()
         {
             BeginNetClothHold();
+            ForgetArenaRoot();   // a new level: search for its arena again
 
             try {
                 ArenaProxyVisual.Clear();

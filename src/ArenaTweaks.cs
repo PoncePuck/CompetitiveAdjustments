@@ -1206,7 +1206,26 @@ namespace DashFallMod
             }
         }
 
+        // The answer is remembered. The search below walks every Transform in the scene and reads
+        // each one's name, and it ran on every body spawn. It is redone when the level
+        // spawns again (ResetCapturedBaselines), when the remembered node is destroyed or switched
+        // off (the search only ever sees active objects), or when scenery has been parented over it.
+        private static Transform _arenaRootCache;
+
+        internal static void ForgetArenaRoot() => _arenaRootCache = null;
+
         private static Transform FindArenaRoot()
+        {
+            var cached = _arenaRootCache;
+            if (cached != null && cached.gameObject.activeInHierarchy && !IsSceneryLoaderOwned(cached))
+                return cached;
+
+            var found = SearchArenaRoot();
+            _arenaRootCache = found;
+            return found;
+        }
+
+        private static Transform SearchArenaRoot()
         {
             Transform best = null;
             float bestScore = float.MinValue;
