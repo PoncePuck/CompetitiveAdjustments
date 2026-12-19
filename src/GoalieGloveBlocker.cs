@@ -36,11 +36,16 @@
 //
 // Three things this rests on.
 //
-// 1. No networking of its own. StickPositioner.FixedUpdate has no server check: every
-//    peer rotates the aim pivot and places the blade and shaft targets on every
-//    physics tick, from the replicated aim input. Anything posed from those
+// 1. Each peer poses its own copy. StickPositioner.FixedUpdate has no server check:
+//    every peer rotates the aim pivot and places the blade and shaft targets on every
+//    physics tick, from the aim input's ServerValue. Anything posed from those
 //    transforms therefore moves on every peer, which is exactly how the leg pads
 //    already work (PlayerLegPad is not networked either, each peer poses its own copy).
+//    Up to game build B1691 the game sent every player's aim to every client. From
+//    B1692 the server keeps it to itself (PlayerInput.Client_RaycastOriginAngleInputRpc
+//    answers RpcTarget.Server), so on a client the pivot never left its starting
+//    rotation and both stood still while the server's copies went on moving. The
+//    server therefore sends each goalie's aim itself now, see RelayAim.
 //
 // 2. They are pads, physically. The positioner is a transform child of the PlayerBody,
 //    so a collider under it with no rigidbody of its own joins the body's compound
@@ -83,6 +88,19 @@ namespace DashFallMod
         // Positional like ConfigSyncPackage, so size-checked the same way. Both features
         // ride in one message so a client never holds half of an update.
         public const int WireSizeBytes = 4 + 17 * 4;
+
+        // A goalie's stick aim, server to every client: the positioner's network
+        // object id and the aim's pitch and yaw in degrees. See RelayAim.
+        public const string AimMessageName = "CPT_goalie_aim";
+        public const int AimWireSizeBytes = 8 + 2 * 4;
+
+        // The game's own threshold for an aim worth sending (PlayerInput's
+        // StickRaycastOriginAngleInput), in degrees.
+        private const float AimSendThreshold = 0.1f;
+        private const float AimSendInterval = 1f / 40f;   // at most this often per goalie
+        // An unchanged aim is sent again this often. The channel is unreliable, and
+        // this is also how a client that joined or built its rig late catches up.
+        private const float AimHeartbeatInterval = 0.5f;
 
         private const uint BlockerBit = 1u;
         private const uint GloveBit = 1u << 1;
@@ -285,6 +303,10 @@ namespace DashFallMod
             public float NextIgnoreAt;
             public float NextStickRescanAt;
 
+            // Server only: the aim last sent to the clients and when, see RelayAim.
+            public Vector2 AimSent;
+            public float AimSentAt = float.NegativeInfinity;
+
             // Server only: the pad collider the setup was copied from, see FollowPadLayerRule.
             public Collider PadSource;
             public float NextPadFollowAt;
@@ -452,6 +474,7 @@ namespace DashFallMod
 
             if (IsServer)
             {
+                if (replayStick == null) RelayAim(rig, sp, player);
                 UpkeepStickIgnores(rig, sp, now);
                 FollowPadLayerRule(rig, now);
                 if (rig.DiagArmed && now >= rig.DiagAt) LogDiagnostics(rig, sp);
@@ -1534,12 +1557,112 @@ namespace DashFallMod
         {
             if (cmm == null) return;
             cmm.RegisterNamedMessageHandler(MessageName, OnMessage);
+            cmm.RegisterNamedMessageHandler(AimMessageName, OnAimMessage);
         }
 
         public static void ClientUnregister(CustomMessagingManager cmm)
         {
             if (cmm == null) return;
             try { cmm.UnregisterNamedMessageHandler(MessageName); } catch { }
+            try { cmm.UnregisterNamedMessageHandler(AimMessageName); } catch { }
+        }
+
+        // ------------------------------------------------------------------ aim relay
+
+        private static bool _warnedAimSend;
+        private static bool _warnedAimReceive;
+
+        /// <summary>
+        /// Server: sends this goalie's stick aim to the clients, which the game stopped
+        /// doing in build B1692. A client writes it where the game used to
+        /// (StickRaycastOriginAngleInput.ServerValue), and its own vanilla
+        /// StickPositioner.FixedUpdate then turns the aim pivot and places the targets
+        /// exactly as it did before that build, so both move again there, on the same
+        /// aim the server's solid copies follow.
+        ///
+        /// Only for goalies that have a glove or blocker built, when the aim has moved
+        /// by the game's own threshold, capped per goalie, with a slow repeat of an
+        /// unchanged aim. Unreliable: a lost one is replaced by the next.
+        /// </summary>
+        private static void RelayAim(Rig rig, StickPositioner sp, Player player)
+        {
+            if (player == null) return;
+            PlayerInput input = player.PlayerInput;
+            if (input == null) return;
+
+            Vector2 aim = input.StickRaycastOriginAngleInput.ServerValue;
+            float since = Time.unscaledTime - rig.AimSentAt;
+            if (since < AimSendInterval) return;
+            if (since < AimHeartbeatInterval && Vector2.Distance(aim, rig.AimSent) <= AimSendThreshold) return;
+
+            var nm = NetworkManager.Singleton;
+            if (nm == null || !nm.IsServer) return;
+            // SendNamedMessageToAll skips a host's own client and complains when that
+            // leaves nobody, see Stances.NotifyClients.
+            int remoteClients = nm.IsHost ? nm.ConnectedClientsIds.Count - 1 : nm.ConnectedClientsIds.Count;
+            if (remoteClients <= 0) return;
+            CustomMessagingManager cmm = nm.CustomMessagingManager;
+            if (cmm == null) return;
+
+            // Stamped before the send, so a send that keeps failing is retried at the
+            // heartbeat's pace rather than every tick.
+            rig.AimSent = aim;
+            rig.AimSentAt = Time.unscaledTime;
+            try
+            {
+                using (var writer = new FastBufferWriter(AimWireSizeBytes, Unity.Collections.Allocator.Temp))
+                {
+                    writer.WriteValueSafe(sp.NetworkObjectId);
+                    writer.WriteValueSafe(aim.x);
+                    writer.WriteValueSafe(aim.y);
+                    cmm.SendNamedMessageToAll(AimMessageName, writer, NetworkDelivery.UnreliableSequenced);
+                }
+            }
+            catch (Exception ex)
+            {
+                if (_warnedAimSend) return;
+                _warnedAimSend = true;
+                CompetitiveAdjustments.ConfigManager.LogWarning("Goalie glove/blocker: aim relay send failed (reported once): " + ex.Message);
+            }
+        }
+
+        private static void OnAimMessage(ulong senderId, FastBufferReader reader)
+        {
+            if (senderId != NetworkManager.ServerClientId) return;
+            // A server has the real value already and must not take one off the wire.
+            if (IsServer) return;
+            if (reader.Length - reader.Position != AimWireSizeBytes) return;
+
+            try
+            {
+                reader.ReadValueSafe(out ulong positionerId);
+                reader.ReadValueSafe(out float pitch);
+                reader.ReadValueSafe(out float yaw);
+                if (float.IsNaN(pitch) || float.IsInfinity(pitch) || float.IsNaN(yaw) || float.IsInfinity(yaw)) return;
+
+                // One or two entries. A goalie whose rig is not built here yet is picked
+                // up by the repeat, half a second later at most.
+                foreach (var kv in _rigs)
+                {
+                    StickPositioner sp = kv.Value.Positioner;
+                    if (sp == null || !sp.IsSpawned || sp.NetworkObjectId != positionerId) continue;
+
+                    Player player = sp.Player;
+                    PlayerInput input = player != null ? player.PlayerInput : null;
+                    if (input == null || player.IsReplay) return;
+                    Vector2 min = input.MinimumStickRaycastOriginAngle;
+                    Vector2 max = input.MaximumStickRaycastOriginAngle;
+                    input.StickRaycastOriginAngleInput.ServerValue =
+                        new Vector2(Mathf.Clamp(pitch, min.x, max.x), Mathf.Clamp(yaw, min.y, max.y));
+                    return;
+                }
+            }
+            catch (Exception ex)
+            {
+                if (_warnedAimReceive) return;
+                _warnedAimReceive = true;
+                CompetitiveAdjustments.ConfigManager.LogWarning("Goalie glove/blocker: aim relay receive failed (reported once): " + ex.Message);
+            }
         }
 
         private static void OnMessage(ulong senderId, FastBufferReader reader)
