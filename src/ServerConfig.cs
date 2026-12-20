@@ -207,8 +207,8 @@ namespace CompetitiveAdjustments {
         // cannot be knocked about by its upper half, per the two fractions below. False
         // is vanilla, where a stick can be slashed anywhere along its length.
         public bool SlashDisabled = false;
-        public float SlashImmovableUntil = 0.35f;
-        public float SlashVanillaFrom = 0.7f;
+        public float SlashImmovableUntil = 0.25f;
+        public float SlashVanillaFrom = 0.65f;
         // Second line of defence for the immovable part. Scaling the contact does not
         // always hold (a hard hit can still move the stick), so after each physics step
         // a stick that was touched only by another stick on its immovable part is put
