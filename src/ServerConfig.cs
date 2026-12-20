@@ -141,7 +141,7 @@ namespace CompetitiveAdjustments {
         // Extra height for a custom blade, in world units (-0.1 to 0.1).  0 holds it as
         // deep as the stock blade would be; raise it by a centimetre or so (0.01) if the
         // drawn blade still shows in the ice, lower it to let the blade sink further.
-        public float CustomBladeIceClearance = 0.01f;
+        public float CustomBladeIceClearance = 0;
         // The game puts a fixed point of the stick at the end of its reach and never
         // looks at the blade, so a blade another mod has made longer reaches further by
         // what was added.  With this on, such a stick is held back along its blade by how
