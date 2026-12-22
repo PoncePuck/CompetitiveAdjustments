@@ -151,6 +151,13 @@ namespace CompetitiveAdjustments {
         // has the game's own blade is never touched.  Server only.  See
         // src/FreeBladeIceClearance.cs.
         public bool CustomBladeEqualReach = true;
+        // Lets players change the length of their blade from the CURVE tab of the F4
+        // panel (CurvedStick's blade length, 0 to 15 percent longer).  Off, the blade
+        // length section of that tab is greyed out and cannot be changed there, and
+        // SAVE & APPLY and RESET CURVE leave the length as it is.  Only the tab is gated:
+        // CurvedStick's own /bladelength command is not this mod's to switch off.  Sent
+        // to clients with the feature flags.
+        public bool CurvedStickBladeLengthEnabled = false;
 
         // --- Stick Spin Fatigue ---
         // A speed limit on the blade that a player earns by spinning it, aimed at the
@@ -749,7 +756,7 @@ namespace CompetitiveAdjustments {
         // Single source of truth for the config schema version.  Bump this
         // whenever fields are added or removed so existing files are migrated
         // (merged onto the current defaults) on the next load.
-        public const int CURRENT_VERSION = 47;
+        public const int CURRENT_VERSION = 48;
         public int ConfigVersion = CURRENT_VERSION;
         // Top-level section enables.  Each gates a whole feature category so
         // a user who only wants one category can disable the others without
@@ -1492,7 +1499,9 @@ namespace CompetitiveAdjustments {
                 || !clean.Contains("\"CustomBladeKeepAboveIce\"")
                 || !clean.Contains("\"CustomBladeIceClearance\"")
                 // v47: every blade length reaches as far as the stock blade.
-                || !clean.Contains("\"CustomBladeEqualReach\"");
+                || !clean.Contains("\"CustomBladeEqualReach\"")
+                // v48: blade length on the CURVE tab is a server switch.
+                || !clean.Contains("\"CurvedStickBladeLengthEnabled\"");
         }
 
         // Read the integer ConfigVersion, or -1 if absent/unparseable.  Parsing

@@ -29,6 +29,9 @@ namespace PoncePuck.Keybinds
         // Tells the client its lateral / carve keys are live. Defaults off, and a server
         // from before the section existed never sets the bit, which reads as off too.
         public bool CompetitiveSkatingEnabled = false;
+        // Unlocks the blade length section of the CURVE tab. Defaults off for the same
+        // reason: a server from before the flag never sets the bit.
+        public bool CurvedStickBladeLengthEnabled = false;
         
         /// <summary>Pack features into a ushort for network transmission</summary>
         public ushort ToUShort()
@@ -45,6 +48,7 @@ namespace PoncePuck.Keybinds
             if (GoalieStancesEnabled) b |= 512;
             if (SprintShoulderTrailEnabled) b |= 1024;
             if (CompetitiveSkatingEnabled) b |= 2048;
+            if (CurvedStickBladeLengthEnabled) b |= 4096;
             return b;
         }
         
@@ -66,7 +70,8 @@ namespace PoncePuck.Keybinds
                 GoalieDashExtendEnabled = (b & 256) != 0,
                 GoalieStancesEnabled = (b & 512) != 0,
                 SprintShoulderTrailEnabled = (b & 1024) != 0,
-                CompetitiveSkatingEnabled = (b & 2048) != 0
+                CompetitiveSkatingEnabled = (b & 2048) != 0,
+                CurvedStickBladeLengthEnabled = (b & 4096) != 0
             };
         }
         
@@ -563,7 +568,8 @@ namespace PoncePuck.Keybinds
                 GoalieDashExtendEnabled = cfg.GoalieDashExtendEnabled,
                 GoalieStancesEnabled = cfg.GoalieStancesEnabled,
                 SprintShoulderTrailEnabled = compAdjust.SprintShoulderTrailEnabled,
-                CompetitiveSkatingEnabled = CompetitiveSkatingMod.Skating.ServerActive
+                CompetitiveSkatingEnabled = CompetitiveSkatingMod.Skating.ServerActive,
+                CurvedStickBladeLengthEnabled = compAdjust.CurvedStickBladeLengthEnabled
             };
         }
 

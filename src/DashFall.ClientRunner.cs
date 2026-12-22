@@ -549,6 +549,9 @@ namespace DashFallMod.Client
                 // F4 opens and closes the config panel; ESC closes it.
                 TickPanelHotkeys();
 
+                // /curveui typed in chat: open the panel on the CURVE tab.
+                TickCurveTabRequest();
+
                 // Probe UI periodically
                 if (Time.unscaledTime >= _nextUIProbeAt)
                 {
