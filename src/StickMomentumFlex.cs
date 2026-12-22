@@ -38,6 +38,10 @@
 //      and a puck that merely glances off a loaded stick is not thrown forward. The result
 //      never exceeds the puck's max speed. The load is spent by the shot.
 //
+// Only shots. Stickhandling lets go of the puck many times a second, so a release only
+// counts when the puck leaves at StickFlexMinShotSpeed or more, as the shooter sees it.
+// Anything slower gets nothing, spends nothing and is not reported.
+//
 // When "the puck leaves" is. A struck puck (a slapshot, a one-timer) is gone the tick the
 // contact ends, and gets its extra speed then. A carried puck (a wrist shot) chatters on
 // the blade through the sweep, and an early kick would throw it off the blade before the
@@ -45,7 +49,7 @@
 // stay clear of it for CONFIRM_TICKS physics ticks first.
 //
 // Nothing is drawn: the stick does not bend. DebugStickFlex tells each shooter in chat
-// what their shot measured, which is how the numbers are meant to be tuned.
+// what each shot measured, which is how the numbers are meant to be tuned.
 //
 // Server only: stick and puck physics are simulated on the server and replicated, so there
 // is nothing for a client to do and nothing to sync.
@@ -93,14 +97,10 @@ namespace CompetitivePuckTweaks.src
         // Ticks a carried puck has to stay off the stick before it counts as released.
         internal const int CONFIRM_TICKS = 2;
 
-        // A puck leaving slower than this (as its shooter sees it) is not a shot, and an
-        // extra speed smaller than MIN_KICK is not worth writing to the rigidbody.
+        // StickFlexMinShotSpeed is never read as less than this, and an extra speed smaller
+        // than MIN_KICK is not worth writing to the rigidbody.
         private const float MIN_RELEASE_SPEED = 1f;
         private const float MIN_KICK = 0.05f;
-
-        // DebugStickFlex reports any release at least this fast, boosted or not.
-        private const float DEBUG_MIN_SPEED = 4f;
-        private const float DEBUG_QUIET_SECONDS = 1f;
 
         private const float MIN_MEMORY = 0.02f;
         private const float MIN_WINDOW = 0.01f;
@@ -133,8 +133,6 @@ namespace CompetitivePuckTweaks.src
             public float SlamStrength;
             public float SlamSpeed;
             public float SlamAt = float.NegativeInfinity;
-
-            public float NextQuietReportAt = float.NegativeInfinity;
         }
 
         private static readonly Dictionary<EntityId, State> _states = new Dictionary<EntityId, State>();
@@ -410,7 +408,14 @@ namespace CompetitivePuckTweaks.src
             Vector3 velocity = puckRigidbody.linearVelocity;
             Vector3 shot = velocity - body.Rigidbody.linearVelocity;
             float shotSpeed = shot.magnitude;
-            if (!(shotSpeed >= MIN_RELEASE_SPEED)) return;
+
+            // Stickhandling lets go of the puck all the time: every touch of a dangle ends
+            // in a release, and a wide one has a real swing behind it. What it does not
+            // have is a puck leaving fast. Anything slower than a shot is left exactly as
+            // it is: no extra speed, nothing spent, nothing reported.
+            float minShotSpeed = cfg.StickFlexMinShotSpeed;
+            if (!(minShotSpeed >= MIN_RELEASE_SPEED)) minShotSpeed = MIN_RELEASE_SPEED;
+            if (!(shotSpeed >= minShotSpeed)) return;
             Vector3 direction = shot / shotSpeed;
 
             Quaternion frame = body.Rigidbody.transform.rotation;
@@ -461,15 +466,8 @@ namespace CompetitivePuckTweaks.src
                 state.SlamStrength = 0f;
             }
 
-            // Every boosted shot is reported; the rest (what a shot that earned nothing
-            // measured, which is what the thresholds are tuned from) at most once in
-            // DEBUG_QUIET_SECONDS for each stick, so stickhandling does not fill the chat.
-            if (cfg.DebugStickFlex && shotSpeed >= DEBUG_MIN_SPEED
-                && (speedAfter > speedBefore || now >= state.NextQuietReportAt))
-            {
-                state.NextQuietReportAt = now + DEBUG_QUIET_SECONDS;
+            if (cfg.DebugStickFlex)
                 Report(stick, struck, swing, momentum, slamSpeed, slam, swingSpeed, speedBefore, speedAfter);
-            }
         }
 
         /// <summary>

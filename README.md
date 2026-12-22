@@ -96,9 +96,11 @@ Momentum and slam are each between 0 and 1, and neither ever reaches 1: each is 
 - Momentum is how far the blade has lately travelled one way, measured from the player's own body so skating and turning earn nothing. It is 0 at `StickFlexMomentumMinSwing` metres (1 by default) and 0.9 at `StickFlexMomentumFullSwing` (5), a long scale on purpose: a 3 m swing is 0.68. Travel fades with a time constant of `StickFlexMomentumMemory` seconds, and back-and-forth stickhandling cancels itself out. Only travel the player's aim also swept counts, so a stick released from a tie-up earns nothing, and touching another player's stick or body empties it.
 - Slam is the blade coming down onto the ice from `StickFlexSlamMinHeight` metres or more. It is 0 at a downward speed of `StickFlexSlamMinSpeed` (1 m/s by default) and 0.9 at `StickFlexSlamFullSpeed` (4), a short scale: a 3 m/s slam is already 0.78. It stays whole for the first half of `StickFlexSlamWindow` seconds and is gone by the end, so the shot has to follow the slam.
 
+Only shots count. Stickhandling lets go of the puck many times a second, so a release is only looked at when the puck leaves at `StickFlexMinShotSpeed` (10 m/s by default, as the shooter sees it, so without their skating speed) or more. Anything slower gets no extra speed, spends nothing and is not reported.
+
 A struck puck (slapshot, one-timer) gets its extra speed on the tick the contact ends. A puck that was carried on the blade for a tenth of a second or more (wrist shot) has to stay clear of the stick for two physics ticks first, so chatter on the blade during the sweep does not throw it off early.
 
-`StickFlexAffectGoalies` includes goalie sticks. `DebugStickFlex` tells each shooter in chat what their shot measured (swing in metres, slam in m/s, blade speed, puck speed before and after) and logs the same line on the server. The default numbers are estimates and are meant to be tuned with it ([StickMomentumFlex.cs](src/StickMomentumFlex.cs)).
+`StickFlexAffectGoalies` includes goalie sticks. `DebugStickFlex` tells each shooter in chat what each shot measured (swing in metres, slam in m/s, blade speed, puck speed before and after) and logs the same line on the server. The default numbers are estimates and are meant to be tuned with it ([StickMomentumFlex.cs](src/StickMomentumFlex.cs)).
 
 ### Physics and tuning (CompTweaks)
 - Turn acceleration, brake, and max speed for skaters and goalies.

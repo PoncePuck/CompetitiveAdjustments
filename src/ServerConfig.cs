@@ -729,10 +729,15 @@ namespace CompetitiveAdjustments {
         // climb is steepest at the start: halfway from Min to Full is already 0.68.
         // The default swing scale is long on purpose and the slam scale short: a 3 m
         // swing is 0.68 and a 5 m one 0.9, while a 3 m/s slam is already 0.78.
+        // Only shots count: a puck has to leave the stick at StickFlexMinShotSpeed (m/s,
+        // as the shooter sees it, so without their skating speed) or more. Stickhandling
+        // lets go of the puck all the time, and anything slower than this gets no extra
+        // speed, spends nothing and is not reported.
         // StickFlexAffectGoalies includes goalie sticks. DebugStickFlex tells each
         // shooter in chat what their shot measured (and logs it), for tuning.
         // Nothing is drawn. Server only. See StickMomentumFlex.cs.
         public bool EnableStickFlex = false;
+        public float StickFlexMinShotSpeed = 10f;
         public float StickFlexMomentumBonus = 0.25f;
         public float StickFlexMomentumMinSwing = 1f;
         public float StickFlexMomentumFullSwing = 5f;
@@ -791,7 +796,7 @@ namespace CompetitiveAdjustments {
         // Single source of truth for the config schema version.  Bump this
         // whenever fields are added or removed so existing files are migrated
         // (merged onto the current defaults) on the next load.
-        public const int CURRENT_VERSION = 50;
+        public const int CURRENT_VERSION = 51;
         public int ConfigVersion = CURRENT_VERSION;
         // Top-level section enables.  Each gates a whole feature category so
         // a user who only wants one category can disable the others without
@@ -1564,7 +1569,10 @@ namespace CompetitiveAdjustments {
                 // v48: blade length on the CURVE tab is a server switch.
                 || !clean.Contains("\"CurvedStickBladeLengthEnabled\"")
                 // v49: stick momentum and flex.
-                || !clean.Contains("\"EnableStickFlex\"");
+                || !clean.Contains("\"EnableStickFlex\"")
+                // v50 changed what the stick flex thresholds mean and added no field. See
+                // MigrateStickFlexScales. v51: only shots count.
+                || !clean.Contains("\"StickFlexMinShotSpeed\"");
         }
 
         // Read the integer ConfigVersion, or -1 if absent/unparseable.  Parsing
