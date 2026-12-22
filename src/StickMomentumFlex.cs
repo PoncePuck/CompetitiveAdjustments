@@ -20,6 +20,9 @@
 //      stick thrown by something other than its player's aim (released from a tie-up,
 //      knocked by another stick) has travelled without the aim having swept, and earns
 //      nothing. Touching another player's stick or body also empties the sum outright.
+//      A swing also has to last: how long the blade has been going one way is timed, and
+//      a swing shorter than StickFlexMomentumFullTime seconds counts for that share of
+//      its distance only, so a flick is worth less than a wind-up that went as far.
 //
 //   2. Ice slam. The blade's height over the ice is followed every tick. When it comes
 //      down onto the ice from at least StickFlexSlamMinHeight, faster than
@@ -101,6 +104,14 @@ namespace CompetitivePuckTweaks.src
         // A stick let go of a tie-up is back at its target well inside it.
         private const float CONTACT_BLOCK_SECONDS = 0.15f;
 
+        // Timing a swing. Slower than SWING_TIME_MIN_SPEED (m/s, as its player sees it)
+        // the blade is drifting or being held, not swung. A swing may dip under it for
+        // SWING_TIME_PAUSE seconds (a hitch, the blade meeting the ice) and still be the
+        // same swing. SWING_TIME_MAX only keeps the count from growing without end.
+        private const float SWING_TIME_MIN_SPEED = 3f;
+        private const float SWING_TIME_PAUSE = 0.1f;
+        private const float SWING_TIME_MAX = 10f;
+
         // A blade that moved faster than this in one tick was teleported, not swung.
         private const float MAX_BLADE_SPEED = 80f;
 
@@ -161,6 +172,11 @@ namespace CompetitivePuckTweaks.src
             // The blade's velocity over the last ticks, in the body rotation frame.
             public readonly Vector3[] SwingVelocity = new Vector3[SWING_RING];
             public int SwingHead;
+
+            // How long the blade has been swinging one way, and which way that was.
+            public float SwingSeconds;
+            public Vector3 SwingHeading;
+            public float SwingSlowFor;
 
             public float BlockedUntil = float.NegativeInfinity;
 
@@ -300,6 +316,7 @@ namespace CompetitivePuckTweaks.src
             {
                 state.BladeTravel = Vector3.zero;
                 state.AimTravel = Vector3.zero;
+                state.SwingSeconds = 0f;
                 bladeStep = Vector3.zero;
                 aimStep = Vector3.zero;
             }
@@ -311,8 +328,11 @@ namespace CompetitivePuckTweaks.src
             {
                 state.BladeTravel = Vector3.zero;
                 state.AimTravel = Vector3.zero;
+                state.SwingSeconds = 0f;
                 return;
             }
+
+            TimeSwing(state, bladeStep, dt);
 
             // Written this way round so a NaN in the config falls back too.
             float memory = cfg.StickFlexMomentumMemory;
@@ -323,6 +343,44 @@ namespace CompetitivePuckTweaks.src
             // The aim can jump the whole reach in one tick; the blade cannot, and a jump
             // of the target is still the player asking for a swing, so it is not capped.
             state.AimTravel = state.AimTravel * keep + aimStep;
+        }
+
+        /// <summary>
+        /// Times the swing: the seconds the blade has kept going one way at more than a
+        /// drift. Turning back starts the count again, so a wind-up is not part of the
+        /// swing that follows it, and so does staying slow for longer than a hitch. A
+        /// turn of less than a right angle (the blade coming down and then going
+        /// forward, or following its arc round the player) is the same swing.
+        /// </summary>
+        private static void TimeSwing(State state, Vector3 bladeStep, float dt)
+        {
+            float moved = bladeStep.magnitude;
+            if (moved >= SWING_TIME_MIN_SPEED * dt && moved > 0f)
+            {
+                Vector3 heading = bladeStep / moved;
+                if (state.SwingSeconds > 0f && Vector3.Dot(heading, state.SwingHeading) < 0f)
+                    state.SwingSeconds = 0f;
+
+                state.SwingSeconds = Mathf.Min(state.SwingSeconds + dt, SWING_TIME_MAX);
+                state.SwingHeading = heading;
+                state.SwingSlowFor = 0f;
+                return;
+            }
+
+            state.SwingSlowFor += dt;
+            if (state.SwingSlowFor > SWING_TIME_PAUSE) state.SwingSeconds = 0f;
+        }
+
+        /// <summary>
+        /// The share of its distance a swing of this many seconds counts for, 0 to 1.
+        /// StickFlexMomentumFullTime at zero or less asks nothing of a swing's length.
+        /// </summary>
+        private static float TimeShare(CompetitiveAdjustments.CompTweaksConfig cfg, float seconds)
+        {
+            float full = cfg.StickFlexMomentumFullTime;
+            if (!(full > 0f)) return 1f;
+            if (!(seconds > 0f)) return 0f;
+            return Mathf.Clamp01(seconds / full);
         }
 
         private static void TrackSlam(State state, CompetitiveAdjustments.CompTweaksConfig cfg, Vector3 blade, float dt, float now)
@@ -426,6 +484,7 @@ namespace CompetitivePuckTweaks.src
 
             state.BladeTravel = Vector3.zero;
             state.AimTravel = Vector3.zero;
+            state.SwingSeconds = 0f;
             state.BlockedUntil = Time.fixedTime + CONTACT_BLOCK_SECONDS;
         }
 
@@ -436,11 +495,12 @@ namespace CompetitivePuckTweaks.src
         /// touching: a strike is judged on the better of this and what is left when the
         /// puck is gone, because the impact itself costs the stick its speed.
         /// </summary>
-        internal static void Snapshot(Stick stick, out Vector3 bladeTravel, out Vector3 aimTravel)
+        internal static void Snapshot(Stick stick, out Vector3 bladeTravel, out Vector3 aimTravel, out float swingSeconds)
         {
             State state = Find(stick);
             bladeTravel = state != null ? state.BladeTravel : Vector3.zero;
             aimTravel = state != null ? state.AimTravel : Vector3.zero;
+            swingSeconds = state != null ? state.SwingSeconds : 0f;
         }
 
         /// <summary>
@@ -448,10 +508,12 @@ namespace CompetitivePuckTweaks.src
         /// swing and slam are worth, and spends them.
         /// </summary>
         /// <param name="struck">
-        /// The contact was short, so <paramref name="bladeTravelAtStart"/> and
-        /// <paramref name="aimTravelAtStart"/> (see <see cref="Snapshot"/>) count too.
+        /// The contact was short, so <paramref name="bladeTravelAtStart"/>,
+        /// <paramref name="aimTravelAtStart"/> and <paramref name="swingSecondsAtStart"/>
+        /// (see <see cref="Snapshot"/>) count too.
         /// </param>
-        internal static void Release(Puck puck, Stick stick, bool struck, Vector3 bladeTravelAtStart, Vector3 aimTravelAtStart)
+        internal static void Release(Puck puck, Stick stick, bool struck, Vector3 bladeTravelAtStart, Vector3 aimTravelAtStart,
+                                     float swingSecondsAtStart)
         {
             var cfg = PluginCore.config;
             if (cfg == null || !cfg.EnableStickFlex || !IsServer) return;
@@ -501,8 +563,13 @@ namespace CompetitivePuckTweaks.src
             if (struck)
                 swing = Mathf.Max(swing, Credited(bladeTravelAtStart, aimTravelAtStart, directionInFrame));
 
+            // The impact stops the blade, and a stopped blade is no longer timed.
+            float swingSeconds = state.SwingSeconds;
+            if (struck) swingSeconds = Mathf.Max(swingSeconds, swingSecondsAtStart);
+
             float now = Time.fixedTime;
-            float momentum = Curve(swing, cfg.StickFlexMomentumMinSwing, cfg.StickFlexMomentumFullSwing);
+            float momentum = Curve(swing, cfg.StickFlexMomentumMinSwing, cfg.StickFlexMomentumFullSwing)
+                           * TimeShare(cfg, swingSeconds);
             float slam = SlamNow(state, cfg, now);
             float slamSpeed = state.SlamSpeed;
 
@@ -550,11 +617,12 @@ namespace CompetitivePuckTweaks.src
                 // Spent.
                 state.BladeTravel = Vector3.zero;
                 state.AimTravel = Vector3.zero;
+                state.SwingSeconds = 0f;
                 state.SlamStrength = 0f;
             }
 
             if (cfg.DebugStickFlex)
-                Report(stick, struck, swing, momentum, slamSpeed, slam, swingSpeed, speedBefore, speedAfter);
+                Report(stick, struck, swing, swingSeconds, momentum, slamSpeed, slam, swingSpeed, speedBefore, speedAfter);
         }
 
         /// <summary>
@@ -665,7 +733,8 @@ namespace CompetitivePuckTweaks.src
                         float like = Mathf.InverseLerp(CARRY_SPEED_FROM * minShotSpeed, CARRY_SPEED_FULL * minShotSpeed, swingSpeed);
 
                         float swing = Credited(state.BladeTravel, state.AimTravel, directionInFrame);
-                        momentum = like * Curve(swing, cfg.StickFlexMomentumMinSwing, cfg.StickFlexMomentumFullSwing);
+                        momentum = like * Curve(swing, cfg.StickFlexMomentumMinSwing, cfg.StickFlexMomentumFullSwing)
+                                 * TimeShare(cfg, state.SwingSeconds);
                     }
                 }
 
@@ -777,7 +846,7 @@ namespace CompetitivePuckTweaks.src
 
         // ── debug (DebugStickFlex) ──────────────────────────────────────────
 
-        private static void Report(Stick stick, bool struck, float swing, float momentum, float slamSpeed, float slam,
+        private static void Report(Stick stick, bool struck, float swing, float swingSeconds, float momentum, float slamSpeed, float slam,
                                    float swingSpeed, float speedBefore, float speedAfter)
         {
             try
@@ -786,7 +855,8 @@ namespace CompetitivePuckTweaks.src
                 if (player == null) return;
 
                 string text = "Flex " + (struck ? "strike" : "carry")
-                            + ": swing " + swing.ToString("0.00") + " m (" + Mathf.RoundToInt(momentum * 100f) + "%)"
+                            + ": swing " + swing.ToString("0.00") + " m in " + swingSeconds.ToString("0.00") + " s ("
+                            + Mathf.RoundToInt(momentum * 100f) + "%)"
                             + ", slam " + (slam > 0f ? slamSpeed.ToString("0.0") + " m/s" : "none")
                             + " (" + Mathf.RoundToInt(slam * 100f) + "%)"
                             + ", blade " + swingSpeed.ToString("0.0") + " m/s"
@@ -824,6 +894,7 @@ namespace CompetitivePuckTweaks.src
             public int ClearTicks;
             public Vector3 BladeTravelAtStart;
             public Vector3 AimTravelAtStart;
+            public float SwingSecondsAtStart;
         }
 
         private readonly List<Touch> _touches = new List<Touch>(4);
@@ -854,7 +925,7 @@ namespace CompetitivePuckTweaks.src
                 }
 
                 var touch = new Touch { Stick = stick, StartedAt = now, LastTouchedAt = now };
-                StickMomentumFlex.Snapshot(stick, out touch.BladeTravelAtStart, out touch.AimTravelAtStart);
+                StickMomentumFlex.Snapshot(stick, out touch.BladeTravelAtStart, out touch.AimTravelAtStart, out touch.SwingSecondsAtStart);
                 _touches.Add(touch);
             }
             catch (Exception e) { StickMomentumFlex.ReportOnce("puck contact", e); }
@@ -897,7 +968,8 @@ namespace CompetitivePuckTweaks.src
                     if (!struck && touch.ClearTicks < StickMomentumFlex.CONFIRM_TICKS) continue;
 
                     _touches.RemoveAt(i);
-                    StickMomentumFlex.Release(_puck, touch.Stick, struck, touch.BladeTravelAtStart, touch.AimTravelAtStart);
+                    StickMomentumFlex.Release(_puck, touch.Stick, struck, touch.BladeTravelAtStart, touch.AimTravelAtStart,
+                                              touch.SwingSecondsAtStart);
                 }
             }
             catch (Exception e) { StickMomentumFlex.ReportOnce("puck release", e); }

@@ -719,6 +719,9 @@ namespace CompetitiveAdjustments {
         // sees it (skating and turning earn nothing): 0 at StickFlexMomentumMinSwing
         // metres, 0.9 at StickFlexMomentumFullSwing. Travel fades with a time constant of
         // StickFlexMomentumMemory seconds, and stickhandling back and forth cancels out.
+        // A swing also has to last: one shorter than StickFlexMomentumFullTime seconds
+        // counts for that share only (half of it for a swing half as long), timed from
+        // when the blade last started going one way. 0 asks nothing of its length.
         // Slam is the blade coming down onto the ice from StickFlexSlamMinHeight metres
         // or more: 0 at StickFlexSlamMinSpeed (m/s, downward), 0.9 at
         // StickFlexSlamFullSpeed. It stays whole for the first half of
@@ -753,12 +756,13 @@ namespace CompetitiveAdjustments {
         public float StickFlexShotSpeedMultiplier = 1f;
         public float StickFlexMomentumBonus = 0.25f;
         public float StickFlexMomentumMinSwing = 1f;
-        public float StickFlexMomentumFullSwing = 5f;
+        public float StickFlexMomentumFullSwing = 3f;
+        public float StickFlexMomentumFullTime = 0.25f;
         public float StickFlexMomentumMemory = 0.25f;
         public float StickFlexSlamBonus = 0.2f;
         public float StickFlexSlamMinHeight = 0.15f;
         public float StickFlexSlamMinSpeed = 1f;
-        public float StickFlexSlamFullSpeed = 4f;
+        public float StickFlexSlamFullSpeed = 5f;
         public float StickFlexSlamWindow = 0.3f;
         public bool StickFlexAffectGoalies = false;
         public bool StickFlexVisual = true;
@@ -811,7 +815,7 @@ namespace CompetitiveAdjustments {
         // Single source of truth for the config schema version.  Bump this
         // whenever fields are added or removed so existing files are migrated
         // (merged onto the current defaults) on the next load.
-        public const int CURRENT_VERSION = 53;
+        public const int CURRENT_VERSION = 54;
         public int ConfigVersion = CURRENT_VERSION;
         // Top-level section enables.  Each gates a whole feature category so
         // a user who only wants one category can disable the others without
@@ -1405,9 +1409,28 @@ namespace CompetitiveAdjustments {
         /// </summary>
         private static void MigrateStickFlexScales(ServerConfig cfg, int storedVersion) {
             CompTweaksConfig c = cfg?.CompTweaks;
-            if (c == null || storedVersion != 49) return;
+            if (c == null) return;
 
             var d = new CompTweaksConfig();
+
+            // 54: swings were reading about half and a slam filled too easily, so both
+            // scales moved, and a swing now has to last (StickFlexMomentumFullTime, a new
+            // field). Only values still at the defaults of 50 to 53 are moved: a number
+            // somebody tuned on this scale still means what they tuned it to.
+            if (storedVersion >= 50 && storedVersion <= 53)
+            {
+                bool moved = false;
+                if (c.StickFlexMomentumFullSwing == 5f) { c.StickFlexMomentumFullSwing = d.StickFlexMomentumFullSwing; moved = true; }
+                if (c.StickFlexSlamFullSpeed == 4f) { c.StickFlexSlamFullSpeed = d.StickFlexSlamFullSpeed; moved = true; }
+                if (moved)
+                    Log($"Config v{storedVersion} -> v{ServerConfig.CURRENT_VERSION}: the default stick flex scales changed, so " +
+                        $"StickFlexMomentumFullSwing and StickFlexSlamFullSpeed were moved from the old defaults (5 and 4) to " +
+                        $"{d.StickFlexMomentumFullSwing} and {d.StickFlexSlamFullSpeed} where they still had them.");
+                return;
+            }
+
+            if (storedVersion != 49) return;
+
             c.StickFlexMomentumMinSwing = d.StickFlexMomentumMinSwing;
             c.StickFlexMomentumFullSwing = d.StickFlexMomentumFullSwing;
             c.StickFlexSlamMinHeight = d.StickFlexSlamMinHeight;
@@ -1591,7 +1614,10 @@ namespace CompetitiveAdjustments {
                 // v52: a speed multiplier for shots only.
                 || !clean.Contains("\"StickFlexShotSpeedMultiplier\"")
                 // v53: the flex is drawn.
-                || !clean.Contains("\"StickFlexVisual\"");
+                || !clean.Contains("\"StickFlexVisual\"")
+                // v54: a swing has to last, and the default swing and slam scales moved.
+                // See MigrateStickFlexScales.
+                || !clean.Contains("\"StickFlexMomentumFullTime\"");
         }
 
         // Read the integer ConfigVersion, or -1 if absent/unparseable.  Parsing
