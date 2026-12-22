@@ -709,6 +709,35 @@ namespace CompetitiveAdjustments {
         public float StickAntiSlingshotMinSpeed = 6f;
         public float StickAntiSlingshotSlowdownDistance = 0.6f;
         public float StickAntiSlingshotContactTime = 0.2f;
+        // Stick momentum and flex: a puck leaving a stick gets extra speed along the way
+        // it is already going when the stick was swung a long way, or was slammed on the
+        // ice just before. The extra speed is a share of the blade's own swing speed:
+        //   swing speed x (StickFlexMomentumBonus x momentum + StickFlexSlamBonus x slam)
+        // with momentum and slam each between 0 and 1, so 0.25 is "up to a quarter of
+        // the swing speed on top". It never takes the puck past PuckMaxSpeed.
+        // Momentum is how far the blade has lately travelled one way, as its own player
+        // sees it (skating and turning earn nothing): 0 at StickFlexMomentumMinSwing
+        // metres, 1 at StickFlexMomentumFullSwing. Travel fades with a time constant of
+        // StickFlexMomentumMemory seconds, and stickhandling back and forth cancels out.
+        // Slam is the blade coming down onto the ice from StickFlexSlamMinHeight metres
+        // or more: 0 at StickFlexSlamMinSpeed (m/s, downward), 1 at
+        // StickFlexSlamFullSpeed. It fades to nothing over StickFlexSlamWindow seconds,
+        // so the shot has to follow the slam.
+        // StickFlexAffectGoalies includes goalie sticks. DebugStickFlex tells each
+        // shooter in chat what their shot measured (and logs it), for tuning.
+        // Nothing is drawn. Server only. See StickMomentumFlex.cs.
+        public bool EnableStickFlex = false;
+        public float StickFlexMomentumBonus = 0.25f;
+        public float StickFlexMomentumMinSwing = 0.6f;
+        public float StickFlexMomentumFullSwing = 2f;
+        public float StickFlexMomentumMemory = 0.25f;
+        public float StickFlexSlamBonus = 0.2f;
+        public float StickFlexSlamMinHeight = 0.2f;
+        public float StickFlexSlamMinSpeed = 2f;
+        public float StickFlexSlamFullSpeed = 6f;
+        public float StickFlexSlamWindow = 0.3f;
+        public bool StickFlexAffectGoalies = false;
+        public bool DebugStickFlex = false;
         public float SoftCollisionForce = 20f;
         public float BladeTargetFocusPointOffsetY = 0f;
 
@@ -756,7 +785,7 @@ namespace CompetitiveAdjustments {
         // Single source of truth for the config schema version.  Bump this
         // whenever fields are added or removed so existing files are migrated
         // (merged onto the current defaults) on the next load.
-        public const int CURRENT_VERSION = 48;
+        public const int CURRENT_VERSION = 49;
         public int ConfigVersion = CURRENT_VERSION;
         // Top-level section enables.  Each gates a whole feature category so
         // a user who only wants one category can disable the others without
@@ -1501,7 +1530,9 @@ namespace CompetitiveAdjustments {
                 // v47: every blade length reaches as far as the stock blade.
                 || !clean.Contains("\"CustomBladeEqualReach\"")
                 // v48: blade length on the CURVE tab is a server switch.
-                || !clean.Contains("\"CurvedStickBladeLengthEnabled\"");
+                || !clean.Contains("\"CurvedStickBladeLengthEnabled\"")
+                // v49: stick momentum and flex.
+                || !clean.Contains("\"EnableStickFlex\"");
         }
 
         // Read the integer ConfigVersion, or -1 if absent/unparseable.  Parsing

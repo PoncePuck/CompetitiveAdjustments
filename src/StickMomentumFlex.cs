@@ -1,0 +1,691 @@
+// File: StickMomentumFlex.cs
+// Stick momentum and flex: a shot taken with a long swing, or right after the blade was
+// slammed on the ice, leaves the stick faster than the same contact would otherwise give.
+//
+// Why the game needs help with this. The stick is a rigidbody pulled to the player's aim,
+// and the puck gets whatever the blade's speed gives it in the contact. The aim's sweep
+// rate is capped, so the blade is at full speed a few centimetres into a swing: a wind-up
+// from behind the body hits about as hard as a flick. And the blade never collides with
+// the ice (StickPositioner only places its target there), so bringing the stick down hard
+// before a shot does nothing at all.
+//
+// What this adds, in three parts.
+//
+//   1. Swing momentum. Each stick keeps a fading sum of how far its blade has travelled,
+//      as its own player sees it, so skating and turning earn nothing. It is a vector sum:
+//      back-and-forth stickhandling cancels itself out, and travel fades with a time
+//      constant of StickFlexMomentumMemory seconds, so what is left is "how far has this
+//      blade gone one way, lately". The same sum is kept for the blade's TARGET, where the
+//      player is aiming, and a swing is only worth the lesser of the two along the shot. A
+//      stick thrown by something other than its player's aim (released from a tie-up,
+//      knocked by another stick) has travelled without the aim having swept, and earns
+//      nothing. Touching another player's stick or body also empties the sum outright.
+//
+//   2. Ice slam. The blade's height over the ice is followed every tick. When it comes
+//      down onto the ice from at least StickFlexSlamMinHeight, faster than
+//      StickFlexSlamMinSpeed, the stick is loaded: fully at StickFlexSlamFullSpeed. The
+//      load fades to nothing over StickFlexSlamWindow seconds, so the shot has to follow.
+//
+//   3. Release. When the puck leaves the stick, it gets extra speed along the direction
+//      it is already leaving in (as the shooter sees it, so the aim is untouched):
+//
+//          extra = swing speed x (StickFlexMomentumBonus x momentum + StickFlexSlamBonus x slam)
+//
+//      with momentum and slam each between 0 and 1. "Swing speed" is the blade's recent
+//      speed along that direction, again as its own player sees it, and never more than
+//      the puck's own. So a stick that is not swinging adds nothing however it is loaded,
+//      and a puck that merely glances off a loaded stick is not thrown forward. The result
+//      never exceeds the puck's max speed. The load is spent by the shot.
+//
+// When "the puck leaves" is. A struck puck (a slapshot, a one-timer) is gone the tick the
+// contact ends, and gets its extra speed then. A carried puck (a wrist shot) chatters on
+// the blade through the sweep, and an early kick would throw it off the blade before the
+// player let go, so a puck that has been on the stick for CARRY_SECONDS or more has to
+// stay clear of it for CONFIRM_TICKS physics ticks first.
+//
+// Nothing is drawn: the stick does not bend. DebugStickFlex tells each shooter in chat
+// what their shot measured, which is how the numbers are meant to be tuned.
+//
+// Server only: stick and puck physics are simulated on the server and replicated, so there
+// is nothing for a client to do and nothing to sync.
+
+using System;
+using System.Collections.Generic;
+using System.Reflection;
+using HarmonyLib;
+using Unity.Netcode;
+using UnityEngine;
+
+namespace CompetitivePuckTweaks.src
+{
+    public static class StickMomentumFlex
+    {
+        // ── fixed numbers ───────────────────────────────────────────────────
+
+        // The blade counts as on the ice at or under this height, measured at the blade
+        // handle, the point the game puts on the ice. A resting stick hangs a little under
+        // its target and FreeBladeIceClearance can hold it a few centimetres up.
+        private const float GROUNDED_HEIGHT = 0.06f;
+
+        // The fastest descent of the last moments is what a slam is judged on, because the
+        // stick's own controller is already braking it as it arrives. Seconds.
+        private const float DOWN_SPEED_MEMORY = 0.05f;
+
+        // How far back the blade's swing speed is looked for when the puck leaves. The
+        // contact itself slows the stick, so the speed it arrived with is a few ticks old.
+        private const float SWING_SPEED_WINDOW = 0.08f;
+        private const int SWING_RING = 16;
+
+        // After touching another player's stick or body, nothing is earned for this long.
+        // A stick let go of a tie-up is back at its target well inside it.
+        private const float CONTACT_BLOCK_SECONDS = 0.15f;
+
+        // A blade that moved faster than this in one tick was teleported, not swung.
+        private const float MAX_BLADE_SPEED = 80f;
+
+        // A puck on the stick for this long is being carried, not struck.
+        internal const float CARRY_SECONDS = 0.1f;
+
+        // Ticks a carried puck has to stay off the stick before it counts as released.
+        internal const int CONFIRM_TICKS = 2;
+
+        // A puck leaving slower than this (as its shooter sees it) is not a shot, and an
+        // extra speed smaller than MIN_KICK is not worth writing to the rigidbody.
+        private const float MIN_RELEASE_SPEED = 1f;
+        private const float MIN_KICK = 0.05f;
+
+        // DebugStickFlex reports any release at least this fast, boosted or not.
+        private const float DEBUG_MIN_SPEED = 4f;
+        private const float DEBUG_QUIET_SECONDS = 1f;
+
+        private const float MIN_MEMORY = 0.02f;
+        private const float MIN_WINDOW = 0.01f;
+
+        // ── per stick ───────────────────────────────────────────────────────
+
+        internal sealed class State
+        {
+            // Fading sums of travel, in the frame of the player's body rotation.
+            public Vector3 BladeTravel;
+            public Vector3 AimTravel;
+
+            // Where the blade and its target were last tick, in the body's own space.
+            public bool HasLast;
+            public Vector3 LastBladeLocal;
+            public Vector3 LastAimLocal;
+
+            // The blade's velocity over the last ticks, in the body rotation frame.
+            public readonly Vector3[] SwingVelocity = new Vector3[SWING_RING];
+            public int SwingHead;
+
+            public float BlockedUntil = float.NegativeInfinity;
+
+            // Slam.
+            public bool HasHeight;
+            public float LastHeight;
+            public bool Airborne;
+            public float MaxHeight;
+            public float PeakDownSpeed;
+            public float SlamStrength;
+            public float SlamSpeed;
+            public float SlamAt = float.NegativeInfinity;
+
+            public float NextQuietReportAt = float.NegativeInfinity;
+        }
+
+        private static readonly Dictionary<EntityId, State> _states = new Dictionary<EntityId, State>();
+
+        private static bool _loggedError;
+
+        private static bool IsServer => NetworkManager.Singleton != null && NetworkManager.Singleton.IsServer;
+
+        internal static bool Enabled
+        {
+            get
+            {
+                var cfg = PluginCore.config;
+                return cfg != null && cfg.EnableStickFlex;
+            }
+        }
+
+        /// <summary>Whether this stick takes part: it has a player, and goalies only when asked.</summary>
+        private static bool Applies(Stick stick, CompetitiveAdjustments.CompTweaksConfig cfg)
+        {
+            Player player = stick.Player;
+            if (player == null) return false;
+            return cfg.StickFlexAffectGoalies || player.Role != PlayerRole.Goalie;
+        }
+
+        internal static State Find(Stick stick)
+        {
+            if (stick == null) return null;
+            _states.TryGetValue(stick.GetEntityId(), out State state);
+            return state;
+        }
+
+        internal static void Forget(Stick stick)
+        {
+            if (stick != null) _states.Remove(stick.GetEntityId());
+        }
+
+        // ── per tick ────────────────────────────────────────────────────────
+
+        /// <summary>
+        /// Once per physics tick for every stick the server is driving: adds this tick's
+        /// travel to the sums and follows the blade's height for a slam.
+        /// </summary>
+        internal static void Track(Stick stick, float dt)
+        {
+            // Read here, once per stick per tick, so a live edit applies on the next tick.
+            var cfg = PluginCore.config;
+            if (cfg == null || !cfg.EnableStickFlex)
+            {
+                if (_states.Count > 0) _states.Clear();
+                return;
+            }
+
+            if (!IsServer || !(dt > 0f)) return;
+
+            if (!Applies(stick, cfg))
+            {
+                Forget(stick);
+                return;
+            }
+
+            PlayerBody body = stick.PlayerBody;
+            StickPositioner positioner = stick.StickPositioner;
+            if (body == null || positioner == null || body.Rigidbody == null) return;
+
+            EntityId id = stick.GetEntityId();
+            if (!_states.TryGetValue(id, out State state))
+            {
+                state = new State();
+                _states[id] = state;
+            }
+
+            float now = Time.fixedTime;
+            Vector3 blade = stick.BladeHandlePosition;
+
+            TrackSwing(state, cfg, body.Rigidbody.transform, blade, positioner.BladeTargetPosition, dt, now);
+            TrackSlam(state, cfg, blade, dt, now);
+        }
+
+        private static void TrackSwing(State state, CompetitiveAdjustments.CompTweaksConfig cfg, Transform bodyTransform,
+                                       Vector3 blade, Vector3 aim, float dt, float now)
+        {
+            Vector3 bladeLocal = bodyTransform.InverseTransformPoint(blade);
+            Vector3 aimLocal = bodyTransform.InverseTransformPoint(aim);
+
+            Vector3 bladeStep = Vector3.zero;
+            Vector3 aimStep = Vector3.zero;
+            if (state.HasLast)
+            {
+                // What moved in the body's own space, turned into the frame of the body's
+                // rotation (not its space: that would carry the body's scale along).
+                Quaternion toFrame = Quaternion.Inverse(bodyTransform.rotation);
+                bladeStep = toFrame * bodyTransform.TransformVector(bladeLocal - state.LastBladeLocal);
+                aimStep = toFrame * bodyTransform.TransformVector(aimLocal - state.LastAimLocal);
+            }
+            state.LastBladeLocal = bladeLocal;
+            state.LastAimLocal = aimLocal;
+            state.HasLast = true;
+
+            // A respawn or a teleport is not a swing.
+            if (!(bladeStep.magnitude <= MAX_BLADE_SPEED * dt))
+            {
+                state.BladeTravel = Vector3.zero;
+                state.AimTravel = Vector3.zero;
+                bladeStep = Vector3.zero;
+                aimStep = Vector3.zero;
+            }
+
+            state.SwingHead = (state.SwingHead + 1) % SWING_RING;
+            state.SwingVelocity[state.SwingHead] = bladeStep / dt;
+
+            if (now < state.BlockedUntil)
+            {
+                state.BladeTravel = Vector3.zero;
+                state.AimTravel = Vector3.zero;
+                return;
+            }
+
+            // Written this way round so a NaN in the config falls back too.
+            float memory = cfg.StickFlexMomentumMemory;
+            if (!(memory >= MIN_MEMORY)) memory = MIN_MEMORY;
+            float keep = Mathf.Exp(-dt / memory);
+
+            state.BladeTravel = state.BladeTravel * keep + bladeStep;
+            // The aim can jump the whole reach in one tick; the blade cannot, and a jump
+            // of the target is still the player asking for a swing, so it is not capped.
+            state.AimTravel = state.AimTravel * keep + aimStep;
+        }
+
+        private static void TrackSlam(State state, CompetitiveAdjustments.CompTweaksConfig cfg, Vector3 blade, float dt, float now)
+        {
+            // The ice is looked up, not assumed to be at zero: the arena can be moved and a
+            // practice sheet is stacked 40 m away. No ice under the blade (over the boards,
+            // outside the rink): nothing to slam on.
+            if (!FreeBladeIceClearancePatch.TryGetIceHeight(blade, out float iceY))
+            {
+                state.HasHeight = false;
+                return;
+            }
+
+            float height = blade.y - iceY;
+
+            float downSpeed = state.HasHeight ? (state.LastHeight - height) / dt : 0f;
+            state.LastHeight = height;
+            state.HasHeight = true;
+
+            state.PeakDownSpeed = Mathf.Max(downSpeed, state.PeakDownSpeed * Mathf.Exp(-dt / DOWN_SPEED_MEMORY));
+
+            if (height > GROUNDED_HEIGHT)
+            {
+                state.Airborne = true;
+                if (height > state.MaxHeight) state.MaxHeight = height;
+                return;
+            }
+
+            if (!state.Airborne) return;
+
+            // Landed.
+            float fellFrom = state.MaxHeight;
+            state.Airborne = false;
+            state.MaxHeight = 0f;
+
+            float minHeight = cfg.StickFlexSlamMinHeight;
+            if (!(minHeight >= GROUNDED_HEIGHT)) minHeight = GROUNDED_HEIGHT;
+            if (fellFrom < minHeight) return;
+
+            float strength = Ramp(state.PeakDownSpeed, cfg.StickFlexSlamMinSpeed, cfg.StickFlexSlamFullSpeed);
+            if (strength <= 0f) return;
+
+            // A second, softer landing does not take away what a harder one loaded.
+            if (strength >= SlamNow(state, cfg, now))
+            {
+                state.SlamStrength = strength;
+                state.SlamSpeed = state.PeakDownSpeed;
+                state.SlamAt = now;
+            }
+        }
+
+        /// <summary>
+        /// 0 at or under <paramref name="from"/>, 1 at or over <paramref name="to"/>, a
+        /// straight line between. A <paramref name="to"/> that is not above
+        /// <paramref name="from"/> makes it a step at <paramref name="from"/>.
+        /// </summary>
+        private static float Ramp(float value, float from, float to)
+        {
+            if (float.IsNaN(value) || float.IsNaN(from)) return 0f;
+            if (!(to > from)) return value >= from && value > 0f ? 1f : 0f;
+            return Mathf.Clamp01((value - from) / (to - from));
+        }
+
+        /// <summary>What is left of the stick's slam load right now, 0 to 1.</summary>
+        private static float SlamNow(State state, CompetitiveAdjustments.CompTweaksConfig cfg, float now)
+        {
+            if (state.SlamStrength <= 0f) return 0f;
+            float window = cfg.StickFlexSlamWindow;
+            if (!(window >= MIN_WINDOW)) window = MIN_WINDOW;
+            float age = now - state.SlamAt;
+            if (!(age < window)) return 0f;
+            return state.SlamStrength * (1f - Mathf.Clamp01(age / window));
+        }
+
+        // ── contact with another player ─────────────────────────────────────
+
+        /// <summary>
+        /// Called for every collider pair the stick is resting on this tick. Another
+        /// player's stick or body empties the swing and holds it empty for a moment.
+        /// </summary>
+        internal static void OnContact(Stick stick, Collision collision)
+        {
+            if (collision == null || !Enabled || !IsServer) return;
+            if (!_states.TryGetValue(stick.GetEntityId(), out State state)) return;
+            if (!StickAntiSlingshot.IsOtherPlayerContact(stick, collision.collider)) return;
+
+            state.BladeTravel = Vector3.zero;
+            state.AimTravel = Vector3.zero;
+            state.BlockedUntil = Time.fixedTime + CONTACT_BLOCK_SECONDS;
+        }
+
+        // ── release ─────────────────────────────────────────────────────────
+
+        /// <summary>
+        /// The travel a stick has to its name right now, for a puck it has just started
+        /// touching: a strike is judged on the better of this and what is left when the
+        /// puck is gone, because the impact itself costs the stick its speed.
+        /// </summary>
+        internal static void Snapshot(Stick stick, out Vector3 bladeTravel, out Vector3 aimTravel)
+        {
+            State state = Find(stick);
+            bladeTravel = state != null ? state.BladeTravel : Vector3.zero;
+            aimTravel = state != null ? state.AimTravel : Vector3.zero;
+        }
+
+        /// <summary>
+        /// The puck has left <paramref name="stick"/>. Adds the extra speed the stick's
+        /// swing and slam are worth, and spends them.
+        /// </summary>
+        /// <param name="struck">
+        /// The contact was short, so <paramref name="bladeTravelAtStart"/> and
+        /// <paramref name="aimTravelAtStart"/> (see <see cref="Snapshot"/>) count too.
+        /// </param>
+        internal static void Release(Puck puck, Stick stick, bool struck, Vector3 bladeTravelAtStart, Vector3 aimTravelAtStart)
+        {
+            var cfg = PluginCore.config;
+            if (cfg == null || !cfg.EnableStickFlex || !IsServer) return;
+            if (puck == null || stick == null) return;
+
+            State state = Find(stick);
+            if (state == null) return;
+
+            Rigidbody puckRigidbody = puck.Rigidbody;
+            if (puckRigidbody == null || puckRigidbody.isKinematic || puck.IsReplay || puck.IsFrozen) return;
+
+            PlayerBody body = stick.PlayerBody;
+            if (body == null || body.Rigidbody == null) return;
+
+            // The shot as the shooter sees it: what the stick gave the puck, without the
+            // speed the two of them were already skating at.
+            Vector3 velocity = puckRigidbody.linearVelocity;
+            Vector3 shot = velocity - body.Rigidbody.linearVelocity;
+            float shotSpeed = shot.magnitude;
+            if (!(shotSpeed >= MIN_RELEASE_SPEED)) return;
+            Vector3 direction = shot / shotSpeed;
+
+            Quaternion frame = body.Rigidbody.transform.rotation;
+            Vector3 directionInFrame = Quaternion.Inverse(frame) * direction;
+
+            float swingSpeed = Mathf.Min(PeakSwingSpeed(state, directionInFrame), shotSpeed);
+
+            float swing = Credited(state.BladeTravel, state.AimTravel, directionInFrame);
+            if (struck)
+                swing = Mathf.Max(swing, Credited(bladeTravelAtStart, aimTravelAtStart, directionInFrame));
+
+            float now = Time.fixedTime;
+            float momentum = Ramp(swing, cfg.StickFlexMomentumMinSwing, cfg.StickFlexMomentumFullSwing);
+            float slam = SlamNow(state, cfg, now);
+            float slamSpeed = state.SlamSpeed;
+
+            float bonus = Mathf.Max(0f, cfg.StickFlexMomentumBonus) * momentum
+                        + Mathf.Max(0f, cfg.StickFlexSlamBonus) * slam;
+            float kick = swingSpeed > 0f && bonus > 0f ? swingSpeed * bonus : 0f;
+            if (float.IsNaN(kick)) kick = 0f;
+
+            float speedBefore = velocity.magnitude;
+            float speedAfter = speedBefore;
+
+            if (kick >= MIN_KICK)
+            {
+                Vector3 boosted = velocity + direction * kick;
+
+                // The game holds a puck leaving a stick to its max speed; so does this.
+                // A puck that is somehow already over it is not slowed down here.
+                float cap = Mathf.Max(puck.MaxSpeed, speedBefore);
+                boosted = Vector3.ClampMagnitude(boosted, cap);
+
+                // PuckMaxLaunchVerticalSpeed bounds how fast a stick may send the puck
+                // upward. The extra speed is not a way round it: it adds no climb past
+                // that bound (or past what the puck already had, if that was more).
+                float maxClimb = cfg.PuckMaxLaunchVerticalSpeed;
+                if (maxClimb > 0f && boosted.y > velocity.y)
+                    boosted.y = Mathf.Min(boosted.y, Mathf.Max(velocity.y, maxClimb));
+
+                puckRigidbody.linearVelocity = boosted;
+                speedAfter = boosted.magnitude;
+                SetShotSpeed(puck, speedAfter);
+
+                // Spent.
+                state.BladeTravel = Vector3.zero;
+                state.AimTravel = Vector3.zero;
+                state.SlamStrength = 0f;
+            }
+
+            // Every boosted shot is reported; the rest (what a shot that earned nothing
+            // measured, which is what the thresholds are tuned from) at most once in
+            // DEBUG_QUIET_SECONDS for each stick, so stickhandling does not fill the chat.
+            if (cfg.DebugStickFlex && shotSpeed >= DEBUG_MIN_SPEED
+                && (speedAfter > speedBefore || now >= state.NextQuietReportAt))
+            {
+                state.NextQuietReportAt = now + DEBUG_QUIET_SECONDS;
+                Report(stick, struck, swing, momentum, slamSpeed, slam, swingSpeed, speedBefore, speedAfter);
+            }
+        }
+
+        /// <summary>
+        /// How much of a stick's travel counts along a shot: the blade's or the aim's,
+        /// whichever is less, and nothing for travel the other way.
+        /// </summary>
+        private static float Credited(Vector3 bladeTravel, Vector3 aimTravel, Vector3 direction)
+        {
+            float credited = Mathf.Min(Vector3.Dot(bladeTravel, direction), Vector3.Dot(aimTravel, direction));
+            return credited > 0f ? credited : 0f;
+        }
+
+        /// <summary>The blade's highest speed along a direction over the last moments.</summary>
+        private static float PeakSwingSpeed(State state, Vector3 directionInFrame)
+        {
+            float dt = Time.fixedDeltaTime;
+            int ticks = dt > 0f ? Mathf.Clamp(Mathf.CeilToInt(SWING_SPEED_WINDOW / dt), 1, SWING_RING) : SWING_RING;
+
+            float peak = 0f;
+            for (int i = 0; i < ticks; i++)
+            {
+                int index = ((state.SwingHead - i) % SWING_RING + SWING_RING) % SWING_RING;
+                float speed = Vector3.Dot(state.SwingVelocity[index], directionInFrame);
+                if (speed > peak) peak = speed;
+            }
+            return peak;
+        }
+
+        // ── the game's own shot speed ───────────────────────────────────────
+
+        // Puck.ShotSpeed is what the goal message reports. The game set it when the puck
+        // left the stick, before the extra speed; its setter is private.
+        private static readonly Action<Puck, float> _setShotSpeed = MakeShotSpeedSetter();
+
+        private static Action<Puck, float> MakeShotSpeedSetter()
+        {
+            try
+            {
+                MethodInfo setter = AccessTools.PropertySetter(typeof(Puck), "ShotSpeed");
+                if (setter == null) return null;
+                return (Action<Puck, float>)Delegate.CreateDelegate(typeof(Action<Puck, float>), setter);
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning("[COMPADJUST] StickFlex: Puck.ShotSpeed cannot be written (" + e.Message +
+                                 "); a boosted shot is reported at its speed before the boost.");
+                return null;
+            }
+        }
+
+        private static void SetShotSpeed(Puck puck, float speed)
+        {
+            try { _setShotSpeed?.Invoke(puck, speed); }
+            catch (Exception e) { ReportOnce("shot speed", e); }
+        }
+
+        // ── debug (DebugStickFlex) ──────────────────────────────────────────
+
+        private static void Report(Stick stick, bool struck, float swing, float momentum, float slamSpeed, float slam,
+                                   float swingSpeed, float speedBefore, float speedAfter)
+        {
+            try
+            {
+                Player player = stick.Player;
+                if (player == null) return;
+
+                string text = "Flex " + (struck ? "strike" : "carry")
+                            + ": swing " + swing.ToString("0.00") + " m (" + Mathf.RoundToInt(momentum * 100f) + "%)"
+                            + ", slam " + (slam > 0f ? slamSpeed.ToString("0.0") + " m/s" : "none")
+                            + " (" + Mathf.RoundToInt(slam * 100f) + "%)"
+                            + ", blade " + swingSpeed.ToString("0.0") + " m/s"
+                            + ", puck " + speedBefore.ToString("0.0") + " -> " + speedAfter.ToString("0.0") + " m/s";
+
+                PluginCore.Log("[StickFlex] " + player.Username + ": " + text);
+
+                var chat = NetSingleton<ChatManager>.Instance;
+                if (chat != null) chat.Server_SendChatMessage(text, "#b8b8b8", new ulong[] { player.OwnerClientId });
+            }
+            catch (Exception e) { ReportOnce("debug report", e); }
+        }
+
+        // These run every tick for every stick, so a fault is reported once, not per tick.
+        internal static void ReportOnce(string where, Exception e)
+        {
+            if (_loggedError) return;
+            _loggedError = true;
+            PluginCore.LogError($"StickFlex {where} failed (further errors suppressed): {e}");
+        }
+    }
+
+    /// <summary>
+    /// On each puck: follows which sticks are on it, and tells <see cref="StickMomentumFlex"/>
+    /// when one has let it go. The collision callbacks have to be Unity's own, on the
+    /// puck's GameObject.
+    /// </summary>
+    public sealed class StickFlexPuckBehaviour : MonoBehaviour
+    {
+        private sealed class Touch
+        {
+            public Stick Stick;
+            public float StartedAt;
+            public float LastTouchedAt;
+            public int ClearTicks;
+            public Vector3 BladeTravelAtStart;
+            public Vector3 AimTravelAtStart;
+        }
+
+        private readonly List<Touch> _touches = new List<Touch>(4);
+        private Puck _puck;
+
+        private void Awake()
+        {
+            _puck = GetComponent<Puck>();
+        }
+
+        private static bool IsServer => NetworkManager.Singleton != null && NetworkManager.Singleton.IsServer;
+
+        private void OnCollisionEnter(Collision collision)
+        {
+            try
+            {
+                if (!StickMomentumFlex.Enabled || !IsServer || _puck == null) return;
+                if (!collision.gameObject.TryGetComponent<Stick>(out Stick stick)) return;
+
+                float now = Time.fixedTime;
+                for (int i = 0; i < _touches.Count; i++)
+                {
+                    if (_touches[i].Stick != stick) continue;
+                    // Back on the stick before it counted as released: the same carry.
+                    _touches[i].LastTouchedAt = now;
+                    _touches[i].ClearTicks = 0;
+                    return;
+                }
+
+                var touch = new Touch { Stick = stick, StartedAt = now, LastTouchedAt = now };
+                StickMomentumFlex.Snapshot(stick, out touch.BladeTravelAtStart, out touch.AimTravelAtStart);
+                _touches.Add(touch);
+            }
+            catch (Exception e) { StickMomentumFlex.ReportOnce("puck contact", e); }
+        }
+
+        private void FixedUpdate()
+        {
+            if (_touches.Count == 0) return;
+
+            try
+            {
+                if (!StickMomentumFlex.Enabled || !IsServer || _puck == null || _puck.CollisionReporter == null)
+                {
+                    _touches.Clear();
+                    return;
+                }
+
+                float now = Time.fixedTime;
+                for (int i = _touches.Count - 1; i >= 0; i--)
+                {
+                    Touch touch = _touches[i];
+                    if (touch.Stick == null)
+                    {
+                        _touches.RemoveAt(i);
+                        continue;
+                    }
+
+                    // The game's own count of the stick's colliders on the puck, kept up
+                    // from the same callbacks, which all ran before this FixedUpdate.
+                    if (_puck.CollisionReporter.IsTouching(touch.Stick.gameObject))
+                    {
+                        touch.LastTouchedAt = now;
+                        touch.ClearTicks = 0;
+                        continue;
+                    }
+
+                    touch.ClearTicks++;
+                    bool struck = touch.LastTouchedAt - touch.StartedAt < StickMomentumFlex.CARRY_SECONDS;
+                    if (!struck && touch.ClearTicks < StickMomentumFlex.CONFIRM_TICKS) continue;
+
+                    _touches.RemoveAt(i);
+                    StickMomentumFlex.Release(_puck, touch.Stick, struck, touch.BladeTravelAtStart, touch.AimTravelAtStart);
+                }
+            }
+            catch (Exception e) { StickMomentumFlex.ReportOnce("puck release", e); }
+        }
+    }
+
+    [HarmonyPatch(typeof(Puck), "OnNetworkPostSpawn")]
+    public static class StickFlexPuckAttachPatch
+    {
+        [HarmonyPostfix]
+        public static void Postfix(Puck __instance)
+        {
+            try
+            {
+                if (__instance == null) return;
+                if (NetworkManager.Singleton == null || !NetworkManager.Singleton.IsServer) return;
+                if (__instance.gameObject.GetComponent<StickFlexPuckBehaviour>() == null)
+                    __instance.gameObject.AddComponent<StickFlexPuckBehaviour>();
+            }
+            catch (Exception e) { StickMomentumFlex.ReportOnce("puck attach", e); }
+        }
+    }
+
+    // Server_FixedUpdate calls this once per tick for every stick the server is driving.
+    [HarmonyPatch(typeof(Stick), "Server_UpdatePidControllers")]
+    public static class StickFlexTrackPatch
+    {
+        [HarmonyPostfix]
+        public static void Postfix(Stick __instance, float deltaTime)
+        {
+            try
+            {
+                if (__instance != null) StickMomentumFlex.Track(__instance, deltaTime);
+            }
+            catch (Exception e) { StickMomentumFlex.ReportOnce("tracking", e); }
+        }
+    }
+
+    // Unity calls Stick.OnCollisionStay once per tick for each collider pair in contact.
+    [HarmonyPatch(typeof(Stick), "OnCollisionStay")]
+    public static class StickFlexContactPatch
+    {
+        [HarmonyPostfix]
+        public static void Postfix(Stick __instance, Collision collision)
+        {
+            try
+            {
+                if (__instance != null) StickMomentumFlex.OnContact(__instance, collision);
+            }
+            catch (Exception e) { StickMomentumFlex.ReportOnce("contact", e); }
+        }
+    }
+
+    [HarmonyPatch(typeof(Stick), nameof(Stick.OnNetworkDespawn))]
+    public static class StickFlexDespawnPatch
+    {
+        [HarmonyPrefix]
+        public static void Prefix(Stick __instance) => StickMomentumFlex.Forget(__instance);
+    }
+}
