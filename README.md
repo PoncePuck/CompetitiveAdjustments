@@ -98,6 +98,8 @@ Momentum and slam are each between 0 and 1, and neither ever reaches 1: each is 
 
 Only shots count. Stickhandling lets go of the puck many times a second, so a release is only looked at when the puck leaves at `StickFlexMinShotSpeed` (10 m/s by default, as the shooter sees it, so without their skating speed) or more. Anything slower gets no extra speed, spends nothing and is not reported.
 
+`StickFlexShotSpeedMultiplier` scales every such shot, loaded or not, as the shooter sees it: 0.85 makes shots 15% slower and leaves handling and soft passes alone, and 1 (the default) changes nothing. A slowed shot is never slowed below `StickFlexMinShotSpeed`, so it cannot end up slower than a release that just missed counting. It needs `EnableStickFlex`; set both bonuses to 0 to have the multiplier alone.
+
 A struck puck (slapshot, one-timer) gets its extra speed on the tick the contact ends. A puck that was carried on the blade for a tenth of a second or more (wrist shot) has to stay clear of the stick for two physics ticks first, so chatter on the blade during the sweep does not throw it off early.
 
 `StickFlexAffectGoalies` includes goalie sticks. `DebugStickFlex` tells each shooter in chat what each shot measured (swing in metres, slam in m/s, blade speed, puck speed before and after) and logs the same line on the server. The default numbers are estimates and are meant to be tuned with it ([StickMomentumFlex.cs](src/StickMomentumFlex.cs)).

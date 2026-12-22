@@ -733,11 +733,18 @@ namespace CompetitiveAdjustments {
         // as the shooter sees it, so without their skating speed) or more. Stickhandling
         // lets go of the puck all the time, and anything slower than this gets no extra
         // speed, spends nothing and is not reported.
+        // StickFlexShotSpeedMultiplier scales every such shot, loaded or not: 0.85 makes
+        // shots 15% slower (as the shooter sees it) and leaves handling and soft passes
+        // alone; 1 changes nothing. A slowed shot is never slowed below
+        // StickFlexMinShotSpeed, so it cannot end up slower than a release that just
+        // missed counting. It needs EnableStickFlex, and like the rest it skips goalie
+        // sticks unless StickFlexAffectGoalies is on.
         // StickFlexAffectGoalies includes goalie sticks. DebugStickFlex tells each
         // shooter in chat what their shot measured (and logs it), for tuning.
         // Nothing is drawn. Server only. See StickMomentumFlex.cs.
         public bool EnableStickFlex = false;
         public float StickFlexMinShotSpeed = 10f;
+        public float StickFlexShotSpeedMultiplier = 1f;
         public float StickFlexMomentumBonus = 0.25f;
         public float StickFlexMomentumMinSwing = 1f;
         public float StickFlexMomentumFullSwing = 5f;
@@ -796,7 +803,7 @@ namespace CompetitiveAdjustments {
         // Single source of truth for the config schema version.  Bump this
         // whenever fields are added or removed so existing files are migrated
         // (merged onto the current defaults) on the next load.
-        public const int CURRENT_VERSION = 51;
+        public const int CURRENT_VERSION = 52;
         public int ConfigVersion = CURRENT_VERSION;
         // Top-level section enables.  Each gates a whole feature category so
         // a user who only wants one category can disable the others without
@@ -1572,7 +1579,9 @@ namespace CompetitiveAdjustments {
                 || !clean.Contains("\"EnableStickFlex\"")
                 // v50 changed what the stick flex thresholds mean and added no field. See
                 // MigrateStickFlexScales. v51: only shots count.
-                || !clean.Contains("\"StickFlexMinShotSpeed\"");
+                || !clean.Contains("\"StickFlexMinShotSpeed\"")
+                // v52: a speed multiplier for shots only.
+                || !clean.Contains("\"StickFlexShotSpeedMultiplier\"");
         }
 
         // Read the integer ConfigVersion, or -1 if absent/unparseable.  Parsing

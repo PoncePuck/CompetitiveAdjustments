@@ -38,6 +38,9 @@
 //      and a puck that merely glances off a loaded stick is not thrown forward. The result
 //      never exceeds the puck's max speed. The load is spent by the shot.
 //
+// StickFlexShotSpeedMultiplier scales every shot on top of that, loaded or not, which is
+// the one way to make shots slower or faster without touching passes and handling.
+//
 // Only shots. Stickhandling lets go of the puck many times a second, so a release only
 // counts when the puck leaves at StickFlexMinShotSpeed or more, as the shooter sees it.
 // Anything slower gets nothing, spends nothing and is not reported.
@@ -421,6 +424,17 @@ namespace CompetitivePuckTweaks.src
             Quaternion frame = body.Rigidbody.transform.rotation;
             Vector3 directionInFrame = Quaternion.Inverse(frame) * direction;
 
+            // StickFlexShotSpeedMultiplier: every shot, loaded or not, leaves this much
+            // faster or slower as its shooter sees it. A slowed shot is not slowed past
+            // the speed that makes it a shot, or it would end up slower than a release
+            // that just missed being one.
+            float multiplier = cfg.StickFlexShotSpeedMultiplier;
+            if (!(multiplier >= 0f) || float.IsInfinity(multiplier)) multiplier = 1f;
+            float scaledShotSpeed = shotSpeed * multiplier;
+            if (multiplier < 1f) scaledShotSpeed = Mathf.Max(scaledShotSpeed, minShotSpeed);
+            bool scaled = Mathf.Abs(scaledShotSpeed - shotSpeed) >= MIN_KICK;
+            if (!scaled) scaledShotSpeed = shotSpeed;
+
             float swingSpeed = Mathf.Min(PeakSwingSpeed(state, directionInFrame), shotSpeed);
 
             float swing = Credited(state.BladeTravel, state.AimTravel, directionInFrame);
@@ -434,15 +448,19 @@ namespace CompetitivePuckTweaks.src
 
             float bonus = Mathf.Max(0f, cfg.StickFlexMomentumBonus) * momentum
                         + Mathf.Max(0f, cfg.StickFlexSlamBonus) * slam;
-            float kick = swingSpeed > 0f && bonus > 0f ? swingSpeed * bonus : 0f;
+            // The extra speed is scaled with the shot, so the multiplier is the whole
+            // shot's and a loaded shot keeps its share.
+            float kick = swingSpeed > 0f && bonus > 0f ? swingSpeed * bonus * multiplier : 0f;
             if (float.IsNaN(kick)) kick = 0f;
+            bool kicked = kick >= MIN_KICK;
+            if (!kicked) kick = 0f;
 
             float speedBefore = velocity.magnitude;
             float speedAfter = speedBefore;
 
-            if (kick >= MIN_KICK)
+            if (kicked || scaled)
             {
-                Vector3 boosted = velocity + direction * kick;
+                Vector3 boosted = velocity + direction * (scaledShotSpeed - shotSpeed + kick);
 
                 // The game holds a puck leaving a stick to its max speed; so does this.
                 // A puck that is somehow already over it is not slowed down here.
@@ -459,7 +477,10 @@ namespace CompetitivePuckTweaks.src
                 puckRigidbody.linearVelocity = boosted;
                 speedAfter = boosted.magnitude;
                 SetShotSpeed(puck, speedAfter);
+            }
 
+            if (kicked)
+            {
                 // Spent.
                 state.BladeTravel = Vector3.zero;
                 state.AimTravel = Vector3.zero;
