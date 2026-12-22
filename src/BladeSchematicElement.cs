@@ -182,7 +182,9 @@ namespace DashFallMod.Client
         private void RecomputeGeometry(Rect rect)
         {
             _geometryValid = false;
-            if (rect.width < 40f || rect.height < 40f)
+            // NaN first: before the first layout pass contentRect is NaN, and NaN < 40 is false,
+            // so UpdateCurve's call at build time went on to place every joint label at NaN.
+            if (float.IsNaN(rect.width) || float.IsNaN(rect.height) || rect.width < 40f || rect.height < 40f)
                 return;
 
             float maxLen = _isGoalie ? 1f : (1f + _maxBladeLengthPercent / 100f);
@@ -294,7 +296,9 @@ namespace DashFallMod.Client
                 totalLoftRad += 2f * Mathf.Atan(yComp);
             }
             _loftAngleRad = totalLoftRad;
-            _loftLabel.text = "LOFT " + (totalLoftRad * Mathf.Rad2Deg).ToString("+0.#;-0.#;0") + "°";
+            // Invariant, or the readout turns into "LOFT +12,5" on a system with a decimal comma.
+            _loftLabel.text = "LOFT " + (totalLoftRad * Mathf.Rad2Deg).ToString("+0.#;-0.#;0",
+                System.Globalization.CultureInfo.InvariantCulture) + "°";
 
             _geometryValid = true;
         }
@@ -403,7 +407,7 @@ namespace DashFallMod.Client
         private void OnGenerateVisualContent(UITK.MeshGenerationContext mgc)
         {
             Rect rect = contentRect;
-            if (rect.width < 40f || rect.height < 40f) return;
+            if (float.IsNaN(rect.width) || float.IsNaN(rect.height) || rect.width < 40f || rect.height < 40f) return;
 
             if (!_geometryValid) RecomputeGeometry(rect);
             if (!_geometryValid) return;

@@ -204,6 +204,8 @@ namespace DashFallMod.Client
             DashFallTheme.AddTabHover(_serverTabBtn, () => _activeTab == ActiveTab.Server);
             DashFallTheme.AddTabHover(_settingsTabBtn, () => _activeTab == ActiveTab.Settings);
 
+            // Every tab carries a right margin for spacing; the last one must not, or SETTINGS
+            // sits short of the right edge while SKATER hugs the left.
             _settingsTabBtn.style.marginRight = 0;
 
             tabStrip.Add(_skaterTabBtn);

@@ -1283,6 +1283,21 @@ namespace DashFallMod.Client
         }
 
         /// <summary>
+        /// Paints a StyleSlider thumb for a control that cannot be used. The thumb is the only
+        /// accent-coloured part of a slider, and SetRowEnabledLook's opacity alone leaves it a
+        /// slightly paler orange that still reads as live, so it drops to TextDim instead. Call
+        /// after StyleSlider; pass true to put the accent back.
+        /// </summary>
+        public static void SetSliderEnabledLook(UITK.Slider s, bool enabled)
+        {
+            if (s == null) return;
+            var dragger = s.Q<UITK.VisualElement>(className: "unity-base-slider__dragger")
+                       ?? s.Q<UITK.VisualElement>(className: "unity-slider__dragger")
+                       ?? s.Q<UITK.VisualElement>(className: "unity-dragger");
+            if (dragger != null) dragger.style.backgroundColor = enabled ? Accent : TextDim;
+        }
+
+        /// <summary>
         /// A real UITK.MinMaxSlider on the same rail as StyleSlider, with the selected span in
         /// AccentDim between two Accent thumbs. No reference mod uses this control at all, so the
         /// look is derived: rail equals the slider's track, span equals the hand-built slider's

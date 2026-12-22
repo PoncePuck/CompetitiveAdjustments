@@ -71,10 +71,6 @@ namespace DashFallMod.Client
         private static MethodInfo _miGetGoalieCurve;
         private static MethodInfo _miSave;
 
-        // PlayerRegistry reflection (avoids coupling to a specific Puck.dll version)
-        private static PropertyInfo _piLocalPlayer;
-        private static PropertyInfo _piPlayerHandedness;
-
         private static CurveLimits _limits;
 
         /// <summary>True once oomtm450PuckMod_CurvedStick is loaded and its live ClientConfig is accessible.</summary>
@@ -168,8 +164,6 @@ namespace DashFallMod.Client
                     JointPositions = ReadFloatArrayConst(_clientConfigType, "JOINT_POSITIONS"),
                 };
 
-                ResolvePlayerRegistry();
-
                 _resolved = true;
                 return true;
             }
@@ -179,19 +173,19 @@ namespace DashFallMod.Client
             }
         }
 
-        private static void ResolvePlayerRegistry()
+        // The local player, straight from the game. This used to be a second layer of
+        // reflection (PlayerRegistry.LocalPlayer and Player.Handedness looked up by name), which
+        // failed silently on a build where either is spelled differently: the preview then
+        // always opened left-handed and the Practice preview never ran. The rest of this mod
+        // already compiles against these two members, so a rename now breaks the build instead.
+        private static Player GetLocalPlayer()
         {
-            foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
+            try
             {
-                var reg = asm.GetType("PlayerRegistry", throwOnError: false);
-                if (reg == null) continue;
-                _piLocalPlayer = reg.GetProperty("LocalPlayer", ANY_STATIC);
-                if (_piLocalPlayer != null)
-                {
-                    _piPlayerHandedness = _piLocalPlayer.PropertyType.GetProperty("Handedness", ANY_INSTANCE);
-                    break;
-                }
+                Player local = PlayerRegistry.LocalPlayer;
+                return local ? local : null;
             }
+            catch { return null; }
         }
 
         private static object GetLiveConfigObject()
@@ -208,13 +202,10 @@ namespace DashFallMod.Client
 
         public static bool IsLocalPlayerRightHanded()
         {
-            if (!EnsureResolved() || _piLocalPlayer == null || _piPlayerHandedness == null) return false;
             try
             {
-                object local = _piLocalPlayer.GetValue(null, null);
-                if (local == null || (local is UnityEngine.Object uo && !uo)) return false;
-                object handedness = _piPlayerHandedness.GetValue(local, null);
-                return handedness != null && string.Equals(handedness.ToString(), "Right", StringComparison.OrdinalIgnoreCase);
+                Player local = GetLocalPlayer();
+                return local != null && local.Handedness == PlayerHandedness.Right;
             }
             catch { return false; }
         }
@@ -247,7 +238,7 @@ namespace DashFallMod.Client
             {
                 object rawObj = CreateConfigObject(raw);
                 eval.RawSkaterF = ReadSkaterFloats(rawObj);
-                eval.RawGoalieF = ReadGoalieFloats(rawObj);
+                eval.RawGoalieF = ReadRequestedGoalieFloats(raw);
 
                 object legalObj = CreateConfigObject(raw);
                 if (_miCheckCurveValues != null)
@@ -298,8 +289,8 @@ namespace DashFallMod.Client
 
                 if (isLocalHost)
                 {
-                    object localPlayer = _piLocalPlayer != null ? _piLocalPlayer.GetValue(null, null) : null;
-                    if (_miSetCurvedStick != null && localPlayer != null && (!(localPlayer is UnityEngine.Object uo) || uo))
+                    Player localPlayer = GetLocalPlayer();
+                    if (_miSetCurvedStick != null && localPlayer != null)
                     {
                         _miSetCurvedStick.Invoke(null, new object[] { localPlayer, live });
                         return "Applied locally (Practice / Host preview).";
@@ -369,6 +360,25 @@ namespace DashFallMod.Client
                 GetFloat(goalieCfg, _piHeelF),
                 GetFloat(goalieCfg, _piMiddleF),
                 GetFloat(goalieCfg, _piToeF),
+            };
+        }
+
+        // The goalie curve as it was asked for. Not read through GetGoalieCurve like the legal
+        // one: that returns a copy Curved Stick has already clamped and depth-limited, so the
+        // dashed "requested" spine was drawn exactly on top of the legal blade and an over-limit
+        // goalie curve never showed. The three values are put where the skater ones go on a
+        // scratch config instead, so the int-to-angle conversion is still Curved Stick's own.
+        private static float[] ReadRequestedGoalieFloats(CurveSnapshot s)
+        {
+            object scratch = Activator.CreateInstance(_clientConfigType);
+            SetInt(scratch, _piHeel, s.GoalieHeelCurve);
+            SetInt(scratch, _piMiddle, s.GoalieMiddleCurve);
+            SetInt(scratch, _piToe, s.GoalieToeCurve);
+            return new float[]
+            {
+                GetFloat(scratch, _piHeelF),
+                GetFloat(scratch, _piMiddleF),
+                GetFloat(scratch, _piToeF),
             };
         }
 

@@ -2,8 +2,12 @@
 //
 // Bridges to the Curved Stick mod via CurvedStickBridge (reflection, no hard dependency) and
 // displays a live BladeSchematicElement with sliders styled through DashFallTheme.
+//
+// There is no window or hotkey of its own for this: the tab is reached through F4 like the
+// others, or by typing /curveui in chat, which opens the F4 panel straight on this tab.
 
 using System;
+using HarmonyLib;
 using UnityEngine;
 using UnityEngine.UIElements;
 using UITK = UnityEngine.UIElements;
@@ -24,6 +28,69 @@ namespace DashFallMod.Client
 
         private BladeSchematicElement _curveSchematic;
         private UITK.Label _curveStatusLabel;
+
+        // Set by the /curveui chat command and served on the next Update, not opened from inside
+        // the chat's own send call: the chat is still focused and closing at that point, and a
+        // panel opened under it would take its cursor snapshot from the chat's state.
+        private static bool _curveTabOpenRequested;
+
+        /// <summary>Asks for the F4 panel to be opened on the CURVE tab. False where there is no
+        /// runner to open it (a dedicated server), so the caller can leave the message alone.</summary>
+        internal static bool RequestOpenCurveTab()
+        {
+            if (_instance == null) return false;
+            _curveTabOpenRequested = true;
+            return true;
+        }
+
+        // Polled from Update next to the F4 handler.
+        private void TickCurveTabRequest()
+        {
+            if (!_curveTabOpenRequested) return;
+            _curveTabOpenRequested = false;
+
+            // Same two owners of the screen that F4 yields to: a rebind that is listening, and
+            // the out-of-date warning.
+            if (_isCapturing || _versionBackdrop != null) return;
+
+            if (IsDashFallPanelOpen)
+            {
+                if (_activeTab != ActiveTab.Curve) SwitchToTab(ActiveTab.Curve);
+                return;
+            }
+
+            if (_ui == null) TryWireButtonIfNeeded();
+            _activeTab = ActiveTab.Curve;
+            OpenDashFallPanel();
+            // The strip only repaints itself on a tab click, and the panel may have been built
+            // on another tab in an earlier session.
+            UpdateTabStyles();
+            ConfigManager.Dbg("/curveui - opening the config panel on the CURVE tab");
+        }
+
+        /// <summary>
+        /// Whether the blade length may be changed from this tab: the server's
+        /// CompAdjust.CurvedStickBladeLengthEnabled, which reaches a client with the feature
+        /// flags. Off by default and off wherever nothing says otherwise (no server, a server
+        /// without this mod, an older one), so the section fails closed.
+        /// </summary>
+        private static bool CurveBladeLengthAllowed()
+        {
+            try
+            {
+                var nm = Unity.Netcode.NetworkManager.Singleton;
+                if (nm != null && nm.IsServer)
+                {
+                    var compAdjust = DashFallMod.ConfigManager.CompAdjustEffective;
+                    return compAdjust != null && compAdjust.CurvedStickBladeLengthEnabled;
+                }
+
+                var features = PoncePuck.Keybinds.ServerBridge.ReceivedFeatures;
+                return PoncePuck.Keybinds.ServerBridge.HasReceivedFeatures
+                    && features != null && features.CurvedStickBladeLengthEnabled;
+            }
+            catch { return false; }
+        }
 
         // Called from OpenDashFallPanel so each session picks up the latest live curve & role.
         private void ResetCurveTabSessionState()
@@ -66,6 +133,13 @@ namespace DashFallMod.Client
 
             var limits = CurvedStickBridge.Limits;
 
+            // While the server keeps the blade length off, the edit copy follows the live value,
+            // so the schematic draws the blade the player actually has and SAVE & APPLY cannot
+            // send a length that was dragged in before the switch arrived.
+            bool bladeLengthAllowed = CurveBladeLengthAllowed();
+            if (!bladeLengthAllowed)
+                _curveEdit.BladeLength = CurvedStickBridge.ReadCurrent().BladeLength;
+
             // Top action bar (matches the SERVER tab's SAVE & APPLY / two-click RESET layout).
             var actionRow = new UITK.VisualElement();
             actionRow.style.flexDirection = UITK.FlexDirection.Row;
@@ -74,8 +148,10 @@ namespace DashFallMod.Client
             var applyBtn = MakeServerEditorButton("Save & apply", OnCurveSaveApply, DashFallTheme.ButtonVariant.Primary);
             actionRow.Add(applyBtn);
 
+            // Not "Reset to defaults": the footer under this tab has a button with exactly that
+            // label, and that one wipes every keybind.
             var resetBtn = MakeServerEditorButton(
-                _curveResetArmed ? "Confirm reset" : "Reset to defaults",
+                _curveResetArmed ? "Confirm reset" : "Reset curve",
                 OnCurveResetDefaults,
                 DashFallTheme.ButtonVariant.Secondary,
                 addFlash: false);
@@ -86,7 +162,8 @@ namespace DashFallMod.Client
 
             // Live schematic card (not filtered out by SEARCH so the player sees the blade while searching a slider).
             var schematicCard = DashFallTheme.AddSection(_actionsSection, "Blade schematic",
-                "Live top-down preview and face loft. Drag sliders below, then press SAVE & APPLY.");
+                "Live top-down preview and face loft. Drag the sliders below, then press SAVE & APPLY. "
+                + "Typing /curveui in chat opens this tab.");
 
             // Role & handedness switcher strip inside the schematic card.
             var modeRow = new UITK.VisualElement();
@@ -124,7 +201,12 @@ namespace DashFallMod.Client
             _curveSchematic = new BladeSchematicElement();
             schematicCard.Add(_curveSchematic);
 
+            // Two lines of room, always. The over-limit message is about twice as long as the
+            // normal one and wraps at the panel's narrow end, and it appears while a slider is
+            // being dragged: without the reserve every row below, the one under the cursor
+            // included, dropped a line the moment the curve crossed the limit.
             _curveStatusLabel = DashFallTheme.MakeNote("", DashFallTheme.TextMuted);
+            _curveStatusLabel.style.minHeight = 32;
             schematicCard.Add(_curveStatusLabel);
 
             // Slider sections
@@ -149,11 +231,24 @@ namespace DashFallMod.Client
                     limits.TipMin, limits.TipMax,
                     () => _curveEdit.TipCurve, v => _curveEdit.TipCurve = v));
 
+                // Off unless the server says otherwise (CompAdjust.CurvedStickBladeLengthEnabled).
+                // The whole card is greyed, header included, so it reads as a section that is
+                // switched off rather than as one broken row. The reason names the server only
+                // when there is one to name.
                 var lengthSec = AddCfgSection(_actionsSection, "Blade dimensions");
+                string lengthOffReason = null;
+                if (!bladeLengthAllowed)
+                {
+                    var nm = Unity.Netcode.NetworkManager.Singleton;
+                    bool onModdedServer = (nm != null && nm.IsServer) || PoncePuck.Keybinds.ServerBridge.HasReceivedFeatures;
+                    lengthOffReason = onModdedServer ? "DISABLED BY SERVER" : "ONLY ON A SERVER THAT ALLOWS IT";
+                    if (lengthSec.childCount > 0) lengthSec[0].style.opacity = 0.7f;
+                }
                 lengthSec.Add(MakeCurveSliderRow("BLADE LENGTH (%)", "Stretches the skater blade along its length without changing thickness",
                     limits.BladeLengthMin, limits.BladeLengthMax,
                     () => _curveEdit.BladeLength, v => _curveEdit.BladeLength = v,
-                    suffix: "%"));
+                    suffix: "%",
+                    disabledReason: lengthOffReason));
             }
             else
             {
@@ -197,11 +292,25 @@ namespace DashFallMod.Client
             int max,
             Func<int> getter,
             Action<int> setter,
-            string suffix = "")
+            string suffix = "",
+            string disabledReason = null)
         {
-            var row = DashFallTheme.MakeRow();
+            // Same treatment as a bind the server has switched off: no hover, the sunk fill, and
+            // the reason where the description would be.
+            bool enabled = string.IsNullOrEmpty(disabledReason);
+            var row = DashFallTheme.MakeRow(enabled);
             MarkSearchable(row, title);
-            row.Add(DashFallTheme.MakeRowText(title, description));
+            DashFallTheme.SetRowEnabledLook(row, enabled);
+
+            var text = DashFallTheme.MakeRowText(title, enabled ? description : null);
+            if (!enabled)
+            {
+                var why = DashFallTheme.MakeRowDescription(disabledReason);
+                why.style.color = DashFallTheme.DangerFaded;
+                why.style.unityFontStyleAndWeight = FontStyle.Bold;
+                text.Add(why);
+            }
+            row.Add(text);
 
             var controls = new UITK.VisualElement();
             controls.style.flexDirection = UITK.FlexDirection.Row;
@@ -215,14 +324,24 @@ namespace DashFallMod.Client
             slider.style.flexGrow = 1;
             slider.style.flexBasis = 0;
             DashFallTheme.StyleSlider(slider);
+            DashFallTheme.SetSliderEnabledLook(slider, enabled);
 
             var field = new UITK.TextField { value = initial + suffix };
-            DashFallTheme.StyleValueField(field, 62f, true);
+            DashFallTheme.StyleValueField(field, 62f, enabled);
 
-            var zeroBtn = new UITK.Button { text = "0" };
+            // Says RESET, not "0". A bare "0" in a box directly beside a value field that also
+            // reads "0" looked like a second value rather than a button. Field height, so the
+            // two sit on one line.
+            var zeroBtn = new UITK.Button { text = "RESET" };
             DashFallTheme.StyleStepButton(zeroBtn);
+            zeroBtn.style.width = 56;
+            zeroBtn.style.height = 28;
+            zeroBtn.style.fontSize = 10;
+            zeroBtn.style.letterSpacing = 1;
+            zeroBtn.style.marginLeft = 2;
             zeroBtn.style.marginRight = 0;
-            DashFallTheme.AddButtonFlash(zeroBtn);
+            if (enabled) DashFallTheme.AddButtonFlash(zeroBtn);
+            else zeroBtn.style.color = DashFallTheme.TextDim;
 
             bool syncing = false;
 
@@ -267,6 +386,8 @@ namespace DashFallMod.Client
             controls.Add(slider);
             controls.Add(field);
             controls.Add(zeroBtn);
+            // Takes the slider, the field and the button out of picking and focus in one go.
+            controls.SetEnabled(enabled);
             row.Add(controls);
 
             return row;
@@ -299,7 +420,7 @@ namespace DashFallMod.Client
                 else if (eval.SkaterScaled)
                 {
                     _curveStatusLabel.text =
-                        $"Exceeds NHL 3/4\" limit — will scale to {eval.Legal.HeelCurve} {eval.Legal.MiddleCurve} {eval.Legal.ToeCurve} {eval.Legal.TipCurve} on apply (dashed = requested).";
+                        $"Over the NHL 3/4\" limit. Will be scaled to {eval.Legal.HeelCurve} {eval.Legal.MiddleCurve} {eval.Legal.ToeCurve} {eval.Legal.TipCurve} on apply (dashed line = requested).";
                     _curveStatusLabel.style.color = DashFallTheme.DangerFaded;
                 }
                 else
@@ -330,7 +451,7 @@ namespace DashFallMod.Client
                 else if (eval.GoalieScaled)
                 {
                     _curveStatusLabel.text =
-                        $"Exceeds goalie 1.5 cm limit — will scale to {eval.Legal.GoalieHeelCurve} {eval.Legal.GoalieMiddleCurve} {eval.Legal.GoalieToeCurve} on apply (dashed = requested).";
+                        $"Over the goalie 1.5 cm limit. Will be scaled to {eval.Legal.GoalieHeelCurve} {eval.Legal.GoalieMiddleCurve} {eval.Legal.GoalieToeCurve} on apply (dashed line = requested).";
                     _curveStatusLabel.style.color = DashFallTheme.DangerFaded;
                 }
                 else
@@ -346,6 +467,10 @@ namespace DashFallMod.Client
         private void OnCurveSaveApply()
         {
             _curveResetArmed = false;
+            // Checked again here and not only at build: the tab is not rebuilt between a drag
+            // and this click, and the server's switch can arrive in between.
+            if (!CurveBladeLengthAllowed())
+                _curveEdit.BladeLength = CurvedStickBridge.ReadCurrent().BladeLength;
             _curveStatusText = CurvedStickBridge.Apply(_curveEdit, out var applied);
             _curveEdit = applied;
             _curveDirty = false;
@@ -358,8 +483,10 @@ namespace DashFallMod.Client
             {
                 _curveResetArmed = true;
                 _curveStatusText = _curveEditingGoalie
-                    ? "Press CONFIRM RESET again to zero the goalie curve."
-                    : "Press CONFIRM RESET again to zero the skater curve and blade length.";
+                    ? "Press CONFIRM RESET to zero the goalie curve."
+                    : (CurveBladeLengthAllowed()
+                        ? "Press CONFIRM RESET to zero the skater curve and blade length."
+                        : "Press CONFIRM RESET to zero the skater curve.");
                 RefreshActionsUI();
                 return;
             }
@@ -372,7 +499,9 @@ namespace DashFallMod.Client
                 _curveEdit.MiddleCurve = 0;
                 _curveEdit.ToeCurve = 0;
                 _curveEdit.TipCurve = 0;
-                _curveEdit.BladeLength = limits.BladeLengthMin;
+                // A section the player cannot touch is not reset behind their back either.
+                if (CurveBladeLengthAllowed())
+                    _curveEdit.BladeLength = limits.BladeLengthMin;
             }
             else
             {
@@ -382,8 +511,40 @@ namespace DashFallMod.Client
             }
 
             _curveDirty = true;
-            _curveStatusText = "Reset to defaults. Press SAVE & APPLY to apply.";
+            _curveStatusText = "Curve reset. Press SAVE & APPLY to apply.";
             RefreshActionsUI();
+        }
+    }
+
+    /// <summary>
+    /// /curveui in chat opens the F4 panel on the CURVE tab.
+    ///
+    /// Client_SendChatMessage is the local half of sending, before anything goes to the server,
+    /// which is where Curved Stick reads its own commands too. Curved Stick takes every message
+    /// starting with "/curve" as its /curve command, so left to it "/curveui" is read as
+    /// "/curve ui", changes nothing, and is then sent to the server as an ordinary chat line.
+    /// Returning false here is what keeps the command out of chat, the same way Curved Stick
+    /// swallows the commands it does act on. Run first so the answer does not depend on the
+    /// order the two mods were loaded in; if Curved Stick's handler still runs afterwards it
+    /// finds no number in "ui" and does nothing.
+    /// </summary>
+    [HarmonyPatch(typeof(ChatManager), "Client_SendChatMessage")]
+    public static class CurveUiChatCommandPatch
+    {
+        [HarmonyPrefix]
+        [HarmonyPriority(Priority.First)]
+        public static bool Prefix(string content)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(content)) return true;
+                string command = content.Trim().ToLowerInvariant();
+                if (command != "/curveui" && !command.StartsWith("/curveui ")) return true;
+
+                // No runner means no UI to open (a dedicated server): let the message through.
+                return !DashFallClientRunner.RequestOpenCurveTab();
+            }
+            catch { return true; }
         }
     }
 }
