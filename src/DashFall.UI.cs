@@ -40,9 +40,10 @@ namespace DashFallMod.Client
         // Tab system
         private UITK.Button _skaterTabBtn;
         private UITK.Button _goalieTabBtn;
+        private UITK.Button _curveTabBtn;
         private UITK.Button _serverTabBtn;
         private UITK.Button _settingsTabBtn;
-        private enum ActiveTab { Skater, Goalie, Server, Settings }
+        private enum ActiveTab { Skater, Goalie, Curve, Server, Settings }
         private ActiveTab _activeTab = ActiveTab.Skater;
 
         // Admin config editor (SERVER tab) state
@@ -193,20 +194,21 @@ namespace DashFallMod.Client
             var tabStrip = DashFallTheme.MakeTabStrip();
             _skaterTabBtn = DashFallTheme.MakeTab("SKATER", _activeTab == ActiveTab.Skater, () => SwitchToTab(ActiveTab.Skater));
             _goalieTabBtn = DashFallTheme.MakeTab("GOALIE", _activeTab == ActiveTab.Goalie, () => SwitchToTab(ActiveTab.Goalie));
+            _curveTabBtn  = DashFallTheme.MakeTab("CURVE",  _activeTab == ActiveTab.Curve,  () => SwitchToTab(ActiveTab.Curve));
             _serverTabBtn = DashFallTheme.MakeTab("SERVER", _activeTab == ActiveTab.Server, () => SwitchToTab(ActiveTab.Server));
             _settingsTabBtn = DashFallTheme.MakeTab("SETTINGS", _activeTab == ActiveTab.Settings, () => SwitchToTab(ActiveTab.Settings));
 
             DashFallTheme.AddTabHover(_skaterTabBtn, () => _activeTab == ActiveTab.Skater);
             DashFallTheme.AddTabHover(_goalieTabBtn, () => _activeTab == ActiveTab.Goalie);
+            DashFallTheme.AddTabHover(_curveTabBtn,  () => _activeTab == ActiveTab.Curve);
             DashFallTheme.AddTabHover(_serverTabBtn, () => _activeTab == ActiveTab.Server);
             DashFallTheme.AddTabHover(_settingsTabBtn, () => _activeTab == ActiveTab.Settings);
 
-            // Every tab carries a right margin for spacing; the last one must not, or SETTINGS
-            // sits short of the right edge while SKATER hugs the left.
             _settingsTabBtn.style.marginRight = 0;
 
             tabStrip.Add(_skaterTabBtn);
             tabStrip.Add(_goalieTabBtn);
+            tabStrip.Add(_curveTabBtn);
             tabStrip.Add(_serverTabBtn);
             tabStrip.Add(_settingsTabBtn);
             _dfPanel.Add(tabStrip);
@@ -285,6 +287,7 @@ namespace DashFallMod.Client
         {
             _serverResetArmed = false; // leaving the tab cancels a pending reset confirm
             _footerResetArmed = false; // and so does the footer's, since the footer is rebuilt too
+            _curveResetArmed = false;
             DashFallTheme.CloseAllPickers(); // the rows a list was anchored to are about to be torn down
             _activeTab = tab;
             UpdateTabStyles();
@@ -295,6 +298,7 @@ namespace DashFallMod.Client
         {
             DashFallTheme.SetTabVisual(_skaterTabBtn, _activeTab == ActiveTab.Skater);
             DashFallTheme.SetTabVisual(_goalieTabBtn, _activeTab == ActiveTab.Goalie);
+            DashFallTheme.SetTabVisual(_curveTabBtn, _activeTab == ActiveTab.Curve);
             DashFallTheme.SetTabVisual(_serverTabBtn, _activeTab == ActiveTab.Server);
             DashFallTheme.SetTabVisual(_settingsTabBtn, _activeTab == ActiveTab.Settings);
         }
@@ -421,6 +425,10 @@ namespace DashFallMod.Client
                 sec.Add(MakeBindRow("SLIDE DI BACKWARD", () => _goalie.slideinfluencebackwardkey, v => _goalie.slideinfluencebackwardkey = v,
                     () => _goalie.slideinfluencebackwardkeytype, v => _goalie.slideinfluencebackwardkeytype = v, BindRowType.Holdable,
                     !hasFeatures || features.GoalieSlideInfluenceEnabled));
+            }
+            else if (_activeTab == ActiveTab.Curve)
+            {
+                BuildCurveUI();
             }
             else if (_activeTab == ActiveTab.Server)
             {
@@ -1639,6 +1647,7 @@ namespace DashFallMod.Client
             // just above, so leaving either armed would present a confirm button with nothing left
             // on screen saying what it is about to confirm.
             _serverResetArmed = false;
+            ResetCurveTabSessionState();
             _footerResetArmed = false;
 
             // Refresh chips to show current bindings
