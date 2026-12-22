@@ -759,10 +759,10 @@ namespace CompetitiveAdjustments {
         public float StickFlexMomentumFullSwing = 3f;
         public float StickFlexMomentumFullTime = 0.25f;
         public float StickFlexMomentumMemory = 0.25f;
-        public float StickFlexSlamBonus = 0.2f;
+        public float StickFlexSlamBonus = 0.25f;
         public float StickFlexSlamMinHeight = 0.15f;
         public float StickFlexSlamMinSpeed = 1f;
-        public float StickFlexSlamFullSpeed = 5f;
+        public float StickFlexSlamFullSpeed = 6.5f;
         public float StickFlexSlamWindow = 0.3f;
         public bool StickFlexAffectGoalies = false;
         public bool StickFlexVisual = true;
@@ -815,7 +815,7 @@ namespace CompetitiveAdjustments {
         // Single source of truth for the config schema version.  Bump this
         // whenever fields are added or removed so existing files are migrated
         // (merged onto the current defaults) on the next load.
-        public const int CURRENT_VERSION = 54;
+        public const int CURRENT_VERSION = 55;
         public int ConfigVersion = CURRENT_VERSION;
         // Top-level section enables.  Each gates a whole feature category so
         // a user who only wants one category can disable the others without
@@ -1415,21 +1415,38 @@ namespace CompetitiveAdjustments {
 
             // 54: swings were reading about half and a slam filled too easily, so both
             // scales moved, and a swing now has to last (StickFlexMomentumFullTime, a new
-            // field). Only values still at the defaults of 50 to 53 are moved: a number
-            // somebody tuned on this scale still means what they tuned it to.
-            if (storedVersion >= 50 && storedVersion <= 53)
+            // field). 55: an 80% slam gives what a full one gave (the bonus, 0.2 to 0.25)
+            // and a full one takes a harder slam to come near (5 to 6.5 m/s). Only values still at
+            // the defaults of the version the file was written by are moved: a number
+            // somebody tuned still means what they tuned it to.
+            if (storedVersion >= 50 && storedVersion <= 54)
             {
-                bool moved = false;
-                if (c.StickFlexMomentumFullSwing == 5f) { c.StickFlexMomentumFullSwing = d.StickFlexMomentumFullSwing; moved = true; }
-                if (c.StickFlexSlamFullSpeed == 4f) { c.StickFlexSlamFullSpeed = d.StickFlexSlamFullSpeed; moved = true; }
-                if (moved)
-                    Log($"Config v{storedVersion} -> v{ServerConfig.CURRENT_VERSION}: the default stick flex scales changed, so " +
-                        $"StickFlexMomentumFullSwing and StickFlexSlamFullSpeed were moved from the old defaults (5 and 4) to " +
-                        $"{d.StickFlexMomentumFullSwing} and {d.StickFlexSlamFullSpeed} where they still had them.");
+                var moved = new System.Collections.Generic.List<string>();
+                if (storedVersion <= 53 && c.StickFlexMomentumFullSwing == 5f)
+                {
+                    c.StickFlexMomentumFullSwing = d.StickFlexMomentumFullSwing;
+                    moved.Add($"StickFlexMomentumFullSwing 5 -> {d.StickFlexMomentumFullSwing}");
+                }
+                float oldSlamFull = storedVersion <= 53 ? 4f : 5f;
+                if (c.StickFlexSlamFullSpeed == oldSlamFull)
+                {
+                    c.StickFlexSlamFullSpeed = d.StickFlexSlamFullSpeed;
+                    moved.Add($"StickFlexSlamFullSpeed {oldSlamFull} -> {d.StickFlexSlamFullSpeed}");
+                }
+                if (c.StickFlexSlamBonus == 0.2f)
+                {
+                    c.StickFlexSlamBonus = d.StickFlexSlamBonus;
+                    moved.Add($"StickFlexSlamBonus 0.2 -> {d.StickFlexSlamBonus}");
+                }
+                if (moved.Count > 0)
+                    Log($"Config v{storedVersion} -> v{ServerConfig.CURRENT_VERSION}: the default stick flex numbers changed, " +
+                        $"so those still at the old defaults were moved: {string.Join(", ", moved)}.");
                 return;
             }
 
             if (storedVersion != 49) return;
+
+            if (c.StickFlexSlamBonus == 0.2f) c.StickFlexSlamBonus = d.StickFlexSlamBonus;
 
             c.StickFlexMomentumMinSwing = d.StickFlexMomentumMinSwing;
             c.StickFlexMomentumFullSwing = d.StickFlexMomentumFullSwing;
@@ -1439,7 +1456,8 @@ namespace CompetitiveAdjustments {
 
             Log($"Config v{storedVersion} -> v{ServerConfig.CURRENT_VERSION}: the stick flex swing and slam thresholds " +
                 "changed meaning (\"Full\" is now 90%, and 100% is never reached), so they were reset to the new defaults. " +
-                "The bonuses, StickFlexMomentumMemory, StickFlexSlamWindow and the switches were kept.");
+                "StickFlexMomentumMemory, StickFlexSlamWindow and the switches were kept, and so were the bonuses, " +
+                "but for a StickFlexSlamBonus still at its old default of 0.2, which is now " + d.StickFlexSlamBonus + ".");
         }
 
         private static void MigrateGoalieGloveBlocker(ServerConfig cfg, int storedVersion, string clean) {
