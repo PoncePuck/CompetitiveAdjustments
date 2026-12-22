@@ -199,6 +199,19 @@ namespace CompetitivePuckTweaks.src
             }
         }
 
+        /// <summary>
+        /// True when this server's config has the system on and the bow drawn, which is
+        /// when it sends CPT_stick_flex. See SharedConstants.STICK_FLEX_VISUAL_BUILD.
+        /// </summary>
+        public static bool VisualServerActive
+        {
+            get
+            {
+                var cfg = CompetitiveAdjustments.ConfigManager.CompTweaksEffective;
+                return cfg != null && cfg.EnableStickFlex && cfg.StickFlexVisual;
+            }
+        }
+
         /// <summary>Whether this stick takes part: it has a player, and goalies only when asked.</summary>
         private static bool Applies(Stick stick, CompetitiveAdjustments.CompTweaksConfig cfg)
         {

@@ -262,6 +262,8 @@ namespace CompetitiveAdjustments
                     required = Math.Max(required, SharedConstants.GOALIE_PAD_OFFSET_BUILD);
                 if (DashFallMod.GoalieGloveBlocker.ServerActive)
                     required = Math.Max(required, SharedConstants.GOALIE_GLOVE_BLOCKER_BUILD);
+                if (CompetitivePuckTweaks.src.StickMomentumFlex.VisualServerActive)
+                    required = Math.Max(required, SharedConstants.STICK_FLEX_VISUAL_BUILD);
                 return required;
             }
         }
