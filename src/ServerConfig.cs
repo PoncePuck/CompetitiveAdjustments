@@ -741,7 +741,13 @@ namespace CompetitiveAdjustments {
         // sticks unless StickFlexAffectGoalies is on.
         // StickFlexAffectGoalies includes goalie sticks. DebugStickFlex tells each
         // shooter in chat what their shot measured (and logs it), for tuning.
-        // Nothing is drawn. Server only. See StickMomentumFlex.cs.
+        // StickFlexVisual shows it: the shaft bows while a stick is loaded (after a slam,
+        // or while it sweeps a puck along at shot speed) and springs back when the shot
+        // is gone. The blade keeps its shape. StickFlexVisualBend is how far the middle
+        // of the shaft stands off straight at a full load, in metres (0.25 at most); a
+        // full load is never reached, so what is seen is some share of it. Players need
+        // the mod to see it; nothing else here needs anything from them.
+        // See StickMomentumFlex.cs and StickFlexVisual.cs.
         public bool EnableStickFlex = false;
         public float StickFlexMinShotSpeed = 10f;
         public float StickFlexShotSpeedMultiplier = 1f;
@@ -755,6 +761,8 @@ namespace CompetitiveAdjustments {
         public float StickFlexSlamFullSpeed = 4f;
         public float StickFlexSlamWindow = 0.3f;
         public bool StickFlexAffectGoalies = false;
+        public bool StickFlexVisual = true;
+        public float StickFlexVisualBend = 0.1f;
         public bool DebugStickFlex = false;
         public float SoftCollisionForce = 20f;
         public float BladeTargetFocusPointOffsetY = 0f;
@@ -803,7 +811,7 @@ namespace CompetitiveAdjustments {
         // Single source of truth for the config schema version.  Bump this
         // whenever fields are added or removed so existing files are migrated
         // (merged onto the current defaults) on the next load.
-        public const int CURRENT_VERSION = 52;
+        public const int CURRENT_VERSION = 53;
         public int ConfigVersion = CURRENT_VERSION;
         // Top-level section enables.  Each gates a whole feature category so
         // a user who only wants one category can disable the others without
@@ -1581,7 +1589,9 @@ namespace CompetitiveAdjustments {
                 // MigrateStickFlexScales. v51: only shots count.
                 || !clean.Contains("\"StickFlexMinShotSpeed\"")
                 // v52: a speed multiplier for shots only.
-                || !clean.Contains("\"StickFlexShotSpeedMultiplier\"");
+                || !clean.Contains("\"StickFlexShotSpeedMultiplier\"")
+                // v53: the flex is drawn.
+                || !clean.Contains("\"StickFlexVisual\"");
         }
 
         // Read the integer ConfigVersion, or -1 if absent/unparseable.  Parsing

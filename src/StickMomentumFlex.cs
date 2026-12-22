@@ -51,11 +51,21 @@
 // player let go, so a puck that has been on the stick for CARRY_SECONDS or more has to
 // stay clear of it for CONFIRM_TICKS physics ticks first.
 //
-// Nothing is drawn: the stick does not bend. DebugStickFlex tells each shooter in chat
-// what each shot measured, which is how the numbers are meant to be tuned.
+// DebugStickFlex tells each shooter in chat what each shot measured, which is how the
+// numbers are meant to be tuned.
 //
-// Server only: stick and puck physics are simulated on the server and replicated, so there
-// is nothing for a client to do and nothing to sync.
+// What players see (StickFlexVisual). The shaft bows while the stick is loaded and springs
+// back when the shot is gone; the blade keeps its shape. The physics above knows nothing
+// of it. Each tick the server works out how loaded each stick looks, as a bow in
+// millimetres and the side it bulges to, and sends that to the clients when it changes.
+// A stick looks loaded after a slam, for as long as the slam lasts; while it sweeps a puck
+// along at something like shot speed, by its momentum; and for a moment after a boosted
+// shot, so a puck struck in one tick still shows. The middle of the shaft bulges the way
+// the blade is going, and toward the ice for a slam: the blade is held back by the puck
+// or the ice and the hands push through. Drawing it is StickFlexVisual.cs.
+//
+// The rest is server only: stick and puck physics are simulated on the server and
+// replicated, so there is nothing else for a client to do.
 
 using System;
 using System.Collections.Generic;
@@ -105,6 +115,33 @@ namespace CompetitivePuckTweaks.src
         private const float MIN_RELEASE_SPEED = 1f;
         private const float MIN_KICK = 0.05f;
 
+        // ── what players see ────────────────────────────────────────────────
+
+        internal const string VisualMessageName = "CPT_stick_flex";
+
+        // Stick id, bow in millimetres, and the side it bulges to as three signed bytes.
+        internal const int VisualWireSizeBytes = sizeof(ulong) + 1 + 3;
+
+        // A stick's bow is sent again when it has changed by this much, or turned by more
+        // than VISUAL_SEND_TURN (as a dot product), but not more often than the interval;
+        // a bow that starts or ends is not held back. A held bow is repeated at the
+        // heartbeat, because a client lets one it hears nothing more about go.
+        private const int VISUAL_SEND_STEP_MM = 2;
+        private const float VISUAL_SEND_TURN = 0.966f;
+        private const float VISUAL_SEND_INTERVAL = 0.03f;
+        internal const float VISUAL_HEARTBEAT = 0.25f;
+
+        // A puck touched this recently is still on the stick, for the bow of a carry.
+        private const float PUCK_ON_STICK_SECONDS = 0.05f;
+
+        // A carry bows the shaft once the blade moves at this share of
+        // StickFlexMinShotSpeed, and fully at the second share: handling does not.
+        private const float CARRY_SPEED_FROM = 0.4f;
+        private const float CARRY_SPEED_FULL = 0.8f;
+
+        // How long the bow of a boosted shot is held after the puck has gone.
+        private const float PULSE_SECONDS = 0.06f;
+
         private const float MIN_MEMORY = 0.02f;
         private const float MIN_WINDOW = 0.01f;
 
@@ -136,6 +173,15 @@ namespace CompetitivePuckTweaks.src
             public float SlamStrength;
             public float SlamSpeed;
             public float SlamAt = float.NegativeInfinity;
+
+            // What players see.
+            public float PuckTouchedAt = float.NegativeInfinity;
+            public float PulseLevel;
+            public float PulseUntil = float.NegativeInfinity;
+            public Vector3 PulseSide;
+            public int SentBendMm;
+            public Vector3 SentSide;
+            public float SentAt = float.NegativeInfinity;
         }
 
         private static readonly Dictionary<EntityId, State> _states = new Dictionary<EntityId, State>();
@@ -213,6 +259,7 @@ namespace CompetitivePuckTweaks.src
 
             TrackSwing(state, cfg, body.Rigidbody.transform, blade, positioner.BladeTargetPosition, dt, now);
             TrackSlam(state, cfg, blade, dt, now);
+            TrackVisual(stick, state, cfg, body.Rigidbody.transform, now);
         }
 
         private static void TrackSwing(State state, CompetitiveAdjustments.CompTweaksConfig cfg, Transform bodyTransform,
@@ -481,6 +528,12 @@ namespace CompetitivePuckTweaks.src
 
             if (kicked)
             {
+                // Shown for a moment after the puck has gone: a struck puck is on the
+                // blade for a tick or two, far too short for the bow to be seen otherwise.
+                state.PulseLevel = LoadShare(cfg, momentum, slam);
+                state.PulseUntil = now + PULSE_SECONDS;
+                state.PulseSide = BowSide(stick, cfg, direction, momentum, slam);
+
                 // Spent.
                 state.BladeTravel = Vector3.zero;
                 state.AimTravel = Vector3.zero;
@@ -515,6 +568,170 @@ namespace CompetitivePuckTweaks.src
                 if (speed > peak) peak = speed;
             }
             return peak;
+        }
+
+        // ── what players see ────────────────────────────────────────────────
+
+        /// <summary>A puck is on this stick this tick (from the puck's own contact list).</summary>
+        internal static void NotePuckOnStick(Stick stick)
+        {
+            State state = Find(stick);
+            if (state != null) state.PuckTouchedAt = Time.fixedTime;
+        }
+
+        /// <summary>
+        /// How loaded a stick is, as a share of the most its two bonuses can give together:
+        /// the same weighing the extra speed uses, so the bow shows what the shot will get.
+        /// </summary>
+        private static float LoadShare(CompetitiveAdjustments.CompTweaksConfig cfg, float momentum, float slam)
+        {
+            float momentumBonus = Mathf.Max(0f, cfg.StickFlexMomentumBonus);
+            float slamBonus = Mathf.Max(0f, cfg.StickFlexSlamBonus);
+            float total = momentumBonus + slamBonus;
+            // Both bonuses at zero (the multiplier alone is in use): still show the load.
+            if (!(total > 0f)) return Mathf.Clamp01(Mathf.Max(momentum, slam));
+            return Mathf.Clamp01((momentumBonus * momentum + slamBonus * slam) / total);
+        }
+
+        /// <summary>
+        /// The side the middle of the shaft bulges to, in the stick's own space: the way
+        /// the blade is going, by how much of the load is momentum, and toward the ice, by
+        /// how much of it is slam, with whatever lies along the shaft taken out. Zero when
+        /// nothing is left.
+        /// </summary>
+        private static Vector3 BowSide(Stick stick, CompetitiveAdjustments.CompTweaksConfig cfg,
+                                       Vector3 swingDirection, float momentum, float slam)
+        {
+            // Weighed like LoadShare, bonuses at zero included.
+            float momentumBonus = Mathf.Max(0f, cfg.StickFlexMomentumBonus);
+            float slamBonus = Mathf.Max(0f, cfg.StickFlexSlamBonus);
+            if (!(momentumBonus + slamBonus > 0f)) { momentumBonus = 1f; slamBonus = 1f; }
+
+            Vector3 side = swingDirection * (momentumBonus * momentum) + Vector3.down * (slamBonus * slam);
+
+            Vector3 shaft = stick.BladeHandlePosition - stick.ShaftHandlePosition;
+            float length = shaft.magnitude;
+            if (!(length > 0.01f)) return Vector3.zero;
+            shaft /= length;
+
+            side -= shaft * Vector3.Dot(side, shaft);
+            float magnitude = side.magnitude;
+            if (!(magnitude > 0.0001f)) return Vector3.zero;
+
+            return stick.transform.InverseTransformDirection(side / magnitude).normalized;
+        }
+
+        /// <summary>
+        /// Works out how loaded the stick looks this tick and tells the clients when that
+        /// has changed.
+        /// </summary>
+        private static void TrackVisual(Stick stick, State state, CompetitiveAdjustments.CompTweaksConfig cfg,
+                                        Transform bodyTransform, float now)
+        {
+            float level = 0f;
+            Vector3 side = Vector3.zero;
+
+            if (cfg.StickFlexVisual)
+            {
+                float slam = SlamNow(state, cfg, now);
+
+                // A carry: the puck is on the blade and the blade is moving like a shot.
+                float momentum = 0f;
+                Vector3 swingDirection = Vector3.zero;
+                Vector3 swingVelocity = state.SwingVelocity[state.SwingHead];
+                float swingSpeed = swingVelocity.magnitude;
+                if (swingSpeed > 0.5f)
+                {
+                    Vector3 directionInFrame = swingVelocity / swingSpeed;
+                    swingDirection = bodyTransform.rotation * directionInFrame;
+
+                    if (now - state.PuckTouchedAt <= PUCK_ON_STICK_SECONDS)
+                    {
+                        float minShotSpeed = cfg.StickFlexMinShotSpeed;
+                        if (!(minShotSpeed >= MIN_RELEASE_SPEED)) minShotSpeed = MIN_RELEASE_SPEED;
+                        float like = Mathf.InverseLerp(CARRY_SPEED_FROM * minShotSpeed, CARRY_SPEED_FULL * minShotSpeed, swingSpeed);
+
+                        float swing = Credited(state.BladeTravel, state.AimTravel, directionInFrame);
+                        momentum = like * Curve(swing, cfg.StickFlexMomentumMinSwing, cfg.StickFlexMomentumFullSwing);
+                    }
+                }
+
+                level = LoadShare(cfg, momentum, slam);
+                side = BowSide(stick, cfg, swingDirection, momentum, slam);
+
+                if (now < state.PulseUntil && state.PulseLevel > level)
+                {
+                    level = state.PulseLevel;
+                    if (state.PulseSide != Vector3.zero) side = state.PulseSide;
+                }
+            }
+
+            float maxBend = cfg.StickFlexVisualBend;
+            if (!(maxBend > 0f)) maxBend = 0f;
+            int bendMm = Mathf.Clamp(Mathf.RoundToInt(level * maxBend * 1000f), 0, 255);
+
+            // A bow with no side to bulge to (a swing dead along the shaft) keeps the last
+            // one, and has none to show if there never was one.
+            if (side == Vector3.zero) side = state.SentSide;
+            if (side == Vector3.zero) bendMm = 0;
+
+            if (bendMm == 0 && state.SentBendMm == 0) return;
+
+            float since = now - state.SentAt;
+            bool edge = (bendMm == 0) != (state.SentBendMm == 0);
+            if (!edge)
+            {
+                if (since < VISUAL_SEND_INTERVAL) return;
+                bool moved = Mathf.Abs(bendMm - state.SentBendMm) >= VISUAL_SEND_STEP_MM
+                          || Vector3.Dot(side, state.SentSide) < VISUAL_SEND_TURN;
+                if (!moved && since < VISUAL_HEARTBEAT) return;
+            }
+
+            // Stamped before the send, so a send that keeps failing is not retried every tick.
+            state.SentBendMm = bendMm;
+            state.SentSide = side;
+            state.SentAt = now;
+            SendVisual(stick, bendMm, side);
+        }
+
+        private static bool _warnedVisualSend;
+
+        private static void SendVisual(Stick stick, int bendMm, Vector3 side)
+        {
+            try
+            {
+                // A host draws its own sticks; a dedicated server draws nothing.
+                if (!DashFallMod.ArenaProxyVisual.IsHeadless())
+                    StickFlexVisual.Apply(stick, bendMm * 0.001f, side);
+
+                var nm = NetworkManager.Singleton;
+                if (nm == null || !nm.IsServer || !stick.IsSpawned) return;
+                // SendNamedMessageToAll skips a host's own client and complains when that
+                // leaves nobody, see Stances.NotifyClients.
+                int remoteClients = nm.IsHost ? nm.ConnectedClientsIds.Count - 1 : nm.ConnectedClientsIds.Count;
+                if (remoteClients <= 0) return;
+                CustomMessagingManager cmm = nm.CustomMessagingManager;
+                if (cmm == null) return;
+
+                using (var writer = new FastBufferWriter(VisualWireSizeBytes, Unity.Collections.Allocator.Temp))
+                {
+                    writer.WriteValueSafe(stick.NetworkObjectId);
+                    writer.WriteValueSafe((byte)bendMm);
+                    writer.WriteValueSafe((sbyte)Mathf.RoundToInt(Mathf.Clamp(side.x, -1f, 1f) * 127f));
+                    writer.WriteValueSafe((sbyte)Mathf.RoundToInt(Mathf.Clamp(side.y, -1f, 1f) * 127f));
+                    writer.WriteValueSafe((sbyte)Mathf.RoundToInt(Mathf.Clamp(side.z, -1f, 1f) * 127f));
+                    // Reliable and in order: there are a handful of these per shot, and a
+                    // lost "straight again" would leave a stick bowed until the client
+                    // gave up on it.
+                    cmm.SendNamedMessageToAll(VisualMessageName, writer, NetworkDelivery.ReliableSequenced);
+                }
+            }
+            catch (Exception e)
+            {
+                if (_warnedVisualSend) return;
+                _warnedVisualSend = true;
+                PluginCore.LogError("StickFlex: sending the visible flex failed (reported once): " + e.Message);
+            }
         }
 
         // ── the game's own shot speed ───────────────────────────────────────
@@ -658,6 +875,7 @@ namespace CompetitivePuckTweaks.src
                     {
                         touch.LastTouchedAt = now;
                         touch.ClearTicks = 0;
+                        StickMomentumFlex.NotePuckOnStick(touch.Stick);
                         continue;
                     }
 
