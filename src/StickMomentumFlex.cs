@@ -23,15 +23,16 @@
 //
 //   2. Ice slam. The blade's height over the ice is followed every tick. When it comes
 //      down onto the ice from at least StickFlexSlamMinHeight, faster than
-//      StickFlexSlamMinSpeed, the stick is loaded: fully at StickFlexSlamFullSpeed. The
-//      load fades to nothing over StickFlexSlamWindow seconds, so the shot has to follow.
+//      StickFlexSlamMinSpeed, the stick is loaded. The load is whole for the first half of
+//      StickFlexSlamWindow seconds and gone by the end of it, so the shot has to follow.
 //
 //   3. Release. When the puck leaves the stick, it gets extra speed along the direction
 //      it is already leaving in (as the shooter sees it, so the aim is untouched):
 //
 //          extra = swing speed x (StickFlexMomentumBonus x momentum + StickFlexSlamBonus x slam)
 //
-//      with momentum and slam each between 0 and 1. "Swing speed" is the blade's recent
+//      with momentum and slam each between 0 and 1 (see Curve: 1 is approached, never
+//      reached). "Swing speed" is the blade's recent
 //      speed along that direction, again as its own player sees it, and never more than
 //      the puck's own. So a stick that is not swinging adds nothing however it is loaded,
 //      and a puck that merely glances off a loaded stick is not thrown forward. The result
@@ -75,6 +76,9 @@ namespace CompetitivePuckTweaks.src
         // contact itself slows the stick, so the speed it arrived with is a few ticks old.
         private const float SWING_SPEED_WINDOW = 0.08f;
         private const int SWING_RING = 16;
+
+        // The share of StickFlexSlamWindow a slam stays whole for before it starts to fade.
+        private const float SLAM_HOLD_SHARE = 0.5f;
 
         // After touching another player's stick or body, nothing is earned for this long.
         // A stick let go of a tie-up is back at its target well inside it.
@@ -297,7 +301,7 @@ namespace CompetitivePuckTweaks.src
             if (!(minHeight >= GROUNDED_HEIGHT)) minHeight = GROUNDED_HEIGHT;
             if (fellFrom < minHeight) return;
 
-            float strength = Ramp(state.PeakDownSpeed, cfg.StickFlexSlamMinSpeed, cfg.StickFlexSlamFullSpeed);
+            float strength = Curve(state.PeakDownSpeed, cfg.StickFlexSlamMinSpeed, cfg.StickFlexSlamFullSpeed);
             if (strength <= 0f) return;
 
             // A second, softer landing does not take away what a harder one loaded.
@@ -310,15 +314,24 @@ namespace CompetitivePuckTweaks.src
         }
 
         /// <summary>
-        /// 0 at or under <paramref name="from"/>, 1 at or over <paramref name="to"/>, a
-        /// straight line between. A <paramref name="to"/> that is not above
-        /// <paramref name="from"/> makes it a step at <paramref name="from"/>.
+        /// How much of the full bonus a measurement earns: 0 at or under
+        /// <paramref name="from"/>, 0.9 at <paramref name="strong"/>, and from there on
+        /// ever closer to 1 without reaching it. Each further (strong - from) leaves a
+        /// tenth of what was still missing: 0.99 at twice the distance, 0.999 at three
+        /// times. It rises fastest at the start, so the first half of the way to
+        /// <paramref name="strong"/> is already worth 0.68.
         /// </summary>
-        private static float Ramp(float value, float from, float to)
+        /// <remarks>
+        /// A straight line from 0 to 1 was tried first. Every decent swing then read 100%,
+        /// with nothing left to tell a good one from a great one.
+        /// </remarks>
+        internal static float Curve(float value, float from, float strong)
         {
             if (float.IsNaN(value) || float.IsNaN(from)) return 0f;
-            if (!(to > from)) return value >= from && value > 0f ? 1f : 0f;
-            return Mathf.Clamp01((value - from) / (to - from));
+            if (!(value > from)) return 0f;
+            // A "strong" that is not above "from" cannot be a scale: a step to 0.9.
+            if (!(strong > from)) return 0.9f;
+            return 1f - Mathf.Pow(10f, -(value - from) / (strong - from));
         }
 
         /// <summary>What is left of the stick's slam load right now, 0 to 1.</summary>
@@ -329,7 +342,13 @@ namespace CompetitivePuckTweaks.src
             if (!(window >= MIN_WINDOW)) window = MIN_WINDOW;
             float age = now - state.SlamAt;
             if (!(age < window)) return 0f;
-            return state.SlamStrength * (1f - Mathf.Clamp01(age / window));
+            // Whole while the shot can reasonably still be on its way (the blade lands,
+            // reaches the puck, and the puck leaves a few ticks later), then fading out.
+            // Fading from the first tick took a third off every slapshot before the puck
+            // had even been reached.
+            float hold = window * SLAM_HOLD_SHARE;
+            if (age <= hold) return state.SlamStrength;
+            return state.SlamStrength * (1f - Mathf.Clamp01((age - hold) / (window - hold)));
         }
 
         // ── contact with another player ─────────────────────────────────────
@@ -404,7 +423,7 @@ namespace CompetitivePuckTweaks.src
                 swing = Mathf.Max(swing, Credited(bladeTravelAtStart, aimTravelAtStart, directionInFrame));
 
             float now = Time.fixedTime;
-            float momentum = Ramp(swing, cfg.StickFlexMomentumMinSwing, cfg.StickFlexMomentumFullSwing);
+            float momentum = Curve(swing, cfg.StickFlexMomentumMinSwing, cfg.StickFlexMomentumFullSwing);
             float slam = SlamNow(state, cfg, now);
             float slamSpeed = state.SlamSpeed;
 

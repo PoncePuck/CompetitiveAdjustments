@@ -717,24 +717,30 @@ namespace CompetitiveAdjustments {
         // the swing speed on top". It never takes the puck past PuckMaxSpeed.
         // Momentum is how far the blade has lately travelled one way, as its own player
         // sees it (skating and turning earn nothing): 0 at StickFlexMomentumMinSwing
-        // metres, 1 at StickFlexMomentumFullSwing. Travel fades with a time constant of
+        // metres, 0.9 at StickFlexMomentumFullSwing. Travel fades with a time constant of
         // StickFlexMomentumMemory seconds, and stickhandling back and forth cancels out.
         // Slam is the blade coming down onto the ice from StickFlexSlamMinHeight metres
-        // or more: 0 at StickFlexSlamMinSpeed (m/s, downward), 1 at
-        // StickFlexSlamFullSpeed. It fades to nothing over StickFlexSlamWindow seconds,
-        // so the shot has to follow the slam.
+        // or more: 0 at StickFlexSlamMinSpeed (m/s, downward), 0.9 at
+        // StickFlexSlamFullSpeed. It stays whole for the first half of
+        // StickFlexSlamWindow seconds and is gone by the end, so the shot has to follow.
+        // Neither ever reaches 1. Past its "Full" value each climbs ever more slowly:
+        // 0.99 at twice the distance from Min to Full, 0.999 at three times. So "Full"
+        // is where a very good swing or slam lands, and 100% is not on the scale. The
+        // climb is steepest at the start: halfway from Min to Full is already 0.68.
+        // The default swing scale is long on purpose and the slam scale short: a 3 m
+        // swing is 0.68 and a 5 m one 0.9, while a 3 m/s slam is already 0.78.
         // StickFlexAffectGoalies includes goalie sticks. DebugStickFlex tells each
         // shooter in chat what their shot measured (and logs it), for tuning.
         // Nothing is drawn. Server only. See StickMomentumFlex.cs.
         public bool EnableStickFlex = false;
         public float StickFlexMomentumBonus = 0.25f;
-        public float StickFlexMomentumMinSwing = 0.6f;
-        public float StickFlexMomentumFullSwing = 2f;
+        public float StickFlexMomentumMinSwing = 1f;
+        public float StickFlexMomentumFullSwing = 5f;
         public float StickFlexMomentumMemory = 0.25f;
         public float StickFlexSlamBonus = 0.2f;
-        public float StickFlexSlamMinHeight = 0.2f;
-        public float StickFlexSlamMinSpeed = 2f;
-        public float StickFlexSlamFullSpeed = 6f;
+        public float StickFlexSlamMinHeight = 0.15f;
+        public float StickFlexSlamMinSpeed = 1f;
+        public float StickFlexSlamFullSpeed = 4f;
         public float StickFlexSlamWindow = 0.3f;
         public bool StickFlexAffectGoalies = false;
         public bool DebugStickFlex = false;
@@ -785,7 +791,7 @@ namespace CompetitiveAdjustments {
         // Single source of truth for the config schema version.  Bump this
         // whenever fields are added or removed so existing files are migrated
         // (merged onto the current defaults) on the next load.
-        public const int CURRENT_VERSION = 49;
+        public const int CURRENT_VERSION = 50;
         public int ConfigVersion = CURRENT_VERSION;
         // Top-level section enables.  Each gates a whole feature category so
         // a user who only wants one category can disable the others without
@@ -1315,6 +1321,7 @@ namespace CompetitiveAdjustments {
 
             MigrateArenaScaleAxes(cfg, ParseConfigVersion(clean));
             MigrateGoalieGloveBlocker(cfg, ParseConfigVersion(clean), clean);
+            MigrateStickFlexScales(cfg, ParseConfigVersion(clean));
 
             // Admin credentials live in the on-disk file only.  ParseConfig is
             // the disk path, so it is the one place we DO read the Admin block.
@@ -1367,6 +1374,31 @@ namespace CompetitiveAdjustments {
         /// glove's default size still changing. Those files lack GoalieGloveReachOut,
         /// the last field 39 gained, and are treated as one more old version.
         /// </summary>
+        /// <summary>
+        /// ConfigVersion 50: the stick flex thresholds changed meaning. Momentum and slam
+        /// were a straight line from 0 at "Min" to 1 at "Full"; they are now a curve that
+        /// is 0.9 at "Full" and never reaches 1, on a longer swing scale and a shorter
+        /// slam scale. Numbers written for the straight line would make every swing read
+        /// near 100% again, which is what the change is there to stop, so a version 49
+        /// file (the only one that has them) gets the new defaults. The bonuses, the
+        /// memory, the window and the switches are kept.
+        /// </summary>
+        private static void MigrateStickFlexScales(ServerConfig cfg, int storedVersion) {
+            CompTweaksConfig c = cfg?.CompTweaks;
+            if (c == null || storedVersion != 49) return;
+
+            var d = new CompTweaksConfig();
+            c.StickFlexMomentumMinSwing = d.StickFlexMomentumMinSwing;
+            c.StickFlexMomentumFullSwing = d.StickFlexMomentumFullSwing;
+            c.StickFlexSlamMinHeight = d.StickFlexSlamMinHeight;
+            c.StickFlexSlamMinSpeed = d.StickFlexSlamMinSpeed;
+            c.StickFlexSlamFullSpeed = d.StickFlexSlamFullSpeed;
+
+            Log($"Config v{storedVersion} -> v{ServerConfig.CURRENT_VERSION}: the stick flex swing and slam thresholds " +
+                "changed meaning (\"Full\" is now 90%, and 100% is never reached), so they were reset to the new defaults. " +
+                "The bonuses, StickFlexMomentumMemory, StickFlexSlamWindow and the switches were kept.");
+        }
+
         private static void MigrateGoalieGloveBlocker(ServerConfig cfg, int storedVersion, string clean) {
             CompTweaksConfig c = cfg?.CompTweaks;
             if (c == null) return;
