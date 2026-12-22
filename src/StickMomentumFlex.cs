@@ -104,6 +104,9 @@ namespace CompetitivePuckTweaks.src
         // A stick let go of a tie-up is back at its target well inside it.
         private const float CONTACT_BLOCK_SECONDS = 0.15f;
 
+        // Less travel than this has no direction worth bowing the shaft toward. Metres.
+        private const float BOW_HEADING_MIN_TRAVEL = 0.3f;
+
         // Timing a swing. Slower than SWING_TIME_MIN_SPEED (m/s, as its player sees it)
         // the blade is drifting or being held, not swung. A swing may dip under it for
         // SWING_TIME_PAUSE seconds (a hitch, the blade meeting the ice) and still be the
@@ -724,7 +727,12 @@ namespace CompetitivePuckTweaks.src
                 if (swingSpeed > 0.5f)
                 {
                     Vector3 directionInFrame = swingVelocity / swingSpeed;
-                    swingDirection = bodyTransform.rotation * directionInFrame;
+                    // The side to bow to is taken from where the blade has been going,
+                    // not from one tick's velocity, which the puck and the ice knock about.
+                    Vector3 heading = state.BladeTravel.magnitude > BOW_HEADING_MIN_TRAVEL
+                        ? state.BladeTravel.normalized
+                        : directionInFrame;
+                    swingDirection = bodyTransform.rotation * heading;
 
                     if (now - state.PuckTouchedAt <= PUCK_ON_STICK_SECONDS)
                     {
@@ -751,6 +759,12 @@ namespace CompetitivePuckTweaks.src
             float maxBend = cfg.StickFlexVisualBend;
             if (!(maxBend > 0f)) maxBend = 0f;
             int bendMm = Mathf.Clamp(Mathf.RoundToInt(level * maxBend * 1000f), 0, 255);
+
+            // One bow, one side. A slam loads the stick toward the ice and the swing that
+            // follows would turn that toward the shot, tick by tick; a bulge going round
+            // the shaft like that looks like the stick twisting, not bending. So the side
+            // a bow started on is kept until the stick is straight again.
+            if (state.SentBendMm > 0 && state.SentSide != Vector3.zero) side = state.SentSide;
 
             // A bow with no side to bulge to (a swing dead along the shaft) keeps the last
             // one, and has none to show if there never was one.

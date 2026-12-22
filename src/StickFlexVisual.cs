@@ -6,7 +6,10 @@
 // What arrives. Per stick, a bow in metres (how far the middle of the shaft stands off the
 // straight line) and the side it bulges to, in the stick's own space. A spring carries the
 // shaft there: it loads quickly and without overshoot, and lets go with a little, so the
-// shaft whips through straight and settles, as a real one does.
+// shaft whips through straight and settles, as a real one does. The spring is on the
+// offset itself, a vector, not on its size with the side turned separately: a bulge that
+// keeps its size while its side turns goes round the shaft, and that reads as the stick
+// twisting.
 //
 // How a rigid mesh is bent. The game draws a stick as one mesh with the shaft tape and the
 // blade tape as two more; Curved Stick hides the first and draws a skinned copy with a
@@ -17,13 +20,18 @@
 // shaft is straight again the copies are switched off and the originals shown. A skinned
 // renderer is copied as it is posed, so a curved blade stays curved.
 //
-// The shape. Along the line from the top of the shaft (0) to the blade (1), a point moves
-// sideways by  bow x t^4 (1 - t)^3 / 0.008393:  nothing at either end, and no slope at
-// either end, so the knob stays in the hands and the blade stays exactly where its collider
-// is, at the angle it had. The most is at 4/7, a little toward the blade, and it is very
-// flat at the blade's end (under a twelfth of the bow a tenth of the way up), so the heel
-// of the blade is not dragged along. The rest of the blade sits beside that line, not on
-// it, and is left out by distance from it.
+// The shaft's line is measured, not assumed. The game's two handles are where it holds the
+// stick, and the line through them is not the middle of the shaft (the blade handle is on
+// the blade). Bending about that line moved one side of the shaft more than the other and
+// the lower shaft less than the upper, which looked like a twist. So the line is fitted to
+// the stick's own triangles (see Measure): the middle of the long thin part, from the knob
+// to where the stick first stands wide of it, which is the blade.
+//
+// The shape. Along that line from the knob (0) to the blade (1), everything at the same
+// place along it moves sideways together, by  bow x t^4 (1 - t)^3 / 0.008393:  nothing at
+// either end, and no slope at either end, so the knob stays in the hands and the blade
+// stays exactly where its collider is, at the angle it had. The most is at 4/7, a little
+// toward the blade. A cross-section of the shaft is moved whole, never turned or sheared.
 //
 // A shaft modelled as a box has vertices at its two ends only and cannot be bent at all,
 // so the copy's triangles are first cut along the shaft until none spans more than a
@@ -116,9 +124,6 @@ namespace CompetitivePuckTweaks.src
         private const float RELEASE_DAMPING = 0.4f;
         private const float MAX_SPRING_STEP = 0.004f;
 
-        // The side the bow bulges to follows what is sent at this rate, per second.
-        private const float SIDE_FOLLOW_RATE = 30f;
-
         // Straight enough, and slow enough, to stop drawing copies.
         private const float REST_BEND = 0.0005f;
         private const float REST_SPEED = 0.02f;
@@ -136,11 +141,13 @@ namespace CompetitivePuckTweaks.src
         // The shaft is cut until no triangle spans more than this share of its length.
         private const float SEGMENT_SHARE = 1f / 14f;
 
-        // A point this far from the shaft's line still moves with it in full, one at the
-        // second distance or more not at all. The shaft is about 3 cm across; the blade
-        // stands well off the line everywhere but at its heel, where nothing moves anyway.
-        private const float FULL_WITHIN = 0.06f;
-        private const float NONE_BEYOND = 0.12f;
+        // Measuring the shaft. The fit starts from the line through the game's handles
+        // and keeps only triangles this near the line it has so far, nearer each round:
+        // the first takes in the whole stick however the handles lie, the last only the
+        // shaft. SHAFT_REACH is as far from the middle of a shaft as a shaft can be.
+        private static readonly float[] KEEP_WITHIN = { 0.35f, 0.2f, 0.1f, 0.06f, 0.05f };
+        private const float SHAFT_REACH = 0.05f;
+        private const float MIN_SHAFT_LENGTH = 0.3f;
 
         // A copy is never cut into more triangles than this.
         private const int MAX_TRIANGLES = 60000;
@@ -173,14 +180,37 @@ namespace CompetitivePuckTweaks.src
         private readonly List<Proxy> _proxies = new List<Proxy>(4);
         private readonly List<Renderer> _rendererScratch = new List<Renderer>(8);
 
+        private struct Source
+        {
+            public Renderer Renderer;
+            public MeshFilter Filter;
+            public SkinnedMeshRenderer Skin;
+            public Mesh Mesh;
+            public int Signature;
+        }
+        private readonly List<Source> _sources = new List<Source>(4);
+
+        // The shaft's line in the stick's own space: the knob end, the way to the blade,
+        // how far the shaft runs before the blade, and how far from the line still counts
+        // as stick. Measured from the meshes; measured again when they change.
+        private bool _lineTried;
+        private bool _hasLine;
+        private int _lineSignature;
+        private Vector3 _lineTop;
+        private Vector3 _lineAxis;
+        private float _lineLength;
+        private float _lineReach;
+
+        // Where the middle of the shaft is to be, and where it is, off straight: metres,
+        // in the stick's own space.
         private float _target;
-        private float _bend;
-        private float _speed;
-        private Vector3 _side;
         private Vector3 _sideTarget;
+        private Vector3 _offset;
+        private Vector3 _velocity;
         private float _heardAt;
         private bool _active;
         private bool _failed;
+        private static bool _warnedMeasure;
 
         private void Awake()
         {
@@ -196,11 +226,9 @@ namespace CompetitivePuckTweaks.src
 
             float magnitude = side.magnitude;
             if (_target > 0f && magnitude > 0.5f && !float.IsNaN(magnitude))
-            {
                 _sideTarget = side / magnitude;
-                // A straight shaft takes the new side at once: there is nothing to turn.
-                if (Mathf.Abs(_bend) < REST_BEND || _side == Vector3.zero) _side = _sideTarget;
-            }
+            // A bow with no side to go to cannot be drawn.
+            if (_sideTarget == Vector3.zero) _target = 0f;
 
             if (_target > 0f || _active) enabled = true;
         }
@@ -227,8 +255,10 @@ namespace CompetitivePuckTweaks.src
             float dt = Mathf.Min(Time.deltaTime, 0.05f);
             if (dt > 0f)
             {
+                Vector3 target = _sideTarget * _target;
+
                 // Going further out is loading; anything else is the shaft coming back.
-                bool loading = _target > 0f && _target >= _bend;
+                bool loading = _target > 0f && _target >= _offset.magnitude;
                 float rate = loading ? LOAD_RATE : RELEASE_RATE;
                 float damping = loading ? 1f : RELEASE_DAMPING;
 
@@ -236,24 +266,17 @@ namespace CompetitivePuckTweaks.src
                 float h = dt / steps;
                 for (int i = 0; i < steps; i++)
                 {
-                    float acceleration = rate * rate * (_target - _bend) - 2f * damping * rate * _speed;
-                    _speed += acceleration * h;
-                    _bend += _speed * h;
+                    Vector3 acceleration = rate * rate * (target - _offset) - 2f * damping * rate * _velocity;
+                    _velocity += acceleration * h;
+                    _offset += _velocity * h;
                 }
-                _bend = Mathf.Clamp(_bend, -MAX_BEND, MAX_BEND);
-
-                if (_sideTarget != Vector3.zero)
-                {
-                    Vector3 side = Vector3.Lerp(_side, _sideTarget, 1f - Mathf.Exp(-SIDE_FOLLOW_RATE * dt));
-                    // Turning straight through the opposite side passes through nothing.
-                    _side = side.sqrMagnitude > 0.0001f ? side.normalized : _sideTarget;
-                }
+                _offset = Vector3.ClampMagnitude(_offset, MAX_BEND);
             }
 
-            if (_target <= 0f && Mathf.Abs(_bend) < REST_BEND && Mathf.Abs(_speed) < REST_SPEED)
+            if (_target <= 0f && _offset.magnitude < REST_BEND && _velocity.magnitude < REST_SPEED)
             {
-                _bend = 0f;
-                _speed = 0f;
+                _offset = Vector3.zero;
+                _velocity = Vector3.zero;
                 Deactivate();
                 enabled = false;
                 return;
@@ -290,13 +313,9 @@ namespace CompetitivePuckTweaks.src
         {
             _active = true;
 
-            // The shaft's line, in the stick's own space: knob to blade.
-            Vector3 top = _stick.ShaftHandleLocalPosition;
-            Vector3 axis = _stick.BladeHandleLocalPosition - top;
-            float length = axis.magnitude;
-            if (!(length > 0.1f)) return;
-            axis /= length;
-
+            // What is showing the stick right now, and whether that is what was measured.
+            _sources.Clear();
+            int combined = 17;
             _stick.GetComponentsInChildren(false, _rendererScratch);
             for (int i = 0; i < _rendererScratch.Count; i++)
             {
@@ -319,33 +338,228 @@ namespace CompetitivePuckTweaks.src
                 else continue;   // a trail, a line, particles
                 if (mesh == null || mesh.vertexCount == 0) continue;
 
-                Proxy proxy = FindOrAddProxy(source, filter, skin);
-
                 int signature = Signature(mesh, skin);
-                if (!proxy.Built || proxy.Signature != signature)
-                {
-                    Build(proxy, mesh, top, axis, length);
-                    proxy.Built = true;
-                    proxy.Signature = signature;
-                }
-
-                // Nothing of it is on the shaft (the blade tape): leave it alone.
-                if (proxy.Moved == null || proxy.Moved.Length == 0) continue;
-
-                proxy.Renderer.sharedMaterials = source.sharedMaterials;
-                proxy.Renderer.shadowCastingMode = source.shadowCastingMode;
-                proxy.Renderer.receiveShadows = source.receiveShadows;
-                proxy.Renderer.lightProbeUsage = source.lightProbeUsage;
-                proxy.Renderer.reflectionProbeUsage = source.reflectionProbeUsage;
-                proxy.Renderer.renderingLayerMask = source.renderingLayerMask;
-                proxy.Object.layer = source.gameObject.layer;
-                proxy.Object.SetActive(true);
-
-                source.forceRenderingOff = true;
-                proxy.HidSource = true;
-                proxy.InUse = true;
+                unchecked { combined = (combined * 31 + source.GetEntityId().GetHashCode()) * 31 + signature; }
+                _sources.Add(new Source { Renderer = source, Filter = filter, Skin = skin, Mesh = mesh, Signature = signature });
             }
             _rendererScratch.Clear();
+
+            if (!_lineTried || combined != _lineSignature)
+            {
+                _lineTried = true;
+                _lineSignature = combined;
+                _hasLine = Measure();
+                // Every copy was made for the old line.
+                for (int i = 0; i < _proxies.Count; i++) _proxies[i].Built = false;
+
+                if (!_hasLine && !_warnedMeasure)
+                {
+                    _warnedMeasure = true;
+                    PluginCore.LogError("StickFlex: no shaft could be measured on a stick, so its flex is not drawn (reported once).");
+                }
+            }
+
+            if (_hasLine)
+            {
+                for (int i = 0; i < _sources.Count; i++)
+                {
+                    Source from = _sources[i];
+                    Renderer source = from.Renderer;
+                    Proxy proxy = FindOrAddProxy(source, from.Filter, from.Skin);
+
+                    if (!proxy.Built || proxy.Signature != from.Signature)
+                    {
+                        Build(proxy, from.Mesh);
+                        proxy.Built = true;
+                        proxy.Signature = from.Signature;
+                    }
+
+                    // Nothing of it is on the shaft (the blade tape): leave it alone.
+                    if (proxy.Moved == null || proxy.Moved.Length == 0) continue;
+
+                    proxy.Renderer.sharedMaterials = source.sharedMaterials;
+                    proxy.Renderer.shadowCastingMode = source.shadowCastingMode;
+                    proxy.Renderer.receiveShadows = source.receiveShadows;
+                    proxy.Renderer.lightProbeUsage = source.lightProbeUsage;
+                    proxy.Renderer.reflectionProbeUsage = source.reflectionProbeUsage;
+                    proxy.Renderer.renderingLayerMask = source.renderingLayerMask;
+                    proxy.Object.layer = source.gameObject.layer;
+                    proxy.Object.SetActive(true);
+
+                    source.forceRenderingOff = true;
+                    proxy.HidSource = true;
+                    proxy.InUse = true;
+                }
+            }
+            _sources.Clear();
+        }
+
+        // Scratch for Measure: the whole stick's points and triangles, in its own space.
+        private static readonly List<Vector3> _measurePoints = new List<Vector3>(4096);
+        private static readonly List<int> _measureTriangles = new List<int>(16384);
+
+        /// <summary>
+        /// Finds the middle line of the shaft from what the stick is drawn with.
+        ///
+        /// Starting from the line through the game's two handles, the line is fitted again
+        /// and again to the triangles near it, nearer each round, weighed by their area so
+        /// that a finely modelled blade counts no more than a shaft made of twelve
+        /// triangles: it goes through their middle, along the direction they are spread
+        /// out most in. The first round takes in the blade and the line leans toward it;
+        /// by the last only the shaft is near enough to count.
+        ///
+        /// Along that line the shaft starts at the knob and ends where the stick first
+        /// stands wide of it, well clear of the shaft's own thickness: the blade (on a
+        /// goalie stick, the paddle).
+        /// </summary>
+        private bool Measure()
+        {
+            Vector3 middle = _stick.ShaftHandleLocalPosition;
+            Vector3 toBlade = _stick.BladeHandleLocalPosition - middle;
+            if (!(toBlade.magnitude > 0.1f)) return false;
+            toBlade.Normalize();
+            Vector3 along = toBlade;
+
+            _measurePoints.Clear();
+            _measureTriangles.Clear();
+            Matrix4x4 toStick = _stick.transform.worldToLocalMatrix;
+            for (int i = 0; i < _sources.Count; i++)
+            {
+                Source from = _sources[i];
+                Mesh read = from.Mesh;
+                Mesh baked = null;
+                if (from.Skin != null)
+                {
+                    baked = new Mesh();
+                    from.Skin.BakeMesh(baked, true);
+                    read = baked;
+                }
+                try
+                {
+                    Matrix4x4 matrix = toStick * from.Renderer.transform.localToWorldMatrix;
+                    int first = _measurePoints.Count;
+                    read.GetVertices(_vertices);
+                    for (int v = 0; v < _vertices.Count; v++) _measurePoints.Add(matrix.MultiplyPoint3x4(_vertices[v]));
+
+                    for (int sub = 0; sub < read.subMeshCount; sub++)
+                    {
+                        if (read.GetTopology(sub) != MeshTopology.Triangles) continue;
+                        read.GetTriangles(_triangles, sub);
+                        for (int t = 0; t < _triangles.Count; t++) _measureTriangles.Add(first + _triangles[t]);
+                    }
+                }
+                finally
+                {
+                    if (baked != null) Destroy(baked);
+                }
+            }
+            if (_measureTriangles.Count < 3) return false;
+
+            for (int round = 0; round < KEEP_WITHIN.Length; round++)
+            {
+                float keep = KEEP_WITHIN[round];
+
+                // Area, first moment and second moment of the triangles near the line.
+                double area = 0, mx = 0, my = 0, mz = 0;
+                double xx = 0, xy = 0, xz = 0, yy = 0, yz = 0, zz = 0;
+                for (int t = 0; t + 2 < _measureTriangles.Count; t += 3)
+                {
+                    Vector3 a = _measurePoints[_measureTriangles[t]];
+                    Vector3 b = _measurePoints[_measureTriangles[t + 1]];
+                    Vector3 c = _measurePoints[_measureTriangles[t + 2]];
+                    if (Off(a, middle, along) > keep || Off(b, middle, along) > keep || Off(c, middle, along) > keep) continue;
+
+                    double size = 0.5 * Vector3.Cross(b - a, c - a).magnitude;
+                    if (!(size > 1e-10)) continue;
+
+                    Vector3 g = a + b + c;
+                    area += size;
+                    mx += size * g.x / 3.0; my += size * g.y / 3.0; mz += size * g.z / 3.0;
+
+                    // The second moment of a flat triangle about the origin.
+                    double w = size / 12.0;
+                    xx += w * ((double)a.x * a.x + (double)b.x * b.x + (double)c.x * c.x + (double)g.x * g.x);
+                    xy += w * ((double)a.x * a.y + (double)b.x * b.y + (double)c.x * c.y + (double)g.x * g.y);
+                    xz += w * ((double)a.x * a.z + (double)b.x * b.z + (double)c.x * c.z + (double)g.x * g.z);
+                    yy += w * ((double)a.y * a.y + (double)b.y * b.y + (double)c.y * c.y + (double)g.y * g.y);
+                    yz += w * ((double)a.y * a.z + (double)b.y * b.z + (double)c.y * c.z + (double)g.y * g.z);
+                    zz += w * ((double)a.z * a.z + (double)b.z * b.z + (double)c.z * c.z + (double)g.z * g.z);
+                }
+                // Nothing that near: the line of the round before stands.
+                if (!(area > 1e-4)) break;
+
+                mx /= area; my /= area; mz /= area;
+                xx = xx / area - mx * mx; xy = xy / area - mx * my; xz = xz / area - mx * mz;
+                yy = yy / area - my * my; yz = yz / area - my * mz; zz = zz / area - mz * mz;
+
+                // The direction they are spread out most in. A shaft is fifty times as
+                // long as it is thick, so a few rounds of this settle it.
+                double dx = along.x, dy = along.y, dz = along.z;
+                for (int i = 0; i < 24; i++)
+                {
+                    double nx = xx * dx + xy * dy + xz * dz;
+                    double ny = xy * dx + yy * dy + yz * dz;
+                    double nz = xz * dx + yz * dy + zz * dz;
+                    double norm = Math.Sqrt(nx * nx + ny * ny + nz * nz);
+                    if (!(norm > 1e-12)) break;
+                    dx = nx / norm; dy = ny / norm; dz = nz / norm;
+                }
+                Vector3 fitted = new Vector3((float)dx, (float)dy, (float)dz);
+                if (!(fitted.sqrMagnitude > 0.5f)) break;
+                fitted.Normalize();
+                if (Vector3.Dot(fitted, toBlade) < 0f) fitted = -fitted;
+
+                along = fitted;
+                middle = new Vector3((float)mx, (float)my, (float)mz);
+            }
+
+            // Along the line: where the thin part starts and how thick it is up there.
+            float top = float.PositiveInfinity, low = float.NegativeInfinity;
+            for (int i = 0; i < _measurePoints.Count; i++)
+            {
+                Vector3 point = _measurePoints[i];
+                if (Off(point, middle, along) > SHAFT_REACH) continue;
+                float at = Vector3.Dot(point - middle, along);
+                if (at < top) top = at;
+                if (at > low) low = at;
+            }
+            if (!(low - top > MIN_SHAFT_LENGTH)) return false;
+
+            float half = 0.5f * (top + low);
+            float thick = 0f;
+            for (int i = 0; i < _measurePoints.Count; i++)
+            {
+                Vector3 point = _measurePoints[i];
+                float off = Off(point, middle, along);
+                if (off > SHAFT_REACH || Vector3.Dot(point - middle, along) > half) continue;
+                if (off > thick) thick = off;
+            }
+
+            // The blade: the first thing in the lower half to stand wide of the shaft.
+            float reach = Mathf.Max(2.5f * thick, thick + 0.025f);
+            float end = low;
+            for (int i = 0; i < _measurePoints.Count; i++)
+            {
+                Vector3 point = _measurePoints[i];
+                float at = Vector3.Dot(point - middle, along);
+                if (at <= half || at >= end) continue;
+                float off = Off(point, middle, along);
+                if (off > reach && off < 0.6f) end = at;
+            }
+            if (!(end - top > MIN_SHAFT_LENGTH)) return false;
+
+            _lineTop = middle + along * top;
+            _lineAxis = along;
+            _lineLength = end - top;
+            _lineReach = reach;
+            return true;
+        }
+
+        /// <summary>How far a point is from the line through <paramref name="on"/> along <paramref name="along"/>.</summary>
+        private static float Off(Vector3 point, Vector3 on, Vector3 along)
+        {
+            Vector3 from = point - on;
+            return (from - along * Vector3.Dot(from, along)).magnitude;
         }
 
         /// <summary>Shows the originals again and switches the copies off.</summary>
@@ -440,8 +654,11 @@ namespace CompetitivePuckTweaks.src
         /// cut finely enough along the shaft to bend, with how far each vertex moves for
         /// a bow of one.
         /// </summary>
-        private void Build(Proxy proxy, Mesh mesh, Vector3 top, Vector3 axis, float length)
+        private void Build(Proxy proxy, Mesh mesh)
         {
+            Vector3 top = _lineTop, axis = _lineAxis;
+            float length = _lineLength;
+
             if (proxy.Mesh == null)
             {
                 proxy.Mesh = new Mesh { name = "StickFlexMesh" };
@@ -477,7 +694,7 @@ namespace CompetitivePuckTweaks.src
                 if (_uv1.Count != count) _uv1.Clear();
                 if (_colors.Count != count) _colors.Clear();
 
-                // Where each vertex is along the shaft, 0 at the knob and 1 at the blade.
+                // Where each vertex is along the shaft, 0 at the knob and 1 where the blade starts.
                 Matrix4x4 toStick = _stick.transform.worldToLocalMatrix * proxy.Source.transform.localToWorldMatrix;
                 _along.Clear();
                 for (int i = 0; i < count; i++)
@@ -517,10 +734,11 @@ namespace CompetitivePuckTweaks.src
                     float t = _along[i];
                     if (!(t > 0f && t < 1f)) continue;
 
-                    Vector3 inStick = toStick.MultiplyPoint3x4(_vertices[i]) - top;
-                    float off = (inStick - axis * Vector3.Dot(inStick, axis)).magnitude;
-                    float near = 1f - Mathf.InverseLerp(FULL_WITHIN, NONE_BEYOND, off);
-                    float weight = t * t * t * t * (1f - t) * (1f - t) * (1f - t) / PROFILE_PEAK * near;
+                    // Everything at one place along the shaft moves together, so a
+                    // cross-section is moved whole. Only what is not the stick at all
+                    // (nothing above the blade stands this wide) is left where it is.
+                    if (Off(toStick.MultiplyPoint3x4(_vertices[i]), top, axis) > _lineReach) continue;
+                    float weight = t * t * t * t * (1f - t) * (1f - t) * (1f - t) / PROFILE_PEAK;
                     if (weight < 0.0005f) continue;
 
                     _moved.Add(i);
@@ -633,8 +851,10 @@ namespace CompetitivePuckTweaks.src
 
         private void Draw()
         {
-            if (_side == Vector3.zero) return;
-            Vector3 offset = _stick.transform.TransformDirection(_side) * _bend;
+            // Sideways only: whatever of it lies along the shaft would stretch the shaft.
+            Vector3 sideways = _offset - _lineAxis * Vector3.Dot(_offset, _lineAxis);
+            float size = sideways.magnitude;
+            Vector3 offset = size > 1e-6f ? _stick.transform.TransformDirection(sideways / size) * size : Vector3.zero;
 
             for (int i = 0; i < _proxies.Count; i++)
             {
