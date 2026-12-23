@@ -84,6 +84,12 @@ namespace CompetitivePuckTweaks.src
             public int StepPuck;
             public int StepMoving;      // a body, or anything else with a rigidbody
 
+            // Every stick pair the engine offered this step, touching or only within
+            // its contact margin, by which part of THIS stick it was on. Kept until
+            // the next step starts, for ImmovableToEveryStickTouchingIt.
+            public int StepPairsImmovable;
+            public int StepPairsMovable;
+
             // Where the stick ends the current step if nothing touches it.
             public bool Predicted;
             public Vector3 PredLinear, PredAngular, PredPosition;
@@ -505,6 +511,8 @@ namespace CompetitivePuckTweaks.src
 
                     if (!a.HasPose || !b.HasPose)
                     {
+                        Interlocked.Increment(ref a.StepPairsMovable);
+                        Interlocked.Increment(ref b.StepPairsMovable);
                         // Where it was touched is not known, so it is left vanilla, and
                         // counted as a hit that may move both.
                         if (touching)
@@ -517,6 +525,10 @@ namespace CompetitivePuckTweaks.src
 
                     float scaleA = Movability(Along(a, point), immovableUntil, vanillaFrom);
                     float scaleB = Movability(Along(b, point), immovableUntil, vanillaFrom);
+                    if (scaleA > 0f) Interlocked.Increment(ref a.StepPairsMovable);
+                    else Interlocked.Increment(ref a.StepPairsImmovable);
+                    if (scaleB > 0f) Interlocked.Increment(ref b.StepPairsMovable);
+                    else Interlocked.Increment(ref b.StepPairsImmovable);
                     if (touching)
                     {
                         Note(a, scaleA, ccd);
@@ -553,6 +565,21 @@ namespace CompetitivePuckTweaks.src
         private static float Along(StickInfo s, Vector3 worldPoint) =>
             Mathf.Clamp01(Vector3.Dot(worldPoint - s.Knob, s.Axis) / s.AxisSqrLength);
 
+        /// <summary>
+        /// Whether, in the physics step that just ran, every other stick that met this
+        /// one met it on its immovable part. Such a stick is not held by those sticks:
+        /// they cannot move it, so it is not a loaded spring. Anti-slingshot asks this
+        /// before it counts a stick contact (see StickAntiSlingshot.OnContact). False
+        /// while SlashDisabled is off, for a stick slash does not know, and when no
+        /// stick pair was seen.
+        /// </summary>
+        internal static bool ImmovableToEveryStickTouchingIt(Stick stick)
+        {
+            if (!_active || stick == null) return false;
+            if (!_byStick.TryGetValue(stick.GetEntityId(), out StickInfo info)) return false;
+            return Volatile.Read(ref info.StepPairsImmovable) > 0 && Volatile.Read(ref info.StepPairsMovable) == 0;
+        }
+
         // ── after-step check ────────────────────────────────────────────────
 
         /// <summary>
@@ -581,6 +608,8 @@ namespace CompetitivePuckTweaks.src
                     Interlocked.Exchange(ref info.StepWorld, 0);
                     Interlocked.Exchange(ref info.StepPuck, 0);
                     Interlocked.Exchange(ref info.StepMoving, 0);
+                    Interlocked.Exchange(ref info.StepPairsImmovable, 0);
+                    Interlocked.Exchange(ref info.StepPairsMovable, 0);
 
                     Rigidbody rb = info.Body;
                     if (rb == null || rb.isKinematic || rb.IsSleeping()) continue;
