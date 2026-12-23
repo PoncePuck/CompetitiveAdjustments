@@ -18,6 +18,8 @@
 //
 //   1. Arm.    The stick touched another player's stick or body for
 //              StickAntiSlingshotContactTime seconds. A passing clip does not arm it.
+//              Nor does a stick contact in which Slash makes this stick immovable:
+//              the other stick cannot hold it.
 //   2. Limit.  While armed, each handle may close on its target at no more than a
 //              return speed that depends on how far the stick still is from its target:
 //              StickAntiSlingshotMaxSpeed at StickAntiSlingshotSlowdownDistance or more,
@@ -139,6 +141,16 @@ namespace CompetitivePuckTweaks.src
             else if (layer != StickOnBodyCollisions.STICK_LAYER)
             {
                 // Ice, boards, goal frame, puck: not what this is about.
+                return;
+            }
+            else if (Slash.ImmovableToEveryStickTouchingIt(stick))
+            {
+                // Slash (SlashDisabled) makes this stick immovable to every stick on it,
+                // so nothing is holding it back and there is no spring to bound. Arming
+                // here capped the stick's own speed for as long as it leaned on the other
+                // stick: it could no longer push its knob through, and the two stayed
+                // locked together. The stick on the other side of the contact is touched
+                // where it can be moved, so it still arms.
                 return;
             }
 
