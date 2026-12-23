@@ -149,20 +149,19 @@ namespace CompetitivePuckTweaks.src
                 // collider is disabled and enabled again. A dropped pair must not count.
                 return !IsOwnBody(stick, other);
             }
-            else if (Slash.ImmovableToEveryStickTouchingIt(stick))
-            {
-                // Slash (SlashDisabled) makes this stick immovable to every stick on it,
-                // so nothing is holding it back and there is no spring to bound. Arming
-                // here capped the stick's own speed for as long as it leaned on the other
-                // stick: it could no longer push its knob through, and the two stayed
-                // locked together. The stick on the other side of the contact is touched
-                // where it can be moved, so it still arms.
-                return;
-            }
 
             // Anything else that is not a stick (ice, boards, goal frame, puck) is not
             // what this is about.
-            return layer == StickOnBodyCollisions.STICK_LAYER;
+            if (layer != StickOnBodyCollisions.STICK_LAYER) return false;
+
+            // Slash (SlashDisabled) makes this stick immovable to every stick on it,
+            // so nothing is holding it back and there is no spring to bound. Arming
+            // here capped the stick's own speed for as long as it leaned on the other
+            // stick: it could no longer push its knob through, and the two stayed
+            // locked together. The stick on the other side of the contact is touched
+            // where it can be moved, so it still arms. For the same reason such a
+            // contact does not empty this stick's swing in StickMomentumFlex.
+            return !Slash.ImmovableToEveryStickTouchingIt(stick);
         }
 
         private static bool IsOwnBody(Stick stick, Collider other)
