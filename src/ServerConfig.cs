@@ -262,6 +262,19 @@ namespace CompetitiveAdjustments {
         public float StickStuckDistance = 2.66f;
         public float StickUnstuckDistance = 2.52f;
 
+        // --- Stick flip fix ---
+        // In the unmodded game a stick swung down hard can turn end for end for a
+        // moment, knob out in front and blade at the skates.  The aim overshoots past
+        // straight down, the point the blade is sent to crosses to the other side of
+        // the aim pivot, and the pose the stick is pulled into turns round with it.
+        // With this on, that point is never let closer than StickFlipFixMinDistance
+        // (m) in front of the pivot, so it cannot cross.  At the steepest aim the game
+        // allows it is 0.43 m in front, so the default 0.2 changes nothing until the
+        // aim has overshot by about five degrees.  The distance is held between 0.05
+        // and 0.4.  Server only.  False is vanilla.  See src/StickFlipFix.cs.
+        public bool StickFlipFix = true;
+        public float StickFlipFixMinDistance = 0.2f;
+
         // What a stick cannot push or turn: to the stick, that part of another player is
         // a wall. See src/StickOnBodyImmovable.cs. One switch each for a skater's body,
         // a goalie's body (leg pads excluded) and a goalie's leg pads. They do not
@@ -820,7 +833,7 @@ namespace CompetitiveAdjustments {
         // Single source of truth for the config schema version.  Bump this
         // whenever fields are added or removed so existing files are migrated
         // (merged onto the current defaults) on the next load.
-        public const int CURRENT_VERSION = 57;
+        public const int CURRENT_VERSION = 58;
         public int ConfigVersion = CURRENT_VERSION;
         // Top-level section enables.  Each gates a whole feature category so
         // a user who only wants one category can disable the others without
@@ -906,6 +919,7 @@ namespace CompetitiveAdjustments {
             StickImmovableGoalies = false,
             StickImmovableGoaliePads = false,
             StickUnstuck = false,
+            StickFlipFix = false,
             BallMode = false,
         };
 
@@ -1350,7 +1364,7 @@ namespace CompetitiveAdjustments {
 
             MigrateArenaScaleAxes(cfg, ParseConfigVersion(clean));
             MigrateGoalieGloveBlocker(cfg, ParseConfigVersion(clean), clean);
-            MigrateStickFlexScales(cfg, ParseConfigVersion(clean));
+            MigrateStickFlexScales(cfg, ParseConfigVersion(clean), clean);
 
             // Admin credentials live in the on-disk file only.  ParseConfig is
             // the disk path, so it is the one place we DO read the Admin block.
@@ -1412,9 +1426,15 @@ namespace CompetitiveAdjustments {
         /// file (the only one that has them) gets the new defaults. The bonuses, the
         /// memory, the window and the switches are kept.
         /// </summary>
-        private static void MigrateStickFlexScales(ServerConfig cfg, int storedVersion) {
+        private static void MigrateStickFlexScales(ServerConfig cfg, int storedVersion, string clean) {
             CompTweaksConfig c = cfg?.CompTweaks;
             if (c == null) return;
+
+            // Version 49 was given out twice: on the flex branch for the first stick flex
+            // fields, and on the dev branch for StickFlipFix, before the two were merged
+            // (as 58). A file with no stick flex fields has no old flex numbers to move,
+            // whatever its version says, and has the defaults already.
+            if (clean == null || !clean.Contains("\"EnableStickFlex\"")) return;
 
             var d = new CompTweaksConfig();
 
@@ -1637,7 +1657,7 @@ namespace CompetitiveAdjustments {
                 || !clean.Contains("\"CustomBladeEqualReach\"")
                 // v48: blade length on the CURVE tab is a server switch.
                 || !clean.Contains("\"CurvedStickBladeLengthEnabled\"")
-                // v49: stick momentum and flex.
+                // v49 on the flex branch: stick momentum and flex.
                 || !clean.Contains("\"EnableStickFlex\"")
                 // v50 changed what the stick flex thresholds mean and added no field. See
                 // MigrateStickFlexScales. v51: only shots count.
@@ -1650,7 +1670,11 @@ namespace CompetitiveAdjustments {
                 // See MigrateStickFlexScales.
                 || !clean.Contains("\"StickFlexMomentumFullTime\"")
                 // v56: a slam counts for how far the blade came down too.
-                || !clean.Contains("\"StickFlexSlamFullHeight\"");
+                || !clean.Contains("\"StickFlexSlamFullHeight\"")
+                // v49 on the dev branch, v58 once the two were merged: a stick slammed down
+                // hard no longer turns end for end.
+                || !clean.Contains("\"StickFlipFix\"")
+                || !clean.Contains("\"StickFlipFixMinDistance\"");
         }
 
         // Read the integer ConfigVersion, or -1 if absent/unparseable.  Parsing
