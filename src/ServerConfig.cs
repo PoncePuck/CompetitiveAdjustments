@@ -262,6 +262,19 @@ namespace CompetitiveAdjustments {
         public float StickStuckDistance = 2.66f;
         public float StickUnstuckDistance = 2.52f;
 
+        // --- Stick flip fix ---
+        // In the unmodded game a stick swung down hard can turn end for end for a
+        // moment, knob out in front and blade at the skates.  The aim overshoots past
+        // straight down, the point the blade is sent to crosses to the other side of
+        // the aim pivot, and the pose the stick is pulled into turns round with it.
+        // With this on, that point is never let closer than StickFlipFixMinDistance
+        // (m) in front of the pivot, so it cannot cross.  At the steepest aim the game
+        // allows it is 0.43 m in front, so the default 0.2 changes nothing until the
+        // aim has overshot by about five degrees.  The distance is held between 0.05
+        // and 0.4.  Server only.  False is vanilla.  See src/StickFlipFix.cs.
+        public bool StickFlipFix = true;
+        public float StickFlipFixMinDistance = 0.2f;
+
         // What a stick cannot push or turn: to the stick, that part of another player is
         // a wall. See src/StickOnBodyImmovable.cs. One switch each for a skater's body,
         // a goalie's body (leg pads excluded) and a goalie's leg pads. They do not
@@ -756,7 +769,7 @@ namespace CompetitiveAdjustments {
         // Single source of truth for the config schema version.  Bump this
         // whenever fields are added or removed so existing files are migrated
         // (merged onto the current defaults) on the next load.
-        public const int CURRENT_VERSION = 48;
+        public const int CURRENT_VERSION = 49;
         public int ConfigVersion = CURRENT_VERSION;
         // Top-level section enables.  Each gates a whole feature category so
         // a user who only wants one category can disable the others without
@@ -842,6 +855,7 @@ namespace CompetitiveAdjustments {
             StickImmovableGoalies = false,
             StickImmovableGoaliePads = false,
             StickUnstuck = false,
+            StickFlipFix = false,
             BallMode = false,
         };
 
@@ -1501,7 +1515,10 @@ namespace CompetitiveAdjustments {
                 // v47: every blade length reaches as far as the stock blade.
                 || !clean.Contains("\"CustomBladeEqualReach\"")
                 // v48: blade length on the CURVE tab is a server switch.
-                || !clean.Contains("\"CurvedStickBladeLengthEnabled\"");
+                || !clean.Contains("\"CurvedStickBladeLengthEnabled\"")
+                // v49: a stick slammed down hard no longer turns end for end.
+                || !clean.Contains("\"StickFlipFix\"")
+                || !clean.Contains("\"StickFlipFixMinDistance\"");
         }
 
         // Read the integer ConfigVersion, or -1 if absent/unparseable.  Parsing
