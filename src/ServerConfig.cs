@@ -724,7 +724,11 @@ namespace CompetitiveAdjustments {
         // when the blade last started going one way. 0 asks nothing of its length.
         // Slam is the blade coming down onto the ice from StickFlexSlamMinHeight metres
         // or more: 0 at StickFlexSlamMinSpeed (m/s, downward), 0.9 at
-        // StickFlexSlamFullSpeed. It stays whole for the first half of
+        // StickFlexSlamFullSpeed. That is then scaled by how far the blade came down in
+        // one go: nothing at StickFlexSlamMinHeight, all of it from StickFlexSlamFullHeight
+        // metres, so a quick tap from just over the ice is worth little however fast it
+        // is. (A full height at or under the minimum asks for the minimum only.) It stays
+        // whole for the first half of
         // StickFlexSlamWindow seconds and is gone by the end, so the shot has to follow.
         // Neither ever reaches 1. Past its "Full" value each climbs ever more slowly:
         // 0.99 at twice the distance from Min to Full, 0.999 at three times. So "Full"
@@ -761,6 +765,7 @@ namespace CompetitiveAdjustments {
         public float StickFlexMomentumMemory = 0.25f;
         public float StickFlexSlamBonus = 0.25f;
         public float StickFlexSlamMinHeight = 0.15f;
+        public float StickFlexSlamFullHeight = 0.8f;
         public float StickFlexSlamMinSpeed = 1f;
         public float StickFlexSlamFullSpeed = 6.5f;
         public float StickFlexSlamWindow = 0.3f;
@@ -815,7 +820,7 @@ namespace CompetitiveAdjustments {
         // Single source of truth for the config schema version.  Bump this
         // whenever fields are added or removed so existing files are migrated
         // (merged onto the current defaults) on the next load.
-        public const int CURRENT_VERSION = 55;
+        public const int CURRENT_VERSION = 56;
         public int ConfigVersion = CURRENT_VERSION;
         // Top-level section enables.  Each gates a whole feature category so
         // a user who only wants one category can disable the others without
@@ -1635,7 +1640,9 @@ namespace CompetitiveAdjustments {
                 || !clean.Contains("\"StickFlexVisual\"")
                 // v54: a swing has to last, and the default swing and slam scales moved.
                 // See MigrateStickFlexScales.
-                || !clean.Contains("\"StickFlexMomentumFullTime\"");
+                || !clean.Contains("\"StickFlexMomentumFullTime\"")
+                // v56: a slam counts for how far the blade came down too.
+                || !clean.Contains("\"StickFlexSlamFullHeight\"");
         }
 
         // Read the integer ConfigVersion, or -1 if absent/unparseable.  Parsing

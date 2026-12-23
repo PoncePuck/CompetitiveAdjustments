@@ -26,7 +26,10 @@
 //
 //   2. Ice slam. The blade's height over the ice is followed every tick. When it comes
 //      down onto the ice from at least StickFlexSlamMinHeight, faster than
-//      StickFlexSlamMinSpeed, the stick is loaded. The load is whole for the first half of
+//      StickFlexSlamMinSpeed, the stick is loaded. How much is the speed it came down at
+//      times how far it came down in one go: a quick tap from just over the ice is worth
+//      a fraction of a downswing from StickFlexSlamFullHeight or more, however fast the
+//      tap. The load is whole for the first half of
 //      StickFlexSlamWindow seconds and gone by the end of it, so the shot has to follow.
 //
 //   3. Release. When the puck leaves the stick, it gets extra speed along the direction
@@ -96,6 +99,13 @@ namespace CompetitivePuckTweaks.src
         // contact itself slows the stick, so the speed it arrived with is a few ticks old.
         private const float SWING_SPEED_WINDOW = 0.08f;
         private const int SWING_RING = 16;
+
+        // The downswing of a slam: the blade coming down at DROP_MIN_SPEED (m/s) or more.
+        // It may be slower than that for DROP_PAUSE seconds (the controller braking it as
+        // it nears the ice) and still be the same downswing; any longer, or going back
+        // up, and the next one starts from wherever the blade is by then.
+        private const float DROP_MIN_SPEED = 0.5f;
+        private const float DROP_PAUSE = 0.08f;
 
         // The share of StickFlexSlamWindow a slam stays whole for before it starts to fade.
         private const float SLAM_HOLD_SHARE = 0.5f;
@@ -187,10 +197,14 @@ namespace CompetitivePuckTweaks.src
             public bool HasHeight;
             public float LastHeight;
             public bool Airborne;
-            public float MaxHeight;
+            // The downswing under way: where it started, and how long it has been slow.
+            public bool Dropping;
+            public float DropFrom;
+            public float DropSlowFor;
             public float PeakDownSpeed;
             public float SlamStrength;
             public float SlamSpeed;
+            public float SlamHeight;
             public float SlamAt = float.NegativeInfinity;
 
             // What players see.
@@ -394,43 +408,70 @@ namespace CompetitivePuckTweaks.src
             if (!FreeBladeIceClearancePatch.TryGetIceHeight(blade, out float iceY))
             {
                 state.HasHeight = false;
+                state.Dropping = false;
                 return;
             }
 
             float height = blade.y - iceY;
 
-            float downSpeed = state.HasHeight ? (state.LastHeight - height) / dt : 0f;
+            float before = state.HasHeight ? state.LastHeight : height;
+            float downSpeed = (before - height) / dt;
             state.LastHeight = height;
             state.HasHeight = true;
 
             state.PeakDownSpeed = Mathf.Max(downSpeed, state.PeakDownSpeed * Mathf.Exp(-dt / DOWN_SPEED_MEMORY));
 
+            // The downswing: where the blade started coming down in one go. A stick held
+            // high and then lowered and tapped has only the tap to its name; the height it
+            // was carried at a moment ago is not part of the slam.
+            if (downSpeed >= DROP_MIN_SPEED)
+            {
+                if (!state.Dropping)
+                {
+                    state.Dropping = true;
+                    state.DropFrom = before;
+                }
+                state.DropSlowFor = 0f;
+            }
+            else if (state.Dropping)
+            {
+                state.DropSlowFor += dt;
+                if (state.DropSlowFor > DROP_PAUSE || downSpeed <= -DROP_MIN_SPEED) state.Dropping = false;
+            }
+
             if (height > GROUNDED_HEIGHT)
             {
                 state.Airborne = true;
-                if (height > state.MaxHeight) state.MaxHeight = height;
                 return;
             }
 
             if (!state.Airborne) return;
 
             // Landed.
-            float fellFrom = state.MaxHeight;
             state.Airborne = false;
-            state.MaxHeight = 0f;
+            if (!state.Dropping) return;   // lowered onto the ice, not brought down on it
+            float fell = state.DropFrom - height;
+            state.Dropping = false;
 
             float minHeight = cfg.StickFlexSlamMinHeight;
             if (!(minHeight >= GROUNDED_HEIGHT)) minHeight = GROUNDED_HEIGHT;
-            if (fellFrom < minHeight) return;
+            if (!(fell >= minHeight)) return;
 
-            float strength = Curve(state.PeakDownSpeed, cfg.StickFlexSlamMinSpeed, cfg.StickFlexSlamFullSpeed);
-            if (strength <= 0f) return;
+            // How far it came down: nothing at StickFlexSlamMinHeight, everything from
+            // StickFlexSlamFullHeight. A full height that is not above the minimum asks
+            // for nothing more than the minimum.
+            float fullHeight = cfg.StickFlexSlamFullHeight;
+            float heightShare = fullHeight > minHeight ? Mathf.Clamp01((fell - minHeight) / (fullHeight - minHeight)) : 1f;
+
+            float strength = Curve(state.PeakDownSpeed, cfg.StickFlexSlamMinSpeed, cfg.StickFlexSlamFullSpeed) * heightShare;
+            if (!(strength > 0f)) return;
 
             // A second, softer landing does not take away what a harder one loaded.
             if (strength >= SlamNow(state, cfg, now))
             {
                 state.SlamStrength = strength;
                 state.SlamSpeed = state.PeakDownSpeed;
+                state.SlamHeight = fell;
                 state.SlamAt = now;
             }
         }
@@ -575,6 +616,7 @@ namespace CompetitivePuckTweaks.src
                            * TimeShare(cfg, swingSeconds);
             float slam = SlamNow(state, cfg, now);
             float slamSpeed = state.SlamSpeed;
+            float slamHeight = state.SlamHeight;
 
             float bonus = Mathf.Max(0f, cfg.StickFlexMomentumBonus) * momentum
                         + Mathf.Max(0f, cfg.StickFlexSlamBonus) * slam;
@@ -625,7 +667,7 @@ namespace CompetitivePuckTweaks.src
             }
 
             if (cfg.DebugStickFlex)
-                Report(stick, struck, swing, swingSeconds, momentum, slamSpeed, slam, swingSpeed, speedBefore, speedAfter);
+                Report(stick, struck, swing, swingSeconds, momentum, slamSpeed, slamHeight, slam, swingSpeed, speedBefore, speedAfter);
         }
 
         /// <summary>
@@ -860,7 +902,7 @@ namespace CompetitivePuckTweaks.src
 
         // ── debug (DebugStickFlex) ──────────────────────────────────────────
 
-        private static void Report(Stick stick, bool struck, float swing, float swingSeconds, float momentum, float slamSpeed, float slam,
+        private static void Report(Stick stick, bool struck, float swing, float swingSeconds, float momentum, float slamSpeed, float slamHeight, float slam,
                                    float swingSpeed, float speedBefore, float speedAfter)
         {
             try
@@ -871,7 +913,7 @@ namespace CompetitivePuckTweaks.src
                 string text = "Flex " + (struck ? "strike" : "carry")
                             + ": swing " + swing.ToString("0.00") + " m in " + swingSeconds.ToString("0.00") + " s ("
                             + Mathf.RoundToInt(momentum * 100f) + "%)"
-                            + ", slam " + (slam > 0f ? slamSpeed.ToString("0.0") + " m/s" : "none")
+                            + ", slam " + (slam > 0f ? slamSpeed.ToString("0.0") + " m/s from " + slamHeight.ToString("0.00") + " m" : "none")
                             + " (" + Mathf.RoundToInt(slam * 100f) + "%)"
                             + ", blade " + swingSpeed.ToString("0.0") + " m/s"
                             + ", puck " + speedBefore.ToString("0.0") + " -> " + speedAfter.ToString("0.0") + " m/s";
