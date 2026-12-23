@@ -76,6 +76,21 @@ namespace DashFallMod.Client
         /// <summary>True once oomtm450PuckMod_CurvedStick is loaded and its live ClientConfig is accessible.</summary>
         public static bool IsAvailable => EnsureResolved() && GetLiveConfigObject() != null;
 
+        /// <summary>False on a Curved Stick from before goalie sticks had a curve of their own.
+        /// The three goalie values are then neither read nor written, so the tab says so instead
+        /// of offering sliders that do nothing.</summary>
+        public static bool SupportsGoalieCurve =>
+            EnsureResolved() && _piGoalieHeel != null && _piGoalieMiddle != null && _piGoalieToe != null;
+
+        /// <summary>False on a Curved Stick from before the blade length was a player setting.</summary>
+        public static bool SupportsBladeLength => EnsureResolved() && _piBladeLength != null;
+
+        /// <summary>False on a Curved Stick from before curves were held to a depth limit (up to
+        /// 0.5.0), where CheckCurveValues only clamps each value and reports nothing. The tab
+        /// then has no limit to show a curve as being within.</summary>
+        public static bool SupportsCurveLimit =>
+            EnsureResolved() && _miCheckCurveValues != null && _miCheckCurveValues.ReturnType == typeof(bool);
+
         public static CurveLimits Limits
         {
             get
@@ -223,36 +238,96 @@ namespace DashFallMod.Client
         /// </summary>
         public static CurveEvaluation Evaluate(CurveSnapshot raw)
         {
+            // The blade starts out as the curve that was asked for, and each step below only
+            // replaces that with something better. It used to start out as zeros, with every
+            // step inside one try block, so anything going wrong in any of them left a straight
+            // blade that never moved while the status line and SAVE & APPLY carried on working.
             var eval = new CurveEvaluation
             {
                 Legal = raw,
-                LegalSkaterF = new float[4],
-                RawSkaterF = new float[4],
-                LegalGoalieF = new float[3],
-                RawGoalieF = new float[3],
+                RawSkaterF = new float[]
+                {
+                    raw.HeelCurve / CURVE_UNITS, raw.MiddleCurve / CURVE_UNITS,
+                    raw.ToeCurve / CURVE_UNITS, raw.TipCurve / CURVE_UNITS,
+                },
+                RawGoalieF = new float[]
+                {
+                    raw.GoalieHeelCurve / CURVE_UNITS, raw.GoalieMiddleCurve / CURVE_UNITS,
+                    raw.GoalieToeCurve / CURVE_UNITS,
+                },
             };
+            eval.LegalSkaterF = (float[])eval.RawSkaterF.Clone();
+            eval.LegalGoalieF = (float[])eval.RawGoalieF.Clone();
 
             if (!EnsureResolved()) return eval;
 
+            // 1. The curve as asked for, through Curved Stick's own int-to-angle conversion.
             try
             {
-                object rawObj = CreateConfigObject(raw);
-                eval.RawSkaterF = ReadSkaterFloats(rawObj);
+                eval.RawSkaterF = ReadSkaterFloats(CreateConfigObject(raw));
                 eval.RawGoalieF = ReadRequestedGoalieFloats(raw);
+                eval.LegalSkaterF = (float[])eval.RawSkaterF.Clone();
+                eval.LegalGoalieF = (float[])eval.RawGoalieF.Clone();
+            }
+            catch (Exception e) { WarnOnce("reading the requested curve", e); }
 
-                object legalObj = CreateConfigObject(raw);
-                if (_miCheckCurveValues != null)
-                    eval.SkaterScaled = (bool)_miCheckCurveValues.Invoke(legalObj, null);
-                if (_miCheckGoalieCurveValues != null)
-                    eval.GoalieScaled = (bool)_miCheckGoalieCurveValues.Invoke(legalObj, null);
-
+            // 2. The skater curve after Curved Stick's own limits.
+            object legalObj = null;
+            try
+            {
+                legalObj = CreateConfigObject(raw);
+                eval.SkaterScaled = InvokeLimitCheck(_miCheckCurveValues, legalObj);
                 eval.Legal = ReadSnapshot(legalObj);
                 eval.LegalSkaterF = ReadSkaterFloats(legalObj);
-                eval.LegalGoalieF = ReadGoalieFloats(legalObj);
             }
-            catch { }
+            catch (Exception e) { WarnOnce("checking the skater curve", e); }
+
+            // 3. The goalie curve after its limits. A Curved Stick from before goalie curves has
+            // none of this, and the goalie blade stays as asked for.
+            try
+            {
+                if (legalObj != null && SupportsGoalieCurve)
+                {
+                    eval.GoalieScaled = InvokeLimitCheck(_miCheckGoalieCurveValues, legalObj);
+                    eval.Legal = ReadSnapshot(legalObj);
+                    if (_miGetGoalieCurve != null) eval.LegalGoalieF = ReadGoalieFloats(legalObj);
+                }
+            }
+            catch (Exception e) { WarnOnce("checking the goalie curve", e); }
 
             return eval;
+        }
+
+        // Curved Stick's curve values are thousandths of the number its rig turns a joint by
+        // (HeelCurveF is HeelCurve / 1000f in every version). Only used where its own
+        // conversion cannot be read.
+        private const float CURVE_UNITS = 1000f;
+
+        /// <summary>
+        /// Runs one of Curved Stick's limit checks and says whether it lowered the curve.
+        ///
+        /// Not a plain cast of the result to bool. Up to Curved Stick 0.5.0 CheckCurveValues only
+        /// clamps and returns nothing; the depth limit, and the bool that reports it, came after.
+        /// Invoke gives null for a method that returns nothing, and casting that to bool throws,
+        /// which is what froze the drawing for every player on one of those versions.
+        /// </summary>
+        private static bool InvokeLimitCheck(MethodInfo check, object cfg)
+        {
+            if (check == null) return false;
+            return check.Invoke(cfg, null) is bool lowered && lowered;
+        }
+
+        private static bool _warned;
+
+        // One line per session, so a preview that falls back is never silent again but a broken
+        // lookup does not write to the log on every slider tick either.
+        private static void WarnOnce(string what, Exception e)
+        {
+            if (_warned) return;
+            _warned = true;
+            Exception inner = e is TargetInvocationException && e.InnerException != null ? e.InnerException : e;
+            Debug.LogWarning("[COMPADJUST] Curve tab: " + what + " failed, the preview shows the curve as asked for. "
+                + inner.GetType().Name + ": " + inner.Message);
         }
 
         /// <summary>
@@ -344,10 +419,10 @@ namespace DashFallMod.Client
         {
             return new float[]
             {
-                GetFloat(cfg, _piHeelF),
-                GetFloat(cfg, _piMiddleF),
-                GetFloat(cfg, _piToeF),
-                GetFloat(cfg, _piTipF),
+                GetCurveF(cfg, _piHeelF, _piHeel),
+                GetCurveF(cfg, _piMiddleF, _piMiddle),
+                GetCurveF(cfg, _piToeF, _piToe),
+                GetCurveF(cfg, _piTipF, _piTip),
             };
         }
 
@@ -357,9 +432,9 @@ namespace DashFallMod.Client
             if (goalieCfg == null) return new float[3];
             return new float[]
             {
-                GetFloat(goalieCfg, _piHeelF),
-                GetFloat(goalieCfg, _piMiddleF),
-                GetFloat(goalieCfg, _piToeF),
+                GetCurveF(goalieCfg, _piHeelF, _piHeel),
+                GetCurveF(goalieCfg, _piMiddleF, _piMiddle),
+                GetCurveF(goalieCfg, _piToeF, _piToe),
             };
         }
 
@@ -376,15 +451,20 @@ namespace DashFallMod.Client
             SetInt(scratch, _piToe, s.GoalieToeCurve);
             return new float[]
             {
-                GetFloat(scratch, _piHeelF),
-                GetFloat(scratch, _piMiddleF),
-                GetFloat(scratch, _piToeF),
+                GetCurveF(scratch, _piHeelF, _piHeel),
+                GetCurveF(scratch, _piMiddleF, _piMiddle),
+                GetCurveF(scratch, _piToeF, _piToe),
             };
         }
 
         private static int GetInt(object obj, PropertyInfo pi) => pi != null ? (int)pi.GetValue(obj, null) : 0;
         private static void SetInt(object obj, PropertyInfo pi, int val) { if (pi != null && pi.CanWrite) pi.SetValue(obj, val, null); }
         private static float GetFloat(object obj, PropertyInfo pi) => pi != null ? (float)pi.GetValue(obj, null) : 0f;
+
+        // The angle form of one curve value: Curved Stick's own property where it has one, the
+        // same division where it does not, so a missing property cannot flatten the drawing.
+        private static float GetCurveF(object obj, PropertyInfo piF, PropertyInfo piInt)
+            => piF != null ? (float)piF.GetValue(obj, null) : GetInt(obj, piInt) / CURVE_UNITS;
 
         private static int ReadIntConst(Type t, string name, int fallback)
         {

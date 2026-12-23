@@ -29,6 +29,9 @@ namespace DashFallMod.Client
         private BladeSchematicElement _curveSchematic;
         private UITK.Label _curveStatusLabel;
 
+        // Shown on a row the installed Curved Stick is too old to back.
+        private const string CURVE_NEEDS_NEWER_MOD = "NEEDS A NEWER CURVED STICK";
+
         // Set by the /curveui chat command and served on the next Update, not opened from inside
         // the chat's own send call: the chat is still focused and closing at that point, and a
         // panel opened under it would take its cursor snapshot from the chat's state.
@@ -237,13 +240,19 @@ namespace DashFallMod.Client
                 // when there is one to name.
                 var lengthSec = AddCfgSection(_actionsSection, "Blade dimensions");
                 string lengthOffReason = null;
-                if (!bladeLengthAllowed)
+                if (!CurvedStickBridge.SupportsBladeLength)
+                {
+                    // An installed Curved Stick from before the blade length existed: there is
+                    // nothing for the slider to write to, whatever the server allows.
+                    lengthOffReason = CURVE_NEEDS_NEWER_MOD;
+                }
+                else if (!bladeLengthAllowed)
                 {
                     var nm = Unity.Netcode.NetworkManager.Singleton;
                     bool onModdedServer = (nm != null && nm.IsServer) || PoncePuck.Keybinds.ServerBridge.HasReceivedFeatures;
                     lengthOffReason = onModdedServer ? "DISABLED BY SERVER" : "ONLY ON A SERVER THAT ALLOWS IT";
-                    if (lengthSec.childCount > 0) lengthSec[0].style.opacity = 0.7f;
                 }
+                if (lengthOffReason != null && lengthSec.childCount > 0) lengthSec[0].style.opacity = 0.7f;
                 lengthSec.Add(MakeCurveSliderRow("BLADE LENGTH (%)", "Stretches the skater blade along its length without changing thickness",
                     limits.BladeLengthMin, limits.BladeLengthMax,
                     () => _curveEdit.BladeLength, v => _curveEdit.BladeLength = v,
@@ -255,17 +264,26 @@ namespace DashFallMod.Client
                 var goalieSec = AddCfgSection(_actionsSection, "Goalie curve",
                     "Saved separately from skater curves. Goalie sticks have no tip curve and a 1.5 cm depth limit.");
 
+                // An installed Curved Stick from before goalie sticks had their own curve keeps
+                // none of these three values: the sliders moved, SAVE & APPLY sent nothing for
+                // them, and they sprang back to 0.
+                string goalieOffReason = CurvedStickBridge.SupportsGoalieCurve ? null : CURVE_NEEDS_NEWER_MOD;
+                if (goalieOffReason != null && goalieSec.childCount > 0) goalieSec[0].style.opacity = 0.7f;
+
                 goalieSec.Add(MakeCurveSliderRow("GOALIE HEEL CURVE", "Goalie blade curve near the heel",
                     limits.HeelMin, limits.HeelMax,
-                    () => _curveEdit.GoalieHeelCurve, v => _curveEdit.GoalieHeelCurve = v));
+                    () => _curveEdit.GoalieHeelCurve, v => _curveEdit.GoalieHeelCurve = v,
+                    disabledReason: goalieOffReason));
 
                 goalieSec.Add(MakeCurveSliderRow("GOALIE MIDDLE CURVE", "Goalie blade curve across the middle",
                     limits.MiddleMin, limits.MiddleMax,
-                    () => _curveEdit.GoalieMiddleCurve, v => _curveEdit.GoalieMiddleCurve = v));
+                    () => _curveEdit.GoalieMiddleCurve, v => _curveEdit.GoalieMiddleCurve = v,
+                    disabledReason: goalieOffReason));
 
                 goalieSec.Add(MakeCurveSliderRow("GOALIE TOE CURVE", "Goalie blade curve toward the toe",
                     limits.ToeMin, limits.ToeMax,
-                    () => _curveEdit.GoalieToeCurve, v => _curveEdit.GoalieToeCurve = v));
+                    () => _curveEdit.GoalieToeCurve, v => _curveEdit.GoalieToeCurve = v,
+                    disabledReason: goalieOffReason));
             }
 
             RefreshCurveSchematicAndStatus();
@@ -410,7 +428,8 @@ namespace DashFallMod.Client
                     limits.BladeLengthMax,
                     isGoalie: false,
                     isRightHanded: _curvePreviewRightHanded,
-                    limitExceeded: eval.SkaterScaled);
+                    limitExceeded: eval.SkaterScaled,
+                    hasLimit: CurvedStickBridge.SupportsCurveLimit);
 
                 if (!string.IsNullOrEmpty(_curveStatusText))
                 {
@@ -441,7 +460,8 @@ namespace DashFallMod.Client
                     maxBladeLengthPercent: limits.BladeLengthMax,
                     isGoalie: true,
                     isRightHanded: _curvePreviewRightHanded,
-                    limitExceeded: eval.GoalieScaled);
+                    limitExceeded: eval.GoalieScaled,
+                    hasLimit: CurvedStickBridge.SupportsGoalieCurve);
 
                 if (!string.IsNullOrEmpty(_curveStatusText))
                 {
