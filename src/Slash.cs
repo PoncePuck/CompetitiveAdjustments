@@ -9,6 +9,26 @@
 // effect of the hit grows in a straight line, and from SlashVanillaFrom (the middle of
 // the stick by default) down to the blade the collision is untouched.
 //
+// With SlashVanillaFromBlade on (the default) the vanilla part is the blade and nothing
+// else: the place where each stick's own blade starts, measured from its blade
+// colliders when the stick is registered, takes the place of SlashVanillaFrom for that
+// stick. A fraction cannot say "the blade": it sits at a different place on a goalie
+// stick, and on a stick whose blade another mod has made longer. A stick whose blade
+// cannot be found keeps SlashVanillaFrom.
+//
+// PASSING THROUGH (SlashPassThrough). The rule above only shifts weight between the
+// two sticks: the heavier side wins, and two sticks that meet at the same height weigh
+// the same and lock however hard they are pushed, as in vanilla. So above the vanilla
+// part there is a second rule: two sticks pushed into each other hard enough go
+// through each other. "Hard enough" is measured in metres. Every stick is pulled toward
+// where its player aims it, and how far it is from there is what it pushes with. At
+// the point where the two sticks touch, the gap between where the two players want
+// that point of their stick to be, taken along the line the sticks press on, is how
+// far the two aims would drive the sticks through each other. Once that reaches
+// SlashPassThroughPush the contact is dropped, and it stays dropped until the sticks
+// no longer overlap, so a stick is never caught halfway through. Only where neither
+// stick is touched on its vanilla part: a blade always blocks.
+//
 // It is done with PhysX contact modification: for each stick-on-stick contact, the
 // struck stick's inverse mass and inverse inertia are scaled by that 0..1 factor for
 // that contact only. Zero makes it infinitely heavy as far as the other stick is
@@ -69,6 +89,21 @@ namespace CompetitivePuckTweaks.src
             public Vector3 KnobLocal;
             public Vector3 TipLocal;
 
+            // Where the blade starts, as a fraction of the way from the knob to the
+            // blade tip. NaN when the stick's blade could not be found.
+            public float BladeStart = float.NaN;
+
+            // Tells this stick apart in the table of sticks passing through each other.
+            public int Serial;
+
+            // How far the stick is from where its player aims it, refreshed every
+            // physics tick, in world space: the shaft handle, the way from it to the
+            // blade handle, how far the shaft handle is from its target, and how that
+            // changes on the way to the blade handle.
+            public bool HasPull;
+            public Vector3 ShaftHandle, HandleSpan, ShaftPull, PullSpan;
+            public float HandleSpanSqr;
+
             // Refreshed every physics tick, in world space.
             public Vector3 Knob;
             public Vector3 Axis;          // knob -> blade tip
@@ -102,6 +137,7 @@ namespace CompetitivePuckTweaks.src
             public int TrHitSteps, TrCcdSteps, TrHeld, TrMoved, TrPutBack, TrUntrusted, TrSwitchedOff;
             public int TrMixed, TrMixedSoft, TrMixedWorld, TrMixedPuck, TrMixedMoving;
             public float TrWorstLinear, TrWorstAngular;
+            public int TrPassed;
             public int TrFree, TrFreeMatched;
             public float TrFreeWorstLinear, TrFreeWorstAngular, TrFreeWorstPosition, TrFreeWorstRotation;
         }
@@ -140,11 +176,38 @@ namespace CompetitivePuckTweaks.src
         private static volatile bool _active;
         private static volatile bool _putBack;
         private static volatile bool _trace;
+        private static volatile bool _vanillaFromBlade;
+        private static volatile bool _passThrough;
+        private static float _passThroughPush;
         private static float _immovableUntil;
         private static float _vanillaFrom;
 
         private static bool _subscribed;
         private static bool _anyPredicted;
+
+        // Sticks going through each other (SlashPassThrough): for each pair of sticks,
+        // the physics step in which the pass was last kept alive. Read and written from
+        // the contact callback, which may not be on the main thread, so under a lock.
+        private static readonly Dictionary<long, int> _passing = new Dictionary<long, int>();
+        private static readonly List<long> _passingScratch = new List<long>();
+        private static volatile int _step;
+        private static int _nextSerial;
+
+        // A pass is kept alive by a push that is still hard enough, or by the two
+        // sticks still overlapping by more than this. Once neither holds it lapses.
+        private const float PassKeepDepth = 0.005f; // m
+
+        // Physics steps a pass outlives the last time it was kept alive. More than one,
+        // because a pair of colliders is not offered on every step while it chatters.
+        private const int PassGraceSteps = 2;
+
+        // The lowest push the config may ask for. Below this two sticks resting on
+        // each other would already count as pushed hard.
+        private const float MinPassThroughPush = 0.05f; // m
+        private const float DefaultPassThroughPush = 0.5f;
+
+        // How far past either handle the pull is still read off the line through the two.
+        private const float PullOvershoot = 0.5f;
 
         // A stick Register could not take: when Snapshot may try it again, and whether
         // the reason has been logged. Without these a stick that cannot be measured was
@@ -200,7 +263,7 @@ namespace CompetitivePuckTweaks.src
             List<Collider> colliders = Collect(stick);
             if (colliders.Count == 0) return;
 
-            if (!TryMeasure(stick, colliders, out Vector3 knobLocal, out Vector3 tipLocal))
+            if (!TryMeasure(stick, colliders, out Vector3 knobLocal, out Vector3 tipLocal, out float bladeStart))
             {
                 if (_loggedUnmeasurable.Add(stick.GetEntityId()))
                     PluginCore.LogError("Slash: could not measure a stick, so slash does not apply to it.");
@@ -217,6 +280,8 @@ namespace CompetitivePuckTweaks.src
                 NextRescanTime = Time.fixedTime + RescanInterval,
                 KnobLocal = knobLocal,
                 TipLocal = tipLocal,
+                BladeStart = bladeStart,
+                Serial = ++_nextSerial,
             };
             // Without this flag PhysX never offers the pair for modification.
             foreach (Collider c in colliders) c.hasModifiableContacts = true;
@@ -294,9 +359,11 @@ namespace CompetitivePuckTweaks.src
         /// where the game holds the stick, not where it ends, so the ends are taken from
         /// how far the colliders actually reach along that line.
         /// </summary>
-        private static bool TryMeasure(Stick stick, List<Collider> colliders, out Vector3 knobLocal, out Vector3 tipLocal)
+        private static bool TryMeasure(Stick stick, List<Collider> colliders, out Vector3 knobLocal, out Vector3 tipLocal,
+                                       out float bladeStart)
         {
             knobLocal = tipLocal = Vector3.zero;
+            bladeStart = float.NaN;
 
             Vector3 origin = stick.ShaftHandleLocalPosition;
             Vector3 toBlade = stick.BladeHandleLocalPosition - origin;
@@ -321,7 +388,82 @@ namespace CompetitivePuckTweaks.src
 
             knobLocal = origin + dir * min;
             tipLocal = origin + dir * max;
+            bladeStart = MeasureBladeStart(stick, colliders, origin, dir, min, max);
             return true;
+        }
+
+        // A blade that would start before this fraction of the stick, or after that
+        // one, was misread, and SlashVanillaFrom is used for the stick instead.
+        private const float BladeStartMin = 0.4f;
+        private const float BladeStartMax = 0.99f;
+
+        /// <summary>
+        /// Where the blade starts along the knob to tip line, as a fraction of it: the
+        /// end nearest the knob of everything that makes up the blade. The blade is the
+        /// game's blade collider and whatever shares its object (CurvedStick puts the
+        /// slices of its curved blade there), plus anything tagged as a blade. Rolling
+        /// the blade turns it about this same line, so the answer holds at any roll.
+        /// NaN when there is no such collider or the answer makes no sense.
+        /// </summary>
+        private static float MeasureBladeStart(Stick stick, List<Collider> colliders, Vector3 origin, Vector3 dir,
+                                               float min, float max)
+        {
+            try
+            {
+                StickMesh stickMesh = stick.StickMesh;
+                Collider gameBlade = stickMesh != null ? stickMesh.BladeCollider : null;
+                GameObject bladeObject = gameBlade != null ? gameBlade.gameObject : null;
+
+                float start = float.PositiveInfinity;
+                foreach (Collider c in colliders)
+                {
+                    if (c == null) continue;
+                    if (c.gameObject != bladeObject && !c.CompareTag("Stick Blade")) continue;
+
+                    // The mesh itself where it can be read: a blade stands at an angle
+                    // to the shaft, and the corners of its box reach back further up the
+                    // stick than the blade does.
+                    Transform t = c.transform;
+                    Mesh mesh = c is MeshCollider meshCollider ? meshCollider.sharedMesh : null;
+                    Vector3[] points = mesh != null && mesh.isReadable ? mesh.vertices : null;
+                    if (points == null || points.Length == 0)
+                    {
+                        if (!TryLocalBounds(c, out Bounds b)) continue;
+                        points = new Vector3[8];
+                        for (int i = 0; i < 8; i++)
+                            points[i] = b.center + Vector3.Scale(b.extents,
+                                new Vector3((i & 1) == 0 ? -1f : 1f, (i & 2) == 0 ? -1f : 1f, (i & 4) == 0 ? -1f : 1f));
+                    }
+
+                    for (int i = 0; i < points.Length; i++)
+                    {
+                        Vector3 inStick = stick.transform.InverseTransformPoint(t.TransformPoint(points[i]));
+                        float along = Vector3.Dot(inStick - origin, dir);
+                        if (along < start) start = along;
+                    }
+                }
+                if (float.IsInfinity(start)) return float.NaN;
+
+                float fraction = (start - min) / (max - min);
+                return fraction >= BladeStartMin && fraction <= BladeStartMax ? fraction : float.NaN;
+            }
+            catch
+            {
+                return float.NaN;
+            }
+        }
+
+        /// <summary>
+        /// Where the vanilla part of <paramref name="stick"/> starts: at its blade when
+        /// that is asked for and known, at SlashVanillaFrom otherwise. Never before the
+        /// end of the immovable part, which wins where the two overlap.
+        /// </summary>
+        private static float VanillaFrom(StickInfo stick, bool fromBlade, float immovableUntil, float vanillaFrom)
+        {
+            if (!fromBlade) return vanillaFrom;
+            float blade = stick.BladeStart;
+            if (!(blade > 0f)) return vanillaFrom;
+            return blade > immovableUntil ? blade : immovableUntil;
         }
 
         // A collider's bounds in its own space. Collider.bounds is world-space and
@@ -368,6 +510,12 @@ namespace CompetitivePuckTweaks.src
                 _immovableUntil = immovableUntil;
                 _vanillaFrom = Mathf.Max(Mathf.Clamp01(cfg.SlashVanillaFrom), immovableUntil);
                 _putBack = cfg.SlashPutBack;
+                _vanillaFromBlade = cfg.SlashVanillaFromBlade;
+                // Written this way round so a NaN in the config falls back too.
+                float push = cfg.SlashPassThroughPush;
+                if (!(push >= MinPassThroughPush)) push = float.IsNaN(push) ? DefaultPassThroughPush : MinPassThroughPush;
+                _passThroughPush = push;
+                _passThrough = cfg.SlashPassThrough;
                 _trace = TraceEnabled;
             }
             _active = active;
@@ -402,6 +550,27 @@ namespace CompetitivePuckTweaks.src
             info.AxisSqrLength = info.Axis.sqrMagnitude;
             info.HasPose = info.AxisSqrLength > 1e-6f;
 
+            // Where the stick is against where it is aimed, for the pass-through rule.
+            // The targets are placed by the positioner's own tick, which may come after
+            // this one: a tick old at worst.
+            info.HasPull = false;
+            if (_passThrough)
+            {
+                StickPositioner positioner = stick.StickPositioner;
+                if (positioner != null)
+                {
+                    Vector3 shaftHandle = stick.ShaftHandlePosition;
+                    Vector3 bladeHandle = stick.BladeHandlePosition;
+                    Vector3 shaftPull = positioner.ShaftTargetPosition - shaftHandle;
+                    info.ShaftHandle = shaftHandle;
+                    info.HandleSpan = bladeHandle - shaftHandle;
+                    info.HandleSpanSqr = info.HandleSpan.sqrMagnitude;
+                    info.ShaftPull = shaftPull;
+                    info.PullSpan = positioner.BladeTargetPosition - bladeHandle - shaftPull;
+                    info.HasPull = info.HandleSpanSqr > 1e-6f;
+                }
+            }
+
             if (_trace)
             {
                 if (!info.Described) Describe(stick, info);
@@ -431,6 +600,7 @@ namespace CompetitivePuckTweaks.src
             }
             _active = false;
             _anyPredicted = false;
+            lock (_passing) _passing.Clear();
             _byBody.Clear();
             _byStick.Clear();
             _retryRegisterAt.Clear();
@@ -469,6 +639,9 @@ namespace CompetitivePuckTweaks.src
             {
                 float immovableUntil = _immovableUntil;
                 float vanillaFrom = _vanillaFrom;
+                bool fromBlade = _vanillaFromBlade;
+                bool passThrough = _passThrough;
+                float passThroughPush = _passThroughPush;
 
                 for (int i = 0; i < pairs.Length; i++)
                 {
@@ -523,8 +696,26 @@ namespace CompetitivePuckTweaks.src
                         continue;
                     }
 
-                    float scaleA = Movability(Along(a, point), immovableUntil, vanillaFrom);
-                    float scaleB = Movability(Along(b, point), immovableUntil, vanillaFrom);
+                    float alongA = Along(a, point), alongB = Along(b, point);
+                    float vanillaFromA = VanillaFrom(a, fromBlade, immovableUntil, vanillaFrom);
+                    float vanillaFromB = VanillaFrom(b, fromBlade, immovableUntil, vanillaFrom);
+
+                    // Neither stick touched on its vanilla part, and pushed into each
+                    // other hard enough (or already on their way through): no contact.
+                    if (passThrough && alongA < vanillaFromA && alongB < vanillaFromB
+                        && Passes(a, b, point, pair.GetNormal(0), nearest, passThroughPush))
+                    {
+                        for (int j = 0; j < count; j++) pair.IgnoreContact(j);
+                        if (_trace)
+                        {
+                            Interlocked.Increment(ref a.TrPassed);
+                            Interlocked.Increment(ref b.TrPassed);
+                        }
+                        continue;
+                    }
+
+                    float scaleA = Movability(alongA, immovableUntil, vanillaFromA);
+                    float scaleB = Movability(alongB, immovableUntil, vanillaFromB);
                     if (scaleA > 0f) Interlocked.Increment(ref a.StepPairsMovable);
                     else Interlocked.Increment(ref a.StepPairsImmovable);
                     if (scaleB > 0f) Interlocked.Increment(ref b.StepPairsMovable);
@@ -561,6 +752,49 @@ namespace CompetitivePuckTweaks.src
             if (ccd) Interlocked.Increment(ref stick.StepCcd);
         }
 
+        /// <summary>
+        /// Whether two sticks touching at <paramref name="point"/> go through each other
+        /// this step: they are pushed into each other by <paramref name="limit"/> metres
+        /// or more, or they were a moment ago and have not come apart yet.
+        /// </summary>
+        private static bool Passes(StickInfo a, StickInfo b, Vector3 point, Vector3 normal, float nearest, float limit)
+        {
+            // How far apart the two players want this point of their sticks, along the
+            // line the sticks press on. Either sign: two sticks pulled apart that hard
+            // are leaving each other anyway, and dropping their contact changes nothing.
+            bool hard = false;
+            if (a.HasPull && b.HasPull)
+            {
+                float push = Mathf.Abs(Vector3.Dot(PullAt(a, point) - PullAt(b, point), normal));
+                hard = push >= limit;
+            }
+
+            long key = a.Serial < b.Serial ? ((long)a.Serial << 32) | (uint)b.Serial : ((long)b.Serial << 32) | (uint)a.Serial;
+            int step = _step;
+            lock (_passing)
+            {
+                bool alive = _passing.TryGetValue(key, out int last) && step - last <= PassGraceSteps;
+                if (hard || (alive && nearest < -PassKeepDepth))
+                {
+                    _passing[key] = step;
+                    return true;
+                }
+                // Still alive, but nothing keeps it so: the sticks are almost clear of
+                // each other. Dropped for the rest of its grace, so that every pair of
+                // colliders of the two sticks comes back in the same step.
+                return alive;
+            }
+        }
+
+        // How far a point of the stick is from where its player aims it: read off the
+        // line between the two handles, each of which the game pulls to its own target.
+        private static Vector3 PullAt(StickInfo s, Vector3 worldPoint)
+        {
+            float u = Vector3.Dot(worldPoint - s.ShaftHandle, s.HandleSpan) / s.HandleSpanSqr;
+            u = Mathf.Clamp(u, -PullOvershoot, 1f + PullOvershoot);
+            return s.ShaftPull + s.PullSpan * u;
+        }
+
         // Position of a world point along a stick: 0 at the knob, 1 at the blade tip.
         private static float Along(StickInfo s, Vector3 worldPoint) =>
             Mathf.Clamp01(Vector3.Dot(worldPoint - s.Knob, s.Axis) / s.AxisSqrLength);
@@ -591,6 +825,12 @@ namespace CompetitivePuckTweaks.src
         {
             _anyPredicted = false;
             if (!_active || dt <= 0f) return;
+
+            // Counted here, on the main thread, between two steps: the contact callback
+            // only reads it. Passes nothing has kept alive are dropped now and then.
+            int step = _step + 1;
+            _step = step;
+            if (step % 512 == 0) ForgetOldPasses(step);
 
             try
             {
@@ -645,6 +885,19 @@ namespace CompetitivePuckTweaks.src
                 }
             }
             catch { }
+        }
+
+        private static void ForgetOldPasses(int step)
+        {
+            lock (_passing)
+            {
+                if (_passing.Count == 0) return;
+                _passingScratch.Clear();
+                foreach (KeyValuePair<long, int> entry in _passing)
+                    if (step - entry.Value > PassGraceSteps) _passingScratch.Add(entry.Key);
+                for (int i = 0; i < _passingScratch.Count; i++) _passing.Remove(_passingScratch[i]);
+                _passingScratch.Clear();
+            }
         }
 
         /// <summary>
@@ -791,10 +1044,17 @@ namespace CompetitivePuckTweaks.src
                 float length = (info.TipLocal - info.KnobLocal).magnitude;
                 float handles = (stick.BladeHandleLocalPosition - stick.ShaftHandleLocalPosition).magnitude;
                 Rigidbody rb = info.Body;
+                bool fromBlade = _vanillaFromBlade;
+                float vanillaFrom = VanillaFrom(info, fromBlade, _immovableUntil, _vanillaFrom);
+                string blade = float.IsNaN(info.BladeStart)
+                    ? "its blade could not be found"
+                    : $"its blade starts {length * info.BladeStart:F2} m from the knob ({info.BladeStart:F2} of the way)";
                 Debug.Log($"[COMPADJUST][SlashTrace] t={Time.time:F2} {Who(stick)} measured: {length:F2} m from knob to blade tip " +
-                          $"(the game's two handles are {handles:F2} m apart), so it cannot be moved over its first " +
-                          $"{length * _immovableUntil:F2} m from the knob and is vanilla from {length * _vanillaFrom:F2} m on " +
-                          $"(SlashImmovableUntil {_immovableUntil:F2}, SlashVanillaFrom {_vanillaFrom:F2}). " +
+                          $"(the game's two handles are {handles:F2} m apart), {blade}, so it cannot be moved over its first " +
+                          $"{length * _immovableUntil:F2} m from the knob and is vanilla from {length * vanillaFrom:F2} m on " +
+                          $"(SlashImmovableUntil {_immovableUntil:F2}, SlashVanillaFrom {_vanillaFrom:F2}, " +
+                          $"SlashVanillaFromBlade {(fromBlade ? "on" : "off")}, SlashPassThrough " +
+                          $"{(_passThrough ? $"on at {_passThroughPush:F2} m" : "off")}). " +
                           $"Colliders: {parts}. Rigidbody: mass {rb.mass:F2}, collision detection {rb.collisionDetectionMode}, " +
                           $"max angular velocity {rb.maxAngularVelocity:F1} rad/s, physics stepped by {Physics.simulationMode}, " +
                           $"step {Time.fixedDeltaTime * 1000f:F1} ms. SlashPutBack {(_putBack ? "on" : "OFF")}.");
@@ -814,8 +1074,14 @@ namespace CompetitivePuckTweaks.src
             info.TraceNextLog = now + TraceInterval;
 
             int hits = info.TrHitSteps;
+            int passed = Interlocked.Exchange(ref info.TrPassed, 0);
             try
             {
+                if (passed > 0)
+                    Debug.Log($"[COMPADJUST][SlashTrace] t={Time.time:F2} {Who(stick)}, last {TraceInterval:F0} s: went through " +
+                              $"another stick, or let one through, on {passed} contacts (SlashPassThrough, pushed " +
+                              $"{_passThroughPush:F2} m or more into each other).");
+
                 if (hits > 0)
                 {
                     bool trusted = info.MatchingSteps >= TrustAfterSteps;

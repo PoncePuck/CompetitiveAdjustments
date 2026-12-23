@@ -216,6 +216,29 @@ namespace CompetitiveAdjustments {
         public bool SlashDisabled = false;
         public float SlashImmovableUntil = 0.25f;
         public float SlashVanillaFrom = 0.62f;
+        // True: the vanilla part of a stick is its blade and nothing else.  Where each
+        // stick's own blade starts is measured from its colliders and used in place of
+        // SlashVanillaFrom, so the whole shaft down to the blade gives way to a stick
+        // pushed hard enough against it, less and less easily toward the blade, and
+        // only the blade blocks another stick the way it does in vanilla.  It follows
+        // the stick: a goalie stick, or a blade another mod has made longer, each get
+        // their own.  A stick whose blade cannot be found uses SlashVanillaFrom.
+        // False: SlashVanillaFrom is used for every stick, as before.  Only read while
+        // SlashDisabled is true.  DebugSlashTrace logs where each stick's blade starts.
+        public bool SlashVanillaFromBlade = true;
+        // True: above the vanilla part, two sticks pushed into each other hard enough go
+        // through each other.  How hard is SlashPassThroughPush, in metres: how far the
+        // two players' aims would drive the sticks through each other at the place they
+        // touch.  A stick held 0.5 m short of where its player aims it by a stick that
+        // is where ITS player aims it is pushed 0.5 m.  Once two sticks start to pass
+        // they keep passing until they no longer overlap.  A stick touched on its
+        // vanilla part (its blade, with SlashVanillaFromBlade) never passes.  Raise
+        // the distance to make sticks hold harder, lower it to let them through
+        // sooner; 0.05 is the least.  False: sticks never pass, and two sticks that
+        // meet at the same height lock as they do in vanilla.  Only read while
+        // SlashDisabled is true.
+        public bool SlashPassThrough = true;
+        public float SlashPassThroughPush = 0.5f;
         // Second line of defence for the immovable part. Scaling the contact does not
         // always hold (a hard hit can still move the stick), so after each physics step
         // a stick that was touched only by another stick on its immovable part is put
@@ -769,7 +792,7 @@ namespace CompetitiveAdjustments {
         // Single source of truth for the config schema version.  Bump this
         // whenever fields are added or removed so existing files are migrated
         // (merged onto the current defaults) on the next load.
-        public const int CURRENT_VERSION = 49;
+        public const int CURRENT_VERSION = 50;
         public int ConfigVersion = CURRENT_VERSION;
         // Top-level section enables.  Each gates a whole feature category so
         // a user who only wants one category can disable the others without
@@ -1518,7 +1541,12 @@ namespace CompetitiveAdjustments {
                 || !clean.Contains("\"CurvedStickBladeLengthEnabled\"")
                 // v49: a stick slammed down hard no longer turns end for end.
                 || !clean.Contains("\"StickFlipFix\"")
-                || !clean.Contains("\"StickFlipFixMinDistance\"");
+                || !clean.Contains("\"StickFlipFixMinDistance\"")
+                // v50: with slash disabled, only the blade stays vanilla, and sticks pushed
+                // hard enough above it pass through each other.
+                || !clean.Contains("\"SlashVanillaFromBlade\"")
+                || !clean.Contains("\"SlashPassThrough\"")
+                || !clean.Contains("\"SlashPassThroughPush\"");
         }
 
         // Read the integer ConfigVersion, or -1 if absent/unparseable.  Parsing
