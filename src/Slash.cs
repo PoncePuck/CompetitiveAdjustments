@@ -9,6 +9,13 @@
 // effect of the hit grows in a straight line, and from SlashVanillaFrom (the middle of
 // the stick by default) down to the blade the collision is untouched.
 //
+// With SlashVanillaFromBlade on (the default) the vanilla part is the blade and nothing
+// else: the place where each stick's own blade starts, measured from its blade
+// colliders when the stick is registered, takes the place of SlashVanillaFrom for that
+// stick. A fraction cannot say "the blade": it sits at a different place on a goalie
+// stick, and on a stick whose blade another mod has made longer. A stick whose blade
+// cannot be found keeps SlashVanillaFrom.
+//
 // It is done with PhysX contact modification: for each stick-on-stick contact, the
 // struck stick's inverse mass and inverse inertia are scaled by that 0..1 factor for
 // that contact only. Zero makes it infinitely heavy as far as the other stick is
@@ -68,6 +75,10 @@ namespace CompetitivePuckTweaks.src
             // Fixed at registration, in the stick's own space.
             public Vector3 KnobLocal;
             public Vector3 TipLocal;
+
+            // Where the blade starts, as a fraction of the way from the knob to the
+            // blade tip. NaN when the stick's blade could not be found.
+            public float BladeStart = float.NaN;
 
             // Refreshed every physics tick, in world space.
             public Vector3 Knob;
@@ -140,6 +151,7 @@ namespace CompetitivePuckTweaks.src
         private static volatile bool _active;
         private static volatile bool _putBack;
         private static volatile bool _trace;
+        private static volatile bool _vanillaFromBlade;
         private static float _immovableUntil;
         private static float _vanillaFrom;
 
@@ -200,7 +212,7 @@ namespace CompetitivePuckTweaks.src
             List<Collider> colliders = Collect(stick);
             if (colliders.Count == 0) return;
 
-            if (!TryMeasure(stick, colliders, out Vector3 knobLocal, out Vector3 tipLocal))
+            if (!TryMeasure(stick, colliders, out Vector3 knobLocal, out Vector3 tipLocal, out float bladeStart))
             {
                 if (_loggedUnmeasurable.Add(stick.GetEntityId()))
                     PluginCore.LogError("Slash: could not measure a stick, so slash does not apply to it.");
@@ -217,6 +229,7 @@ namespace CompetitivePuckTweaks.src
                 NextRescanTime = Time.fixedTime + RescanInterval,
                 KnobLocal = knobLocal,
                 TipLocal = tipLocal,
+                BladeStart = bladeStart,
             };
             // Without this flag PhysX never offers the pair for modification.
             foreach (Collider c in colliders) c.hasModifiableContacts = true;
@@ -294,9 +307,11 @@ namespace CompetitivePuckTweaks.src
         /// where the game holds the stick, not where it ends, so the ends are taken from
         /// how far the colliders actually reach along that line.
         /// </summary>
-        private static bool TryMeasure(Stick stick, List<Collider> colliders, out Vector3 knobLocal, out Vector3 tipLocal)
+        private static bool TryMeasure(Stick stick, List<Collider> colliders, out Vector3 knobLocal, out Vector3 tipLocal,
+                                       out float bladeStart)
         {
             knobLocal = tipLocal = Vector3.zero;
+            bladeStart = float.NaN;
 
             Vector3 origin = stick.ShaftHandleLocalPosition;
             Vector3 toBlade = stick.BladeHandleLocalPosition - origin;
@@ -321,7 +336,82 @@ namespace CompetitivePuckTweaks.src
 
             knobLocal = origin + dir * min;
             tipLocal = origin + dir * max;
+            bladeStart = MeasureBladeStart(stick, colliders, origin, dir, min, max);
             return true;
+        }
+
+        // A blade that would start before this fraction of the stick, or after that
+        // one, was misread, and SlashVanillaFrom is used for the stick instead.
+        private const float BladeStartMin = 0.4f;
+        private const float BladeStartMax = 0.99f;
+
+        /// <summary>
+        /// Where the blade starts along the knob to tip line, as a fraction of it: the
+        /// end nearest the knob of everything that makes up the blade. The blade is the
+        /// game's blade collider and whatever shares its object (CurvedStick puts the
+        /// slices of its curved blade there), plus anything tagged as a blade. Rolling
+        /// the blade turns it about this same line, so the answer holds at any roll.
+        /// NaN when there is no such collider or the answer makes no sense.
+        /// </summary>
+        private static float MeasureBladeStart(Stick stick, List<Collider> colliders, Vector3 origin, Vector3 dir,
+                                               float min, float max)
+        {
+            try
+            {
+                StickMesh stickMesh = stick.StickMesh;
+                Collider gameBlade = stickMesh != null ? stickMesh.BladeCollider : null;
+                GameObject bladeObject = gameBlade != null ? gameBlade.gameObject : null;
+
+                float start = float.PositiveInfinity;
+                foreach (Collider c in colliders)
+                {
+                    if (c == null) continue;
+                    if (c.gameObject != bladeObject && !c.CompareTag("Stick Blade")) continue;
+
+                    // The mesh itself where it can be read: a blade stands at an angle
+                    // to the shaft, and the corners of its box reach back further up the
+                    // stick than the blade does.
+                    Transform t = c.transform;
+                    Mesh mesh = c is MeshCollider meshCollider ? meshCollider.sharedMesh : null;
+                    Vector3[] points = mesh != null && mesh.isReadable ? mesh.vertices : null;
+                    if (points == null || points.Length == 0)
+                    {
+                        if (!TryLocalBounds(c, out Bounds b)) continue;
+                        points = new Vector3[8];
+                        for (int i = 0; i < 8; i++)
+                            points[i] = b.center + Vector3.Scale(b.extents,
+                                new Vector3((i & 1) == 0 ? -1f : 1f, (i & 2) == 0 ? -1f : 1f, (i & 4) == 0 ? -1f : 1f));
+                    }
+
+                    for (int i = 0; i < points.Length; i++)
+                    {
+                        Vector3 inStick = stick.transform.InverseTransformPoint(t.TransformPoint(points[i]));
+                        float along = Vector3.Dot(inStick - origin, dir);
+                        if (along < start) start = along;
+                    }
+                }
+                if (float.IsInfinity(start)) return float.NaN;
+
+                float fraction = (start - min) / (max - min);
+                return fraction >= BladeStartMin && fraction <= BladeStartMax ? fraction : float.NaN;
+            }
+            catch
+            {
+                return float.NaN;
+            }
+        }
+
+        /// <summary>
+        /// Where the vanilla part of <paramref name="stick"/> starts: at its blade when
+        /// that is asked for and known, at SlashVanillaFrom otherwise. Never before the
+        /// end of the immovable part, which wins where the two overlap.
+        /// </summary>
+        private static float VanillaFrom(StickInfo stick, bool fromBlade, float immovableUntil, float vanillaFrom)
+        {
+            if (!fromBlade) return vanillaFrom;
+            float blade = stick.BladeStart;
+            if (!(blade > 0f)) return vanillaFrom;
+            return blade > immovableUntil ? blade : immovableUntil;
         }
 
         // A collider's bounds in its own space. Collider.bounds is world-space and
@@ -368,6 +458,7 @@ namespace CompetitivePuckTweaks.src
                 _immovableUntil = immovableUntil;
                 _vanillaFrom = Mathf.Max(Mathf.Clamp01(cfg.SlashVanillaFrom), immovableUntil);
                 _putBack = cfg.SlashPutBack;
+                _vanillaFromBlade = cfg.SlashVanillaFromBlade;
                 _trace = TraceEnabled;
             }
             _active = active;
@@ -469,6 +560,7 @@ namespace CompetitivePuckTweaks.src
             {
                 float immovableUntil = _immovableUntil;
                 float vanillaFrom = _vanillaFrom;
+                bool fromBlade = _vanillaFromBlade;
 
                 for (int i = 0; i < pairs.Length; i++)
                 {
@@ -523,8 +615,8 @@ namespace CompetitivePuckTweaks.src
                         continue;
                     }
 
-                    float scaleA = Movability(Along(a, point), immovableUntil, vanillaFrom);
-                    float scaleB = Movability(Along(b, point), immovableUntil, vanillaFrom);
+                    float scaleA = Movability(Along(a, point), immovableUntil, VanillaFrom(a, fromBlade, immovableUntil, vanillaFrom));
+                    float scaleB = Movability(Along(b, point), immovableUntil, VanillaFrom(b, fromBlade, immovableUntil, vanillaFrom));
                     if (scaleA > 0f) Interlocked.Increment(ref a.StepPairsMovable);
                     else Interlocked.Increment(ref a.StepPairsImmovable);
                     if (scaleB > 0f) Interlocked.Increment(ref b.StepPairsMovable);
@@ -791,10 +883,16 @@ namespace CompetitivePuckTweaks.src
                 float length = (info.TipLocal - info.KnobLocal).magnitude;
                 float handles = (stick.BladeHandleLocalPosition - stick.ShaftHandleLocalPosition).magnitude;
                 Rigidbody rb = info.Body;
+                bool fromBlade = _vanillaFromBlade;
+                float vanillaFrom = VanillaFrom(info, fromBlade, _immovableUntil, _vanillaFrom);
+                string blade = float.IsNaN(info.BladeStart)
+                    ? "its blade could not be found"
+                    : $"its blade starts {length * info.BladeStart:F2} m from the knob ({info.BladeStart:F2} of the way)";
                 Debug.Log($"[COMPADJUST][SlashTrace] t={Time.time:F2} {Who(stick)} measured: {length:F2} m from knob to blade tip " +
-                          $"(the game's two handles are {handles:F2} m apart), so it cannot be moved over its first " +
-                          $"{length * _immovableUntil:F2} m from the knob and is vanilla from {length * _vanillaFrom:F2} m on " +
-                          $"(SlashImmovableUntil {_immovableUntil:F2}, SlashVanillaFrom {_vanillaFrom:F2}). " +
+                          $"(the game's two handles are {handles:F2} m apart), {blade}, so it cannot be moved over its first " +
+                          $"{length * _immovableUntil:F2} m from the knob and is vanilla from {length * vanillaFrom:F2} m on " +
+                          $"(SlashImmovableUntil {_immovableUntil:F2}, SlashVanillaFrom {_vanillaFrom:F2}, " +
+                          $"SlashVanillaFromBlade {(fromBlade ? "on" : "off")}). " +
                           $"Colliders: {parts}. Rigidbody: mass {rb.mass:F2}, collision detection {rb.collisionDetectionMode}, " +
                           $"max angular velocity {rb.maxAngularVelocity:F1} rad/s, physics stepped by {Physics.simulationMode}, " +
                           $"step {Time.fixedDeltaTime * 1000f:F1} ms. SlashPutBack {(_putBack ? "on" : "OFF")}.");
