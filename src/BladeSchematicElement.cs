@@ -134,7 +134,8 @@ namespace DashFallMod.Client
             int maxBladeLengthPercent,
             bool isGoalie,
             bool isRightHanded,
-            bool limitExceeded)
+            bool limitExceeded,
+            bool hasLimit = true)
         {
             int count = isGoalie ? 3 : 4;
             _legalCurves = new float[count];
@@ -159,6 +160,10 @@ namespace DashFallMod.Client
             string roleStr = isGoalie ? "GOALIE" : "SKATER";
             string handStr = isRightHanded ? "RIGHT" : "LEFT";
             _viewBadge.text = "TOP-DOWN  ·  " + roleStr + " (" + handStr + ")";
+
+            // A Curved Stick from before the depth limits has no limit to be within, and saying
+            // WITHIN NHL LIMIT over a blade it will apply exactly as drawn would be a false claim.
+            _limitBadge.style.display = hasLimit ? UITK.DisplayStyle.Flex : UITK.DisplayStyle.None;
 
             if (limitExceeded)
             {
