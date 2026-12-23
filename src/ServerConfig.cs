@@ -238,7 +238,7 @@ namespace CompetitiveAdjustments {
         // meet at the same height lock as they do in vanilla.  Only read while
         // SlashDisabled is true.
         public bool SlashPassThrough = true;
-        public float SlashPassThroughPush = 0.5f;
+        public float SlashPassThroughPush = 1.3f;
         // Second line of defence for the immovable part. Scaling the contact does not
         // always hold (a hard hit can still move the stick), so after each physics step
         // a stick that was touched only by another stick on its immovable part is put
@@ -295,7 +295,7 @@ namespace CompetitiveAdjustments {
         // allows it is 0.43 m in front, so the default 0.2 changes nothing until the
         // aim has overshot by about five degrees.  The distance is held between 0.05
         // and 0.4.  Server only.  False is vanilla.  See src/StickFlipFix.cs.
-        public bool StickFlipFix = true;
+        public bool StickFlipFix = false;
         public float StickFlipFixMinDistance = 0.2f;
 
         // What a stick cannot push or turn: to the stick, that part of another player is
