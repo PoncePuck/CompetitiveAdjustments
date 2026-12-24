@@ -28,10 +28,16 @@
 // to where the stick first stands wide of it, which is the blade.
 //
 // The shape. Along that line from the knob (0) to the blade (1), everything at the same
-// place along it moves sideways together, by  bow x t^4 (1 - t)^3 / 0.008393:  nothing at
+// place along it moves sideways together, by  bow x t^4 (1 - t)^2 / 0.021948:  nothing at
 // either end, and no slope at either end, so the knob stays in the hands and the blade
-// stays exactly where its collider is, at the angle it had. The most is at 4/7, a little
-// toward the blade. A cross-section of the shaft is moved whole, never turned or sheared.
+// stays exactly where its collider is, at the angle it had. The most is at 2/3, toward the
+// blade, where a stick does its bending: below the lower hand. A cross-section of the
+// shaft is moved whole, never turned or sheared.
+//
+// The blade's end was (1 - t)^3 at first, to be sure of not dragging the heel along. That
+// left the last sixth of the shaft all but straight, and in game the bend visibly stopped
+// well short of the blade. Squared, the shaft is still curving where it meets the blade
+// (a tenth of the way up it is at 0.30 of the bow, where it was at 0.08).
 //
 // A shaft modelled as a box has vertices at its two ends only and cannot be bent at all,
 // so the copy's triangles are first cut along the shaft until none spans more than a
@@ -135,8 +141,8 @@ namespace CompetitivePuckTweaks.src
         // Most the shaft is ever drawn off straight, whatever is sent. Metres.
         private const float MAX_BEND = 0.3f;
 
-        // t^4 (1 - t)^3 at its highest, t = 4/7.
-        private const float PROFILE_PEAK = 0.008393f;
+        // t^4 (1 - t)^2 at its highest, t = 2/3: 16/729.
+        private const float PROFILE_PEAK = 0.021948f;
 
         // The shaft is cut until no triangle spans more than this share of its length.
         private const float SEGMENT_SHARE = 1f / 14f;
@@ -738,7 +744,7 @@ namespace CompetitivePuckTweaks.src
                     // cross-section is moved whole. Only what is not the stick at all
                     // (nothing above the blade stands this wide) is left where it is.
                     if (Off(toStick.MultiplyPoint3x4(_vertices[i]), top, axis) > _lineReach) continue;
-                    float weight = t * t * t * t * (1f - t) * (1f - t) * (1f - t) / PROFILE_PEAK;
+                    float weight = t * t * t * t * (1f - t) * (1f - t) / PROFILE_PEAK;
                     if (weight < 0.0005f) continue;
 
                     _moved.Add(i);
