@@ -32,6 +32,8 @@ namespace DashFallMod.Client
         // Hold state tracking (for HOLD mode - action fires repeatedly while held)
         private readonly HashSet<string> _holdActiveActions = new HashSet<string>();
         private readonly Dictionary<string, float> _holdLastFireTime = new Dictionary<string, float>();
+        // The held actions as UpdateHoldActions walks them, kept between frames.
+        private readonly List<string> _holdActionsScratch = new List<string>();
         
         // Client-side cooldown tracking to respect server cooldowns
         private readonly Dictionary<string, float> _actionCooldowns = new Dictionary<string, float>();
@@ -713,10 +715,13 @@ namespace DashFallMod.Client
 
                 float now = Time.unscaledTime;
                 
-                // Make a copy to iterate safely
-                var actionsToFire = new List<string>(_holdActiveActions);
+                // Make a copy to iterate safely. Into a list kept between frames: this
+                // runs every frame a HOLD key is down, and a new list each time was two
+                // allocations a frame for as long as the key was held.
+                _holdActionsScratch.Clear();
+                _holdActionsScratch.AddRange(_holdActiveActions);
                 
-                foreach (var action in actionsToFire)
+                foreach (var action in _holdActionsScratch)
                 {
                     // Get the cooldown for this specific action
                     float cooldown = GetActionCooldown(action);
