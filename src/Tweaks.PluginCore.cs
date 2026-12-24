@@ -239,6 +239,14 @@ namespace CompetitivePuckTweaks.src {
         }
 
         /// <summary>
+        /// Whether Dbg writes anything. A caller that builds its message from object names
+        /// or numbers asks this first: an interpolated string is put together before Dbg
+        /// is called, whether or not it is then thrown away.
+        /// </summary>
+        public static bool DebugLogs =>
+            CompetitiveAdjustments.ConfigManager.Config?.Dashfall?.EnableDebugLogs == true;
+
+        /// <summary>
         /// Sends named custom message for syncing client config with server
         /// </summary>
         /// <param name="message">The client that has just connected to this server</param>

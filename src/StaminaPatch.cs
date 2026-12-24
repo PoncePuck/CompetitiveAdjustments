@@ -98,7 +98,10 @@ namespace CompetitivePuckTweaks.src {
 
                 ApplyTo(__instance);
 
-                CompetitiveAdjustments.ConfigManager.Dbg($"Adjusted stamina related values on PlayerBody {__instance.name}");
+                // Asked first: this is every body spawn, and the line is built before Dbg
+                // can decide not to write it.
+                if (CompetitiveAdjustments.ConfigManager.Config.Dashfall?.EnableDebugLogs == true)
+                    CompetitiveAdjustments.ConfigManager.Dbg($"Adjusted stamina related values on PlayerBody {__instance.name}");
 
                 return true;
             }

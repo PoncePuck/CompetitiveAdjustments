@@ -54,6 +54,18 @@ namespace CompetitivePuckTweaks.src {
                 }
             }
 
+            // Which of this stick's colliders are blade and which are shaft, read once.
+            // Every read of .tag builds a new string, and the pair test below used to ask
+            // for up to six of them per pair of colliders, for every stick on the ice.
+            bool[] newIsBlade = new bool[newMeshColliders.Length];
+            bool[] newIsShaft = new bool[newMeshColliders.Length];
+            for (int n = 0; n < newMeshColliders.Length; n++) {
+                string newTag = newMeshColliders[n].gameObject.tag;
+                newIsBlade[n] = newTag.Contains("Stick Blade");
+                newIsShaft[n] = newTag.Contains("Stick Shaft");
+            }
+            bool midStickCollider = PluginCore.config.EnableMidStickCollider;
+
             foreach (Stick stick in UnityEngine.Object.FindObjectsByType<Stick>(FindObjectsSortMode.None)) {
                 StickMesh oldStickMesh = stick.gameObject.GetComponentInChildren<StickMesh>();
                 if (oldStickMesh == null) continue;
@@ -77,18 +89,23 @@ namespace CompetitivePuckTweaks.src {
                 }
 
                 foreach (MeshCollider collider in oldStickMesh.gameObject.GetComponentsInChildren<MeshCollider>()) {
-                    foreach (MeshCollider newCollider in newMeshColliders) {
-                        if ((collider.gameObject.tag.Contains("Stick Blade") && newCollider.gameObject.tag.Contains("Stick Shaft")) ||
-                            (newCollider.gameObject.tag.Contains("Stick Blade") && collider.gameObject.tag.Contains("Stick Shaft")) ||
-                            (collider.gameObject.tag.Contains("Stick Shaft") && newCollider.gameObject.tag.Contains("Stick Shaft"))) {
+                    string tag = collider.gameObject.tag;
+                    bool isBlade = tag.Contains("Stick Blade");
+                    bool isShaft = tag.Contains("Stick Shaft");
+
+                    for (int n = 0; n < newMeshColliders.Length; n++) {
+                        MeshCollider newCollider = newMeshColliders[n];
+                        if ((isBlade && newIsShaft[n]) ||
+                            (newIsBlade[n] && isShaft) ||
+                            (isShaft && newIsShaft[n])) {
                             Physics.IgnoreCollision(collider, newCollider);
                         }
-                        if (PluginCore.config.EnableMidStickCollider) {
-                            if (collider.gameObject.tag.Contains("Stick Shaft")) {
+                        if (midStickCollider) {
+                            if (isShaft) {
                                 Physics.IgnoreCollision(collider, boxCollider);
                                 if (oldHandleCollider != null) Physics.IgnoreCollision(collider, oldHandleCollider);
                             }
-                            if (newCollider.gameObject.tag.Contains("Stick Shaft")) {
+                            if (newIsShaft[n]) {
                                 Physics.IgnoreCollision(newCollider, boxCollider);
                                 if (oldHandleCollider != null) Physics.IgnoreCollision(newCollider, oldHandleCollider);
                             }
@@ -151,6 +168,11 @@ namespace CompetitivePuckTweaks.src {
         // One debug dump per body, so a stick that still collides can be traced to the exact
         // collider (type, layer, whether it sits under the PlayerBody).  Debug logs only.
         private static void LogBodyCollidersOnce(PlayerBody body, HashSet<Collider> colliders) {
+            // Asked before anything else.  A respawned body is a new body, so with the
+            // logs off this still remembered one id per body ever spawned, for the life of
+            // the server, and built the whole dump (names, layer names, a hierarchy walk
+            // per collider) for Dbg to throw away.
+            if (!PluginCore.DebugLogs) return;
             if (!_loggedBodies.Add(body.GetEntityId())) return;
             foreach (Collider c in colliders) {
                 if (c == null) continue;
