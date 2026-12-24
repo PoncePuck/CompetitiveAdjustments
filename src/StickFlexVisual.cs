@@ -28,16 +28,19 @@
 // to where the stick first stands wide of it, which is the blade.
 //
 // The shape. Along that line from the knob (0) to the blade (1), everything at the same
-// place along it moves sideways together, by  bow x t^4 (1 - t)^2 / 0.021948:  nothing at
-// either end, and no slope at either end, so the knob stays in the hands and the blade
-// stays exactly where its collider is, at the angle it had. The most is at 2/3, toward the
-// blade, where a stick does its bending: below the lower hand. A cross-section of the
-// shaft is moved whole, never turned or sheared.
+// place along it moves sideways together, by  bow x sin(pi t):  nothing at either end and
+// the most in the middle, the bow of a beam held at its two ends and leaned on between
+// them. The whole shaft is in it, right up to the knob and right down to the blade. A
+// cross-section of the shaft is moved whole, never turned or sheared.
 //
-// The blade's end was (1 - t)^3 at first, to be sure of not dragging the heel along. That
-// left the last sixth of the shaft all but straight, and in game the bend visibly stopped
-// well short of the blade. Squared, the shaft is still curving where it meets the blade
-// (a tenth of the way up it is at 0.30 of the bow, where it was at 0.08).
+// The shaft therefore turns a little about each end: about the knob, in the top hand, and
+// about the heel, where it meets the blade at up to a dozen degrees off its usual angle.
+// The blade itself is not moved or turned, so it stays exactly where its collider is.
+//
+// Two flatter shapes came first, t^4 (1 - t)^3 and then t^4 (1 - t)^2, both with no slope
+// at either end so that the blade kept its angle to the shaft. In game the bend stopped
+// visibly short of the blade and of the knob both times: a shaft that leaves its ends at
+// no angle has to stay nearly straight for a good way from each.
 //
 // A shaft modelled as a box has vertices at its two ends only and cannot be bent at all,
 // so the copy's triangles are first cut along the shaft until none spans more than a
@@ -141,9 +144,6 @@ namespace CompetitivePuckTweaks.src
         // Most the shaft is ever drawn off straight, whatever is sent. Metres.
         private const float MAX_BEND = 0.3f;
 
-        // t^4 (1 - t)^2 at its highest, t = 2/3: 16/729.
-        private const float PROFILE_PEAK = 0.021948f;
-
         // The shaft is cut until no triangle spans more than this share of its length.
         private const float SEGMENT_SHARE = 1f / 14f;
 
@@ -217,6 +217,7 @@ namespace CompetitivePuckTweaks.src
         private bool _active;
         private bool _failed;
         private static bool _warnedMeasure;
+        private static bool _loggedMeasure;
 
         private void Awake()
         {
@@ -357,6 +358,18 @@ namespace CompetitivePuckTweaks.src
                 _hasLine = Measure();
                 // Every copy was made for the old line.
                 for (int i = 0; i < _proxies.Count; i++) _proxies[i].Built = false;
+
+                if (_hasLine && !_loggedMeasure)
+                {
+                    // Once, for whoever has to work out from a log why a bend looks
+                    // wrong: what was taken for the shaft.
+                    _loggedMeasure = true;
+                    Vector3 shaftHandle = _stick.ShaftHandleLocalPosition, bladeHandle = _stick.BladeHandleLocalPosition;
+                    PluginCore.Log($"[StickFlex] shaft measured (logged once): {_lineLength:F2} m from knob to blade, bending whatever is " +
+                                   $"within {_lineReach:F3} m of its line. The game's shaft handle is {Vector3.Dot(shaftHandle - _lineTop, _lineAxis):F2} m " +
+                                   $"along it and {Off(shaftHandle, _lineTop, _lineAxis):F3} m off it, its blade handle " +
+                                   $"{Vector3.Dot(bladeHandle - _lineTop, _lineAxis):F2} m along and {Off(bladeHandle, _lineTop, _lineAxis):F3} m off.");
+                }
 
                 if (!_hasLine && !_warnedMeasure)
                 {
@@ -744,7 +757,7 @@ namespace CompetitivePuckTweaks.src
                     // cross-section is moved whole. Only what is not the stick at all
                     // (nothing above the blade stands this wide) is left where it is.
                     if (Off(toStick.MultiplyPoint3x4(_vertices[i]), top, axis) > _lineReach) continue;
-                    float weight = t * t * t * t * (1f - t) * (1f - t) / PROFILE_PEAK;
+                    float weight = Mathf.Sin(Mathf.PI * t);
                     if (weight < 0.0005f) continue;
 
                     _moved.Add(i);
