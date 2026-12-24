@@ -747,6 +747,74 @@ namespace CompetitiveAdjustments {
         public float StickAntiSlingshotMinSpeed = 6f;
         public float StickAntiSlingshotSlowdownDistance = 0.6f;
         public float StickAntiSlingshotContactTime = 0.2f;
+        // Stick momentum and flex: a puck leaving a stick gets extra speed along the way
+        // it is already going when the stick was swung a long way, or was slammed on the
+        // ice just before. The extra speed is a share of the blade's own swing speed:
+        //   swing speed x (StickFlexMomentumBonus x momentum + StickFlexSlamBonus x slam)
+        // with momentum and slam each between 0 and 1, so 0.25 is "up to a quarter of
+        // the swing speed on top". It never takes the puck past PuckMaxSpeed.
+        // Momentum is how far the blade has lately travelled one way, as its own player
+        // sees it (skating and turning earn nothing): 0 at StickFlexMomentumMinSwing
+        // metres, 0.9 at StickFlexMomentumFullSwing. Travel fades with a time constant of
+        // StickFlexMomentumMemory seconds, and stickhandling back and forth cancels out.
+        // A swing also has to last: one shorter than StickFlexMomentumFullTime seconds
+        // counts for that share only (half of it for a swing half as long), timed from
+        // when the blade last started going one way. 0 asks nothing of its length.
+        // Slam is the blade coming down onto the ice from StickFlexSlamMinHeight metres
+        // or more: 0 at StickFlexSlamMinSpeed (m/s, downward), 0.9 at
+        // StickFlexSlamFullSpeed. That is then scaled by how far the blade came down in
+        // one go: nothing at StickFlexSlamMinHeight, all of it from StickFlexSlamFullHeight
+        // metres, so a quick tap from just over the ice is worth little however fast it
+        // is. (A full height at or under the minimum asks for the minimum only.) It stays
+        // whole for the first half of
+        // StickFlexSlamWindow seconds and is gone by the end, so the shot has to follow.
+        // Neither ever reaches 1. Past its "Full" value each climbs ever more slowly:
+        // 0.99 at twice the distance from Min to Full, 0.999 at three times. So "Full"
+        // is where a very good swing or slam lands, and 100% is not on the scale. The
+        // climb is steepest at the start: halfway from Min to Full is already 0.68.
+        // The default swing scale is long on purpose and the slam scale short: a 3 m
+        // swing is 0.68 and a 5 m one 0.9, while a 3 m/s slam is already 0.78.
+        // Only shots count: a puck has to leave the stick at StickFlexMinShotSpeed (m/s,
+        // as the shooter sees it, so without their skating speed) or more. Stickhandling
+        // lets go of the puck all the time, and anything slower than this gets no extra
+        // speed, spends nothing and is not reported.
+        // StickFlexShotSpeedMultiplier scales every such shot, loaded or not: 0.85 makes
+        // shots 15% slower (as the shooter sees it) and leaves handling and soft passes
+        // alone; 1 changes nothing. A slowed shot is never slowed below
+        // StickFlexMinShotSpeed, so it cannot end up slower than a release that just
+        // missed counting. It needs EnableStickFlex, and like the rest it skips goalie
+        // sticks unless StickFlexAffectGoalies is on.
+        // StickFlexAffectGoalies includes goalie sticks. DebugStickFlex tells each
+        // shooter in chat what their shot measured (and logs it), for tuning.
+        // StickFlexVisual shows it: the shaft bows while a stick is loaded (after a slam,
+        // or while it sweeps a puck along at shot speed) and springs back when the shot
+        // is gone. The blade keeps its shape. StickFlexVisualBend is how far the middle
+        // of the shaft stands off straight at a full load, in metres (0.25 at most); a
+        // full load is never reached, so what is seen is some share of it. The middle
+        // bulges the way the puck is going (outward, away from the stick's own player,
+        // when that is not known or runs along the shaft); StickFlexVisualTurn turns
+        // that side about the shaft, in degrees (180 is the opposite side). Players need
+        // the mod to see it; nothing else here needs anything from them.
+        // See StickMomentumFlex.cs and StickFlexVisual.cs.
+        public bool EnableStickFlex = false;
+        public float StickFlexMinShotSpeed = 10f;
+        public float StickFlexShotSpeedMultiplier = 1f;
+        public float StickFlexMomentumBonus = 0.3f;
+        public float StickFlexMomentumMinSwing = 1f;
+        public float StickFlexMomentumFullSwing = 3f;
+        public float StickFlexMomentumFullTime = 0.25f;
+        public float StickFlexMomentumMemory = 0.25f;
+        public float StickFlexSlamBonus = 0.25f;
+        public float StickFlexSlamMinHeight = 0.15f;
+        public float StickFlexSlamFullHeight = 0.8f;
+        public float StickFlexSlamMinSpeed = 1f;
+        public float StickFlexSlamFullSpeed = 6.5f;
+        public float StickFlexSlamWindow = 0.3f;
+        public bool StickFlexAffectGoalies = false;
+        public bool StickFlexVisual = true;
+        public float StickFlexVisualBend = 0.1f;
+        public float StickFlexVisualTurn = 0f;
+        public bool DebugStickFlex = false;
         public float SoftCollisionForce = 20f;
         public float BladeTargetFocusPointOffsetY = 0f;
 
@@ -794,7 +862,7 @@ namespace CompetitiveAdjustments {
         // Single source of truth for the config schema version.  Bump this
         // whenever fields are added or removed so existing files are migrated
         // (merged onto the current defaults) on the next load.
-        public const int CURRENT_VERSION = 50;
+        public const int CURRENT_VERSION = 60;
         public int ConfigVersion = CURRENT_VERSION;
         // Top-level section enables.  Each gates a whole feature category so
         // a user who only wants one category can disable the others without
@@ -1325,6 +1393,7 @@ namespace CompetitiveAdjustments {
 
             MigrateArenaScaleAxes(cfg, ParseConfigVersion(clean));
             MigrateGoalieGloveBlocker(cfg, ParseConfigVersion(clean), clean);
+            MigrateStickFlexScales(cfg, ParseConfigVersion(clean), clean);
 
             // Admin credentials live in the on-disk file only.  ParseConfig is
             // the disk path, so it is the one place we DO read the Admin block.
@@ -1377,6 +1446,82 @@ namespace CompetitiveAdjustments {
         /// glove's default size still changing. Those files lack GoalieGloveReachOut,
         /// the last field 39 gained, and are treated as one more old version.
         /// </summary>
+        /// <summary>
+        /// ConfigVersion 50: the stick flex thresholds changed meaning. Momentum and slam
+        /// were a straight line from 0 at "Min" to 1 at "Full"; they are now a curve that
+        /// is 0.9 at "Full" and never reaches 1, on a longer swing scale and a shorter
+        /// slam scale. Numbers written for the straight line would make every swing read
+        /// near 100% again, which is what the change is there to stop, so a version 49
+        /// file (the only one that has them) gets the new defaults. The bonuses, the
+        /// memory, the window and the switches are kept.
+        /// </summary>
+        private static void MigrateStickFlexScales(ServerConfig cfg, int storedVersion, string clean) {
+            CompTweaksConfig c = cfg?.CompTweaks;
+            if (c == null) return;
+
+            // Version 49 was given out twice: on the flex branch for the first stick flex
+            // fields, and on the dev branch for StickFlipFix, before the two were merged
+            // (as 58); the same goes for 50 (the slash pass-through there, 59 merged). A file with no stick flex fields has no old flex numbers to move,
+            // whatever its version says, and has the defaults already.
+            if (clean == null || !clean.Contains("\"EnableStickFlex\"")) return;
+
+            var d = new CompTweaksConfig();
+
+            // 54: swings were reading about half and a slam filled too easily, so both
+            // scales moved, and a swing now has to last (StickFlexMomentumFullTime, a new
+            // field). 55: an 80% slam gives what a full one gave (the bonus, 0.2 to 0.25)
+            // and a full one takes a harder slam to come near (5 to 6.5 m/s). 57: the swing
+            // is worth a little more (its bonus, 0.25 to 0.3). Only values still at
+            // the defaults of the version the file was written by are moved: a number
+            // somebody tuned still means what they tuned it to.
+            if (storedVersion >= 50 && storedVersion <= 56)
+            {
+                var moved = new System.Collections.Generic.List<string>();
+                if (storedVersion <= 53 && c.StickFlexMomentumFullSwing == 5f)
+                {
+                    c.StickFlexMomentumFullSwing = d.StickFlexMomentumFullSwing;
+                    moved.Add($"StickFlexMomentumFullSwing 5 -> {d.StickFlexMomentumFullSwing}");
+                }
+                float oldSlamFull = storedVersion <= 53 ? 4f : 5f;
+                if (storedVersion <= 54 && c.StickFlexSlamFullSpeed == oldSlamFull)
+                {
+                    c.StickFlexSlamFullSpeed = d.StickFlexSlamFullSpeed;
+                    moved.Add($"StickFlexSlamFullSpeed {oldSlamFull} -> {d.StickFlexSlamFullSpeed}");
+                }
+                if (storedVersion <= 54 && c.StickFlexSlamBonus == 0.2f)
+                {
+                    c.StickFlexSlamBonus = d.StickFlexSlamBonus;
+                    moved.Add($"StickFlexSlamBonus 0.2 -> {d.StickFlexSlamBonus}");
+                }
+                if (c.StickFlexMomentumBonus == 0.25f)
+                {
+                    c.StickFlexMomentumBonus = d.StickFlexMomentumBonus;
+                    moved.Add($"StickFlexMomentumBonus 0.25 -> {d.StickFlexMomentumBonus}");
+                }
+                if (moved.Count > 0)
+                    Log($"Config v{storedVersion} -> v{ServerConfig.CURRENT_VERSION}: the default stick flex numbers changed, " +
+                        $"so those still at the old defaults were moved: {string.Join(", ", moved)}.");
+                return;
+            }
+
+            if (storedVersion != 49) return;
+
+            if (c.StickFlexSlamBonus == 0.2f) c.StickFlexSlamBonus = d.StickFlexSlamBonus;
+            if (c.StickFlexMomentumBonus == 0.25f) c.StickFlexMomentumBonus = d.StickFlexMomentumBonus;
+
+            c.StickFlexMomentumMinSwing = d.StickFlexMomentumMinSwing;
+            c.StickFlexMomentumFullSwing = d.StickFlexMomentumFullSwing;
+            c.StickFlexSlamMinHeight = d.StickFlexSlamMinHeight;
+            c.StickFlexSlamMinSpeed = d.StickFlexSlamMinSpeed;
+            c.StickFlexSlamFullSpeed = d.StickFlexSlamFullSpeed;
+
+            Log($"Config v{storedVersion} -> v{ServerConfig.CURRENT_VERSION}: the stick flex swing and slam thresholds " +
+                "changed meaning (\"Full\" is now 90%, and 100% is never reached), so they were reset to the new defaults. " +
+                "StickFlexMomentumMemory, StickFlexSlamWindow and the switches were kept, and so were the bonuses, " +
+                "but for ones still at their old defaults (StickFlexMomentumBonus 0.25, StickFlexSlamBonus 0.2), which are now " +
+                d.StickFlexMomentumBonus + " and " + d.StickFlexSlamBonus + ".");
+        }
+
         private static void MigrateGoalieGloveBlocker(ServerConfig cfg, int storedVersion, string clean) {
             CompTweaksConfig c = cfg?.CompTweaks;
             if (c == null) return;
@@ -1541,14 +1686,33 @@ namespace CompetitiveAdjustments {
                 || !clean.Contains("\"CustomBladeEqualReach\"")
                 // v48: blade length on the CURVE tab is a server switch.
                 || !clean.Contains("\"CurvedStickBladeLengthEnabled\"")
-                // v49: a stick slammed down hard no longer turns end for end.
+                // v49 on the flex branch: stick momentum and flex.
+                || !clean.Contains("\"EnableStickFlex\"")
+                // v50 changed what the stick flex thresholds mean and added no field. See
+                // MigrateStickFlexScales. v51: only shots count.
+                || !clean.Contains("\"StickFlexMinShotSpeed\"")
+                // v52: a speed multiplier for shots only.
+                || !clean.Contains("\"StickFlexShotSpeedMultiplier\"")
+                // v53: the flex is drawn.
+                || !clean.Contains("\"StickFlexVisual\"")
+                // v54: a swing has to last, and the default swing and slam scales moved.
+                // See MigrateStickFlexScales.
+                || !clean.Contains("\"StickFlexMomentumFullTime\"")
+                // v56: a slam counts for how far the blade came down too.
+                || !clean.Contains("\"StickFlexSlamFullHeight\"")
+                // The dev branch counted 49 and 50 while the flex branch counted 49 to 57;
+                // merged, they are 58 and 59.
+                // v49 on the dev branch, v58 merged: a stick slammed down hard no longer
+                // turns end for end.
                 || !clean.Contains("\"StickFlipFix\"")
                 || !clean.Contains("\"StickFlipFixMinDistance\"")
-                // v50: with slash disabled, only the blade stays vanilla, and sticks pushed
+                // v50 on the dev branch, v59 merged: with slash disabled, only the blade stays vanilla, and sticks pushed
                 // hard enough above it pass through each other.
                 || !clean.Contains("\"SlashVanillaFromBlade\"")
                 || !clean.Contains("\"SlashPassThrough\"")
-                || !clean.Contains("\"SlashPassThroughPush\"");
+                || !clean.Contains("\"SlashPassThroughPush\"")
+                // v60: the shaft bows away from its player, and the side can be turned.
+                || !clean.Contains("\"StickFlexVisualTurn\"");
         }
 
         // Read the integer ConfigVersion, or -1 if absent/unparseable.  Parsing

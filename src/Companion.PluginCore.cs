@@ -128,6 +128,7 @@ namespace CompetitiveCompanion
                 DashFallMod.GoaliePadScale.ClientRegister(NetworkManager.Singleton.CustomMessagingManager);
                 DashFallMod.GoaliePadOffset.ClientRegister(NetworkManager.Singleton.CustomMessagingManager);
                 DashFallMod.GoalieGloveBlocker.ClientRegister(NetworkManager.Singleton.CustomMessagingManager);
+                CompetitivePuckTweaks.src.StickFlexVisual.ClientRegister(NetworkManager.Singleton.CustomMessagingManager);
                 NetworkManager.Singleton.CustomMessagingManager.RegisterNamedMessageHandler(CMM_SYNC_CONFIG, ReceiveMessage);
                 Debug.Log($"[{CompetitiveAdjustments.SharedConstants.MOD_NAME}] Registered config sync message handler");
                 RequestConfigSyncFromServer("LoadSyncHandler");
@@ -173,6 +174,7 @@ namespace CompetitiveCompanion
                 DashFallMod.GoaliePadScale.ClientUnregister(cmm);
                 DashFallMod.GoaliePadOffset.ClientUnregister(cmm);
                 DashFallMod.GoalieGloveBlocker.ClientUnregister(cmm);
+                CompetitivePuckTweaks.src.StickFlexVisual.ClientUnregister(cmm);
                 try { cmm.UnregisterNamedMessageHandler(CMM_SYNC_CONFIG); }
                 catch (Exception e) { Debug.LogWarning($"[{CompetitiveAdjustments.SharedConstants.MOD_NAME}] UnloadSyncHandler unregister failed: {e.Message}"); }
             }

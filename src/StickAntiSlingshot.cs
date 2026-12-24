@@ -127,34 +127,41 @@ namespace CompetitivePuckTweaks.src
             // tick to stamp. It will exist by the next contact.
             if (!_states.TryGetValue(stick.GetEntityId(), out State state)) return;
 
-            Collider other = collision.collider;
-            if (other == null) return;
+            if (!IsOtherPlayerContact(stick, collision.collider)) return;
+
+            state.ContactTick = state.Tick;
+        }
+
+        /// <summary>
+        /// Whether <paramref name="other"/>, a collider the stick is touching, is another
+        /// player's stick or body: the things that can hold a stick back. Also read by
+        /// StickMomentumFlex.
+        /// </summary>
+        internal static bool IsOtherPlayerContact(Stick stick, Collider other)
+        {
+            if (other == null) return false;
 
             int layer = other.gameObject.layer;
             if (layer == BODY_LAYER || layer == BODY_MESH_LAYER)
             {
                 // The mod tells a stick to ignore its own player's body, but those pairs
                 // are only re-applied twice a second, and Unity drops one whenever a
-                // collider is disabled and enabled again. A dropped pair must not arm this.
-                if (IsOwnBody(stick, other)) return;
-            }
-            else if (layer != StickOnBodyCollisions.STICK_LAYER)
-            {
-                // Ice, boards, goal frame, puck: not what this is about.
-                return;
-            }
-            else if (Slash.ImmovableToEveryStickTouchingIt(stick))
-            {
-                // Slash (SlashDisabled) makes this stick immovable to every stick on it,
-                // so nothing is holding it back and there is no spring to bound. Arming
-                // here capped the stick's own speed for as long as it leaned on the other
-                // stick: it could no longer push its knob through, and the two stayed
-                // locked together. The stick on the other side of the contact is touched
-                // where it can be moved, so it still arms.
-                return;
+                // collider is disabled and enabled again. A dropped pair must not count.
+                return !IsOwnBody(stick, other);
             }
 
-            state.ContactTick = state.Tick;
+            // Anything else that is not a stick (ice, boards, goal frame, puck) is not
+            // what this is about.
+            if (layer != StickOnBodyCollisions.STICK_LAYER) return false;
+
+            // Slash (SlashDisabled) makes this stick immovable to every stick on it,
+            // so nothing is holding it back and there is no spring to bound. Arming
+            // here capped the stick's own speed for as long as it leaned on the other
+            // stick: it could no longer push its knob through, and the two stayed
+            // locked together. The stick on the other side of the contact is touched
+            // where it can be moved, so it still arms. For the same reason such a
+            // contact does not empty this stick's swing in StickMomentumFlex.
+            return !Slash.ImmovableToEveryStickTouchingIt(stick);
         }
 
         private static bool IsOwnBody(Stick stick, Collider other)

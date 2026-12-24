@@ -533,7 +533,7 @@ namespace CompetitivePuckTweaks.src
         /// to be 0, since the arena can be moved, and looked up on the Ice layer alone so
         /// a puck, a goal or the boards under the blade are not mistaken for it.
         /// </summary>
-        private static bool TryGetIceHeight(Vector3 position, out float iceY)
+        internal static bool TryGetIceHeight(Vector3 position, out float iceY)
         {
             iceY = 0f;
             if (_iceMask == -1)
