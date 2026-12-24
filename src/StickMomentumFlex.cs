@@ -992,8 +992,16 @@ namespace CompetitivePuckTweaks.src
 
                 PluginCore.Log("[StickFlex] " + player.Username + ": " + text);
 
+                // The chat gets the same readings in about half the room; the log line
+                // above keeps the words, the kind of release and the blade's speed.
+                string brief = "Flex: swing " + Mathf.RoundToInt(momentum * 100f) + "% ("
+                             + swing.ToString("0.0") + "m " + swingSeconds.ToString("0.00") + "s), slam "
+                             + Mathf.RoundToInt(slam * 100f) + "%"
+                             + (slam > 0f ? " (" + slamSpeed.ToString("0.0") + "m/s " + slamHeight.ToString("0.0") + "m)" : "")
+                             + ", puck " + speedBefore.ToString("0.0") + ">" + speedAfter.ToString("0.0");
+
                 var chat = NetSingleton<ChatManager>.Instance;
-                if (chat != null) chat.Server_SendChatMessage(text, "#b8b8b8", new ulong[] { player.OwnerClientId });
+                if (chat != null) chat.Server_SendChatMessage(brief, "#b8b8b8", new ulong[] { player.OwnerClientId });
             }
             catch (Exception e) { ReportOnce("debug report", e); }
         }
