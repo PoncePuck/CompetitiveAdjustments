@@ -789,8 +789,9 @@ namespace CompetitiveAdjustments {
         // is gone. The blade keeps its shape. StickFlexVisualBend is how far the middle
         // of the shaft stands off straight at a full load, in metres (0.25 at most); a
         // full load is never reached, so what is seen is some share of it. The middle
-        // bulges outward, away from the stick's own player; StickFlexVisualTurn turns
-        // that side about the shaft, in degrees (180 is toward the player). Players need
+        // bulges the way the puck is going (outward, away from the stick's own player,
+        // when that is not known or runs along the shaft); StickFlexVisualTurn turns
+        // that side about the shaft, in degrees (180 is the opposite side). Players need
         // the mod to see it; nothing else here needs anything from them.
         // See StickMomentumFlex.cs and StickFlexVisual.cs.
         public bool EnableStickFlex = false;

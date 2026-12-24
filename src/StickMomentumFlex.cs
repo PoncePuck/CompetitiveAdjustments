@@ -66,10 +66,12 @@
 // millimetres and the side it bulges to, and sends that to the clients when it changes.
 // A stick looks loaded after a slam, for as long as the slam lasts; while it sweeps a puck
 // along at something like shot speed, by its momentum; and for a moment after a boosted
-// shot, so a puck struck in one tick still shows. The middle of the shaft bulges outward,
-// away from the stick's own player: the blade is held back by the puck or the ice and the
-// hands lean on the shaft. (It first bulged toward the ice for a slam, which in game read
-// as the stick sagging.) Drawing it is StickFlexVisual.cs.
+// shot, so a puck struck in one tick still shows. The middle of the shaft bulges the way
+// the puck is going (before it has left, the way the blade is taking it), so a backhand
+// bows the opposite way to a forehand: the blade is held back by the puck or the ice and
+// the hands push through. With nothing to go by it bulges outward, away from the stick's
+// own player. (It first bulged toward the ice for a slam, which in game read as the stick
+// sagging.) Drawing it is StickFlexVisual.cs.
 //
 // The rest is server only: stick and puck physics are simulated on the server and
 // replicated, so there is nothing else for a client to do.
@@ -118,6 +120,14 @@ namespace CompetitivePuckTweaks.src
         // Less of the way from the player to the stick lying across the shaft than this,
         // and "away from the player" is not a side of the shaft. Metres.
         private const float BOW_MIN_OUTWARD = 0.05f;
+
+        // Before the puck has left, the way it is going is taken to be the way the blade
+        // has been moving, level. Slower than this says nothing. Metres per second.
+        private const float BOW_HEADING_MIN_SPEED = 1f;
+
+        // The share of a direction that has to lie across the shaft for it to pick a
+        // side of the shaft: under this it runs along the shaft.
+        private const float BOW_MIN_ACROSS = 0.2f;
 
         // Timing a swing. Slower than SWING_TIME_MIN_SPEED (m/s, as its player sees it)
         // the blade is drifting or being held, not swung. A swing may dip under it for
@@ -659,7 +669,8 @@ namespace CompetitivePuckTweaks.src
                 // blade for a tick or two, far too short for the bow to be seen otherwise.
                 state.PulseLevel = LoadShare(cfg, momentum, slam);
                 state.PulseUntil = now + PULSE_SECONDS;
-                state.PulseSide = BowSide(stick, cfg);
+                // The puck's own direction, now that it has one.
+                state.PulseSide = BowSide(stick, cfg, direction);
 
                 // Spent.
                 state.BladeTravel = Vector3.zero;
@@ -698,6 +709,21 @@ namespace CompetitivePuckTweaks.src
             return peak;
         }
 
+        /// <summary>The blade's velocity averaged over the last moments, in the body rotation frame.</summary>
+        private static Vector3 RecentSwingVelocity(State state)
+        {
+            float dt = Time.fixedDeltaTime;
+            int ticks = dt > 0f ? Mathf.Clamp(Mathf.CeilToInt(SWING_SPEED_WINDOW / dt), 1, SWING_RING) : SWING_RING;
+
+            Vector3 sum = Vector3.zero;
+            for (int i = 0; i < ticks; i++)
+            {
+                int index = ((state.SwingHead - i) % SWING_RING + SWING_RING) % SWING_RING;
+                sum += state.SwingVelocity[index];
+            }
+            return sum / ticks;
+        }
+
         // ── what players see ────────────────────────────────────────────────
 
         /// <summary>A puck is on this stick this tick (from the puck's own contact list).</summary>
@@ -722,17 +748,22 @@ namespace CompetitivePuckTweaks.src
         }
 
         /// <summary>
-        /// The side the middle of the shaft bulges to, in the stick's own space: outward,
-        /// away from the stick's own player. The blade stays where it is on the ice and
-        /// the hands where they are, and the shaft between them arches away from the
-        /// body, the way a stick does when it is leaned on. For a stick held out in front
-        /// with its blade on the ice that is forward and up, never toward the ice.
+        /// The side the middle of the shaft bulges to, in the stick's own space: the way
+        /// the puck is going, <paramref name="toward"/>, with whatever of that lies along
+        /// the shaft taken out. The blade is held back by the puck and the ice while the
+        /// hands push through, so the middle of the shaft leads and the blade trails; a
+        /// backhand bows the opposite way to a forehand.
         ///
-        /// Outward is level, from the player's own upright line to the middle of the
-        /// shaft, with whatever lies along the shaft taken out. StickFlexVisualTurn then
-        /// turns it about the shaft. Zero when there is no side to be had.
+        /// With no direction to go by (zero), or one that runs along the shaft and so
+        /// picks no side of it, the shaft bows outward, away from its own player: level
+        /// from the player's upright line to the middle of the shaft, squared to the
+        /// shaft, which for a blade on the ice in front is forward and up. Never toward
+        /// the ice, which in game read as the stick sagging.
+        ///
+        /// StickFlexVisualTurn then turns the side about the shaft. Zero when there is no
+        /// side to be had.
         /// </summary>
-        private static Vector3 BowSide(Stick stick, CompetitiveAdjustments.CompTweaksConfig cfg)
+        private static Vector3 BowSide(Stick stick, CompetitiveAdjustments.CompTweaksConfig cfg, Vector3 toward)
         {
             Vector3 knob = stick.ShaftHandlePosition;
             Vector3 shaft = stick.BladeHandlePosition - knob;
@@ -741,17 +772,29 @@ namespace CompetitivePuckTweaks.src
             shaft /= length;
 
             Vector3 side = Vector3.zero;
-            PlayerBody body = stick.PlayerBody;
-            if (body != null)
+            float size = toward.magnitude;
+            if (size > 0.0001f && !float.IsNaN(size))
             {
-                Vector3 outward = knob + shaft * (length * 0.5f) - body.transform.position;
-                outward.y = 0f;
-                side = outward - shaft * Vector3.Dot(outward, shaft);
+                toward /= size;
+                side = toward - shaft * Vector3.Dot(toward, shaft);
+                // Within about a dozen degrees of the shaft it is not across it at all.
+                if (!(side.magnitude > BOW_MIN_ACROSS)) side = Vector3.zero;
             }
 
-            // A level stick pointing straight out from its player has no outward side
-            // across it. Up is the side the hands are pushing from.
-            if (!(side.magnitude > BOW_MIN_OUTWARD)) side = Vector3.up - shaft * Vector3.Dot(Vector3.up, shaft);
+            if (side == Vector3.zero)
+            {
+                PlayerBody body = stick.PlayerBody;
+                if (body != null)
+                {
+                    Vector3 outward = knob + shaft * (length * 0.5f) - body.transform.position;
+                    outward.y = 0f;
+                    side = outward - shaft * Vector3.Dot(outward, shaft);
+                }
+
+                // A level stick pointing straight out from its player has no outward
+                // side across it. Up is the side the hands are pushing from.
+                if (!(side.magnitude > BOW_MIN_OUTWARD)) side = Vector3.up - shaft * Vector3.Dot(Vector3.up, shaft);
+            }
 
             float magnitude = side.magnitude;
             if (!(magnitude > 0.0001f)) return Vector3.zero;
@@ -773,6 +816,7 @@ namespace CompetitivePuckTweaks.src
         {
             float level = 0f;
             Vector3 side = Vector3.zero;
+            bool shot = false;
 
             if (cfg.StickFlexVisual)
             {
@@ -799,12 +843,28 @@ namespace CompetitivePuckTweaks.src
                 }
 
                 level = LoadShare(cfg, momentum, slam);
-                if (level > 0f) side = BowSide(stick, cfg);
+                if (level > 0f)
+                {
+                    // The puck has not left yet, so where it is going is where the blade
+                    // is taking it: the way the blade has been moving these last ticks,
+                    // level. Only the level part, because the downswing of a slam is
+                    // mostly downward and would bow the shaft at the ice. And only these
+                    // last ticks, not the whole of its travel, which still has the
+                    // wind-up in it, going the other way.
+                    Vector3 toward = bodyTransform.rotation * RecentSwingVelocity(state);
+                    toward.y = 0f;
+                    if (!(toward.magnitude > BOW_HEADING_MIN_SPEED)) toward = Vector3.zero;
+                    side = BowSide(stick, cfg, toward);
+                }
 
                 if (now < state.PulseUntil && state.PulseLevel > level)
                 {
                     level = state.PulseLevel;
-                    if (state.PulseSide != Vector3.zero) side = state.PulseSide;
+                    if (state.PulseSide != Vector3.zero)
+                    {
+                        side = state.PulseSide;
+                        shot = true;
+                    }
                 }
             }
 
@@ -812,11 +872,13 @@ namespace CompetitivePuckTweaks.src
             if (!(maxBend > 0f)) maxBend = 0f;
             int bendMm = Mathf.Clamp(Mathf.RoundToInt(level * maxBend * 1000f), 0, 255);
 
-            // One bow, one side. Outward moves round the shaft as the stick is swung past
-            // its player, and a bulge going round the shaft looks like the stick twisting,
-            // not bending. So the side a bow started on is kept until the stick is
-            // straight again.
-            if (state.SentBendMm > 0 && state.SentSide != Vector3.zero) side = state.SentSide;
+            // One bow, one side. The way the blade is going turns as the stick is swung
+            // round its player, and a bulge following it round the shaft looks like the
+            // stick twisting, not bending. So the side a bow started on is kept until the
+            // stick is straight again, with one exception: the shot itself. Until then
+            // the side is a guess at where the puck will go; the shot says where it went,
+            // and the bow moves there once, straight across.
+            if (!shot && state.SentBendMm > 0 && state.SentSide != Vector3.zero) side = state.SentSide;
 
             // A bow with no side to bulge to (a swing dead along the shaft) keeps the last
             // one, and has none to show if there never was one.
