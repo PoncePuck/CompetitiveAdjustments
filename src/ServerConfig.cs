@@ -788,7 +788,9 @@ namespace CompetitiveAdjustments {
         // or while it sweeps a puck along at shot speed) and springs back when the shot
         // is gone. The blade keeps its shape. StickFlexVisualBend is how far the middle
         // of the shaft stands off straight at a full load, in metres (0.25 at most); a
-        // full load is never reached, so what is seen is some share of it. Players need
+        // full load is never reached, so what is seen is some share of it. The middle
+        // bulges outward, away from the stick's own player; StickFlexVisualTurn turns
+        // that side about the shaft, in degrees (180 is toward the player). Players need
         // the mod to see it; nothing else here needs anything from them.
         // See StickMomentumFlex.cs and StickFlexVisual.cs.
         public bool EnableStickFlex = false;
@@ -808,6 +810,7 @@ namespace CompetitiveAdjustments {
         public bool StickFlexAffectGoalies = false;
         public bool StickFlexVisual = true;
         public float StickFlexVisualBend = 0.1f;
+        public float StickFlexVisualTurn = 0f;
         public bool DebugStickFlex = false;
         public float SoftCollisionForce = 20f;
         public float BladeTargetFocusPointOffsetY = 0f;
@@ -856,7 +859,7 @@ namespace CompetitiveAdjustments {
         // Single source of truth for the config schema version.  Bump this
         // whenever fields are added or removed so existing files are migrated
         // (merged onto the current defaults) on the next load.
-        public const int CURRENT_VERSION = 59;
+        public const int CURRENT_VERSION = 60;
         public int ConfigVersion = CURRENT_VERSION;
         // Top-level section enables.  Each gates a whole feature category so
         // a user who only wants one category can disable the others without
@@ -1704,7 +1707,9 @@ namespace CompetitiveAdjustments {
                 // hard enough above it pass through each other.
                 || !clean.Contains("\"SlashVanillaFromBlade\"")
                 || !clean.Contains("\"SlashPassThrough\"")
-                || !clean.Contains("\"SlashPassThroughPush\"");
+                || !clean.Contains("\"SlashPassThroughPush\"")
+                // v60: the shaft bows away from its player, and the side can be turned.
+                || !clean.Contains("\"StickFlexVisualTurn\"");
         }
 
         // Read the integer ConfigVersion, or -1 if absent/unparseable.  Parsing
