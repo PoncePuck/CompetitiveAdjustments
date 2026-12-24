@@ -363,18 +363,25 @@ namespace CompetitivePuckTweaks.src {
         public class Stick_OnNetworkPostSpawn_BodyIgnore_Patch {
             [HarmonyPostfix]
             public static void Postfix(Stick __instance) {
-                // What this one stick needs before its first physics step.  Its own body
-                // is StickPatch's postfix, which has already run.  Left for here is the
-                // goalie rule: a goalie's new stick against every body on the ice.  Bodies
-                // that spawn after it are handled by the body hook below, and the pads
-                // belong to bodies, so a stick spawning changes nothing about them.
+                // Every pair this one stick is part of, here and now, as the full pass used
+                // to do from this hook.  Bodies that spawn after it are handled by the body
+                // hook below, and the pads belong to bodies, so a stick spawning changes
+                // nothing about them.
                 try {
-                    if (__instance != null && GoalieStickIgnoreEnabled) {
-                        // Not a replay player's stick: the full pass never gave those the
-                        // rule either (GetSpawnedPlayers leaves replay players out).
-                        Player player = __instance.Player;
-                        if (player != null && !player.IsReplay && player.Role == PlayerRole.Goalie)
-                            IgnoreOtherPlayersBodies(__instance);
+                    if (__instance != null) {
+                        // Its own body.  StickPatch's postfix has done this already, but
+                        // another mod's postfix may have run in between and put colliders
+                        // on the stick.  Pairs already ignored cost one cheap check each.
+                        StickPatch.UnapplySelfStickOnBodyCollisions(__instance);
+
+                        // The goalie rule: a goalie's new stick against every body on the
+                        // ice.  Not a replay player's stick: the full pass never gave
+                        // those the rule either (GetSpawnedPlayers leaves them out).
+                        if (GoalieStickIgnoreEnabled) {
+                            Player player = __instance.Player;
+                            if (player != null && !player.IsReplay && player.Role == PlayerRole.Goalie)
+                                IgnoreOtherPlayersBodies(__instance);
+                        }
                     }
                 }
                 catch (Exception ex) {
