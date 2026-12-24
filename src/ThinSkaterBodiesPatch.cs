@@ -1,6 +1,7 @@
 ﻿using CompetitivePuckTweaks.src;
 using HarmonyLib;
-using System.Linq;
+using System;
+using System.Collections.Generic;
 using Unity.Netcode;
 using UnityEngine;
 
@@ -34,7 +35,7 @@ namespace DashFallMod {
         public static void ApplyThinSkaterBody(PlayerBody playerBody, PlayerMesh playerMesh, bool includeGoalie = false) {
             if (CompetitiveAdjustments.ConfigManager.CompTweaksEffective == null || !CompetitiveAdjustments.ConfigManager.CompTweaksEffective.ThinSkaterBodies)
                 return;
-            if (playerMesh == null)
+            if (playerBody == null || playerMesh == null)
                 return;
 
             if (_patchedPlayerBodies.ContainsKey(playerBody))
@@ -49,9 +50,17 @@ namespace DashFallMod {
 
             int puckLayer = LayerMask.NameToLayer("Puck");
 
+            // Everything below is set against the body's capsule. Asked before anything is
+            // touched: without one this used to scale the meshes and then throw out of the
+            // spawn hook, with the body not marked as done, so the next refresh scaled
+            // them again.
             var capsule = playerBody.GetComponent<CapsuleCollider>();
+            if (capsule == null)
+                return;
 
-            var groinMcs = playerMesh.PlayerGroin?.GetComponentsInChildren<MeshCollider>();
+            // A part that is not there has nothing to thin. `?.` alone left the array null,
+            // and the loop over it threw out of the spawn hook.
+            MeshCollider[] groinMcs = MeshCollidersUnder(playerMesh.PlayerGroin);
             foreach (MeshCollider groinMc in groinMcs) {
                 if (groinMc == null)
                     continue;
@@ -100,7 +109,7 @@ namespace DashFallMod {
                 }
             }
 
-            var torsoMcs = playerMesh.PlayerTorso?.GetComponentsInChildren<MeshCollider>();
+            MeshCollider[] torsoMcs = MeshCollidersUnder(playerMesh.PlayerTorso);
             foreach (MeshCollider torsoMc in torsoMcs) {
                 if (torsoMc == null)
                     continue;
@@ -158,65 +167,197 @@ namespace DashFallMod {
 
             int newCollidersLayer = -1;
             if (torsoMcs.Length != 0)
-                newCollidersLayer = torsoMcs.First().gameObject.layer;
+                newCollidersLayer = torsoMcs[0].gameObject.layer;
             else if (groinMcs.Length != 0)
-                newCollidersLayer = groinMcs.First().gameObject.layer;
+                newCollidersLayer = groinMcs[0].gameObject.layer;
 
             if (newCollidersLayer != -1 && newCollidersLayer != capsule.gameObject.layer) {
                 capsule.excludeLayers |= (1 << newCollidersLayer);
                 capsule.includeLayers &= ~(1 << newCollidersLayer);
             }
 
-            IgnoreAllButCapsuleVsOtherBodies(playerBody);
+            IgnoreOtherBodiesSoon(playerBody);
 
             StickPatch.UnapplySelfStickOnBodyCollisions(playerBody.Stick);
 
             _patchedPlayerBodies.AddOrUpdate(playerBody, true);
         }
 
+        private static MeshCollider[] MeshCollidersUnder(Component part) =>
+            part != null ? part.GetComponentsInChildren<MeshCollider>() : Array.Empty<MeshCollider>();
+
         public static void RefreshAllPlayers() {
             foreach (Player player in GameAccess.GetSpawnedPlayers()) {
                 try {
+                    // A player between bodies has nothing to thin.
+                    if (player == null || player.PlayerBody == null)
+                        continue;
                     ApplyThinSkaterBody(player.PlayerBody, player.PlayerBody.PlayerMesh);
                 }
                 catch { }
             }
         }
 
-        private static void IgnoreAllButCapsuleVsOtherBodies(PlayerBody body) {
+        // ---- thin skaters against each other ------------------------------------------
+        //
+        // Between two thinned skaters only the capsules collide: every other pair of their
+        // colliders is told to ignore each other. That is every collider of one body
+        // against every collider of the other, and it used to be done from the spawn hook
+        // of each body, against every skater on the ice at that moment.
+        //
+        // A faceoff respawns everybody in one frame, one player after the other. Each new
+        // body therefore set its pairs against the OLD bodies of the players behind it in
+        // that loop, bodies that were despawned before the frame was over. The pairs that
+        // counted were set afterwards, from the new bodies of those players. Half of all
+        // the pairs set in a faceoff frame were for nothing.
+        //
+        // A body that has just been thinned is now only noted. The pairs are set for all
+        // the noted bodies at once, right before the next physics step, when the bodies
+        // on the ice are the ones that stay. Two bodies noted together are done once,
+        // not once from each side, and each body's colliders are read once.
+
+        private sealed class BodyColliders {
+            // The body's colliders whose object is active, in the first Count places.
+            public Collider[] Live;
+            public int Count;
+            // The one collider that still meets another skater's (its capsule).
+            public Collider Capsule;
+        }
+
+        // More noted bodies than any one frame spawns. Reached only if nothing is stepping
+        // physics, and then they are done on the spot so the list cannot grow.
+        private const int MAX_AWAITING = 64;
+
+        private static readonly List<PlayerBody> _awaitingPairs = new List<PlayerBody>();
+        private static readonly List<PlayerBody> _skaters = new List<PlayerBody>();
+        private static readonly HashSet<PlayerBody> _pairsDoneFrom = new HashSet<PlayerBody>();
+        private static readonly Dictionary<PlayerBody, BodyColliders> _bodyColliders = new Dictionary<PlayerBody, BodyColliders>();
+        private static bool _listening;
+
+        private static void IgnoreOtherBodiesSoon(PlayerBody body) {
             if (body == null)
                 return;
             if (body.name.Contains("Goalie"))
                 return;
 
-            try {
-                Collider[] mine = body.GetComponentsInChildren<Collider>(true);
-                CapsuleCollider myCapsule = body.GetComponent<CapsuleCollider>();
+            _awaitingPairs.Add(body);
 
+            if (!_listening) {
+                // No call after the step is wanted, only the one before it.
+                PhysicsStepHook.Add(BeforePhysicsStep, null);
+                _listening = true;
+            }
+
+            // Nothing is going to call BeforePhysicsStep (the hook could not be put in, and
+            // has logged why), or bodies keep being noted with no physics step in between:
+            // done here and now, which is what every spawn used to do.
+            if (!PhysicsStepHook.Hooked || _awaitingPairs.Count >= MAX_AWAITING)
+                IgnoreAwaitingBodies();
+        }
+
+        private static void BeforePhysicsStep(float step) {
+            if (_awaitingPairs.Count != 0)
+                IgnoreAwaitingBodies();
+        }
+
+        /// <summary>
+        /// For the plugin being disabled: takes the call before the physics step out again
+        /// and forgets the bodies that were waiting for it.
+        /// </summary>
+        internal static void Shutdown() {
+            if (_listening) {
+                PhysicsStepHook.Remove(BeforePhysicsStep, null);
+                _listening = false;
+            }
+            _awaitingPairs.Clear();
+        }
+
+        private static void IgnoreAwaitingBodies() {
+            // All of it sits in one try: this is called from the engine's loop, next to
+            // other listeners, and nothing may be thrown into that.
+            try {
+                // The skaters on the ice now. Goalies are not thinned and keep every
+                // collision they have.
                 foreach (Player other in GameAccess.GetSpawnedPlayers()) {
                     if (other == null) continue;
 
                     PlayerBody otherBody = other.PlayerBody;
-                    if (otherBody == null || otherBody == body) continue;
+                    if (otherBody == null) continue;
                     if (otherBody.name.Contains("Goalie")) continue;
 
-                    Collider[] theirs = otherBody.GetComponentsInChildren<Collider>(true);
-                    CapsuleCollider theirCapsule = otherBody.GetComponent<CapsuleCollider>();
+                    _skaters.Add(otherBody);
+                }
 
-                    foreach (Collider a in mine) {
-                        if (a == null || !a.gameObject.activeInHierarchy) continue;
-                        foreach (Collider b in theirs) {
-                            if (b == null || !b.gameObject.activeInHierarchy) continue;
+                for (int i = 0; i < _awaitingPairs.Count; i++) {
+                    PlayerBody body = _awaitingPairs[i];
 
-                            // Only body-to-body contact left: capsule vs capsule.
-                            if (a == myCapsule && b == theirCapsule) continue;
+                    // Despawned since it was noted. Such a body is only destroyed at the
+                    // end of the frame, so it can still be here and look alive.
+                    if (body == null || !body.IsSpawned) continue;
+                    // Noted twice.
+                    if (!_pairsDoneFrom.Add(body)) continue;
 
-                            Physics.IgnoreCollision(a, b, true);
+                    // Not one of the players' current bodies (a replay body): the other
+                    // bodies' turns do not come by it, so nothing may be left to them.
+                    bool amongSkaters = _skaters.Contains(body);
+                    BodyColliders mine = CollidersOf(body);
+
+                    for (int j = 0; j < _skaters.Count; j++) {
+                        PlayerBody otherBody = _skaters[j];
+                        if (otherBody == body) continue;
+
+                        // That body was noted too and has had its turn, which went by
+                        // every skater in the list, this one included.
+                        if (amongSkaters && _pairsDoneFrom.Contains(otherBody)) continue;
+
+                        BodyColliders theirs = CollidersOf(otherBody);
+
+                        for (int a = 0; a < mine.Count; a++) {
+                            Collider mineCol = mine.Live[a];
+                            bool isMyCapsule = mineCol == mine.Capsule;
+
+                            for (int b = 0; b < theirs.Count; b++) {
+                                Collider theirCol = theirs.Live[b];
+
+                                // Only body-to-body contact left: capsule vs capsule.
+                                if (isMyCapsule && theirCol == theirs.Capsule) continue;
+
+                                Physics.IgnoreCollision(mineCol, theirCol, true);
+                            }
                         }
                     }
                 }
             }
-            catch { }
+            catch (Exception ex) {
+                CompetitiveAdjustments.ConfigManager.LogError($"Error in {nameof(ThinSkaterBodiesPatch)}.{nameof(IgnoreAwaitingBodies)}.\n{ex}");
+            }
+            finally {
+                _awaitingPairs.Clear();
+                _skaters.Clear();
+                _pairsDoneFrom.Clear();
+                _bodyColliders.Clear();
+            }
+        }
+
+        private static BodyColliders CollidersOf(PlayerBody body) {
+            if (_bodyColliders.TryGetValue(body, out BodyColliders found))
+                return found;
+
+            Collider[] all = body.GetComponentsInChildren<Collider>(true);
+            int count = 0;
+            for (int i = 0; i < all.Length; i++) {
+                Collider c = all[i];
+                if (c == null || !c.gameObject.activeInHierarchy) continue;
+                all[count++] = c;
+            }
+
+            found = new BodyColliders {
+                Live = all,
+                Count = count,
+                Capsule = body.GetComponent<CapsuleCollider>(),
+            };
+            _bodyColliders[body] = found;
+            return found;
         }
     }
 }
