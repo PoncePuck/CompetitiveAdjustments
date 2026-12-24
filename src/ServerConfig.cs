@@ -425,9 +425,11 @@ namespace CompetitiveAdjustments {
         // moved with a body that teleports. Server only. See src/StickTeleportFollow.cs.
         public bool StickFollowsBodyTeleport = true;
 
-        // When one server frame takes too long (the frame that respawns everyone for a
-        // faceoff, for one), Unity skips the simulated time over its per-frame cap, and
-        // the time stamped on object updates falls that far behind real time for good.
+        // When the server stalls for too long (the frame that respawns everyone for a
+        // faceoff, for one), the simulated time it cannot make up is skipped: by the
+        // game's frame pacer on a dedicated server, which runs one physics step per frame
+        // and only catches up a limited backlog, and by Unity's per-frame cap on a listen
+        // host. The time stamped on object updates falls that far behind real time for good.
         // Clients then run ahead of their newest data and draw every moving object, the
         // sticks above all, coasting past where it is, for 25 times as long as the time
         // skipped. True: the skipped time is put back on the stamp, so clients are in
