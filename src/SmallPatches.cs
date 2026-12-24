@@ -22,7 +22,7 @@ namespace CompetitiveAdjustments
         /// has to remember to append to, and a version that never made the list reads as
         /// current. A number only has to be bigger.
         /// </summary>
-        public const int MOD_BUILD = 9;
+        public const int MOD_BUILD = 10;
 
         /// <summary>
         /// The oldest client build this server will not complain about.
@@ -95,8 +95,13 @@ namespace CompetitiveAdjustments
         /// else sees them bow. Nothing is misread and the shot itself is the same for
         /// that player, since the boost is the server's; what is missing is only what is
         /// drawn. A server with either switch off asks nothing new.
+        ///
+        /// Build 9 was the first with a handler, but it bent the shaft about the line
+        /// through the game's two handles, which in game looked like the stick twisting.
+        /// Build 10 bends it about the shaft's own line, so 10 is what is asked for: a
+        /// build 9 client would draw the bow, wrongly.
         /// </summary>
-        public const int STICK_FLEX_VISUAL_BUILD = 9;
+        public const int STICK_FLEX_VISUAL_BUILD = 10;
     }
 }
 
