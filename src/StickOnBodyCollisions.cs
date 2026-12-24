@@ -12,11 +12,14 @@ namespace CompetitivePuckTweaks.src {
         // RefreshStickBodyIgnores once.  That pass is the safety net for spawn-order races
         // (a body or role that was not registered yet when the spawn / role-change hooks
         // fired), for pairs Unity drops when a collider is disabled and enabled again, and
-        // for colliders another mod puts on a stick as it spawns (Curved Stick's blade
-        // slices).  It is every stick against its own body and every goalie stick against
-        // every other body, and it used to run from the spawn hook itself: once per stick,
-        // so twelve times over in the one frame a faceoff respawns twelve players.  Once
-        // for the whole frame does the same job, and still before the next physics step.
+        // for colliders another mod puts on a stick in its own spawn hook.  It is every
+        // stick against its own body and every goalie stick against every other body, and
+        // it used to run from the spawn hook itself: once per stick, so twelve times over
+        // in the one frame a faceoff respawns twelve players.  Once for the whole frame
+        // does the same job, and still before the next physics step.
+        //
+        // It does not reach a collider a stick gets later than that, which is what Curved
+        // Stick's blade slices are.  Those are the business of the watch further down.
         private static bool _refreshAfterSpawn;
 
         // Used when the configured stuck distances are missing or not a positive number.
@@ -307,6 +310,271 @@ namespace CompetitivePuckTweaks.src {
             }
         }
 
+        // ---- a stick whose colliders change after it spawned ---------------------------
+        //
+        // Every pair above is set collider by collider, when a stick or a body spawns.  A
+        // stick does not keep the colliders it spawned with.  Curved Stick curves a blade
+        // about 150 ms after its stick spawned, and again each time the player changes
+        // the curve: the game's blade collider is given another mesh, and one collider is
+        // added for each further slice of the blade.  Unity builds a collider again when
+        // its mesh changes, and a collider built again has lost every pair it was in.  An
+        // added one never had any.
+        //
+        // From then on such a blade met its own player's body wherever the layers let a
+        // stick meet a body.  With StickPadCollision on that is a goalie's own leg pads,
+        // which is where it showed: a goalie's blade rests right against them.  It also
+        // met the other players in spite of DisableGoalieStickBodyCollision.
+        //
+        // So while StickBodyCollision is on, every stick is looked at right before each
+        // physics step.  That is after anything that could have changed it, and before
+        // the change is simulated for the first time, so no step ever runs without the
+        // pairs:
+        //   - each step, whether one of its colliders is gone or has another mesh.  One
+        //     read per mesh collider and nothing allocated.
+        //   - once a second, whether its hierarchy holds other colliders than it did, and
+        //     every pair with its own body once more, for anything else that drops one.
+        //     A pair that is still ignored costs a lookup, see StickPatch.SetIgnore.
+        // A stick that changed has its colliders read again and its pairs set again, the
+        // goalie rule included.
+
+        private const float WATCH_PASS_INTERVAL = 1f;
+        private const float WATCH_BODY_READ_INTERVAL = 10f;
+
+        // Sticks that spawned in one frame have their once-a-second pass spread over this
+        // many moments of the second, so they do not all land on the same step.
+        private const int WATCH_PHASES = 16;
+
+        private sealed class WatchedStick {
+            // The stick's colliders as of the last read of its hierarchy, null until the
+            // first one.  MeshColliders and Meshes run alongside: the same collider when
+            // it is a mesh collider, and the mesh it had at that read.
+            public Collider[] Colliders;
+            public MeshCollider[] MeshColliders;
+            public Mesh[] Meshes;
+
+            // The body the pairs are with, and its colliders as of the last read of it.
+            public PlayerBody Body;
+            public Collider[] BodyColliders;
+            public float NextBodyReadAt;
+
+            public float NextPassAt;
+        }
+
+        private static readonly Dictionary<Stick, WatchedStick> _watchedSticks = new Dictionary<Stick, WatchedStick>();
+        private static readonly List<Collider> _collidersNow = new List<Collider>();
+        private static readonly List<Stick> _goneSticks = new List<Stick>();
+        private static bool _watching;
+        private static int _watchPhase;
+        private static float _watchedAtTick = -1f;
+        private static bool _loggedColliderChange;
+        private static bool _loggedWatchError;
+
+        /// <summary>
+        /// Has a stick looked at before each physics step from now on.  For a stick that
+        /// has just spawned, and for the ones already on the ice when StickBodyCollision
+        /// comes on.  Its pairs are expected to be set by the caller; the first look only
+        /// notes what the stick is made of.
+        /// </summary>
+        private static void WatchStick(Stick stick) {
+            if (stick == null || _disablePatch || _watchedSticks.ContainsKey(stick))
+                return;
+
+            _watchedSticks[stick] = new WatchedStick();
+
+            if (!_watching) {
+                // No call after the step is wanted, only the one before it.
+                PhysicsStepHook.Add(BeforePhysicsStep, null);
+                _watching = true;
+            }
+        }
+
+        /// <summary>
+        /// For the plugin being disabled: takes the call before the physics step out again
+        /// and forgets the sticks.
+        /// </summary>
+        internal static void StopWatchingSticks() {
+            if (_watching) {
+                PhysicsStepHook.Remove(BeforePhysicsStep, null);
+                _watching = false;
+            }
+            _watchedSticks.Clear();
+        }
+
+        private static void BeforePhysicsStep(float step) {
+            if (_watchedSticks.Count == 0)
+                return;
+
+            // Switched off: sticks pass through bodies and no pair matters.  The sticks are
+            // taken up again by the refresh that follows the switch coming back on.
+            if (_disablePatch) {
+                _watchedSticks.Clear();
+                return;
+            }
+
+            float now = Time.time;
+            foreach (KeyValuePair<Stick, WatchedStick> entry in _watchedSticks) {
+                Stick stick = entry.Key;
+
+                // Unity null: destroyed without going through the despawn hook.
+                if (stick == null) {
+                    _goneSticks.Add(stick);
+                    continue;
+                }
+
+                // One try per stick: this is called from the engine's loop, next to other
+                // listeners, and nothing may be thrown into that.  A stick that fails
+                // must not cost the ones after it their look either.
+                try { LookAtStick(stick, entry.Value, now); }
+                catch (Exception ex) {
+                    _collidersNow.Clear();
+                    if (!_loggedWatchError) {
+                        _loggedWatchError = true;
+                        CompetitiveAdjustments.ConfigManager.LogError($"Error in {nameof(StickOnBodyCollisions)}.{nameof(LookAtStick)} (reported once).\n{ex}");
+                    }
+                }
+            }
+
+            if (_goneSticks.Count != 0) {
+                foreach (Stick gone in _goneSticks)
+                    _watchedSticks.Remove(gone);
+                _goneSticks.Clear();
+            }
+        }
+
+        private static void LookAtStick(Stick stick, WatchedStick watched, float now) {
+            // Between bodies: nothing to have pairs with.
+            PlayerBody body = stick.PlayerBody;
+            if (body == null)
+                return;
+
+            Collider[] colliders = watched.Colliders;
+            if (colliders == null) {
+                // First look.  The spawn hooks, and the pass a stick spawn asks for, have
+                // set this stick's pairs for what it is made of now.  That is only noted.
+                ReadStickColliders(stick, watched);
+                ReadBodyColliders(body, watched, now);
+                watched.NextPassAt = now + WATCH_PASS_INTERVAL * (1f + (_watchPhase++ % WATCH_PHASES) / (float)WATCH_PHASES);
+                return;
+            }
+
+            bool changed = false;
+            for (int i = 0; i < colliders.Length; i++) {
+                // Unity null: destroyed.
+                if (colliders[i] == null) {
+                    changed = true;
+                    break;
+                }
+
+                // Compared as references: the mesh a collider had is kept in Meshes, so
+                // the same mesh always comes back as the same object.
+                MeshCollider meshCollider = watched.MeshColliders[i];
+                if ((object)meshCollider != null && !ReferenceEquals(meshCollider.sharedMesh, watched.Meshes[i])) {
+                    changed = true;
+                    break;
+                }
+            }
+
+            bool pass = now >= watched.NextPassAt;
+            if (!changed && pass) {
+                stick.GetComponentsInChildren(true, _collidersNow);
+                changed = !SameColliders(_collidersNow, colliders);
+                _collidersNow.Clear();
+            }
+
+            bool otherBody = !ReferenceEquals(body, watched.Body);
+            if (!changed && !pass && !otherBody)
+                return;
+
+            if (changed)
+                ReadStickColliders(stick, watched);
+            if (changed || otherBody || now >= watched.NextBodyReadAt)
+                ReadBodyColliders(body, watched, now);
+
+            watched.NextPassAt = now + WATCH_PASS_INTERVAL;
+            IgnoreOwnBody(watched);
+
+            if (!changed)
+                return;
+
+            // The goalie rule is per collider too.  A replay player's stick never had it
+            // (see the stick spawn hook).
+            Player player = stick.Player;
+            bool goalieRule = GoalieStickIgnoreEnabled && player != null && !player.IsReplay && player.Role == PlayerRole.Goalie;
+            if (goalieRule)
+                IgnoreOtherPlayersBodies(stick);
+
+            // Once per run whatever the log settings, so a server log shows that this is
+            // what was going on.  Each further one only with the debug logs on.
+            if (!_loggedColliderChange) {
+                _loggedColliderChange = true;
+                CompetitiveAdjustments.ConfigManager.Log(
+                    $"[StickBodyIgnore] A stick's colliders changed after it spawned ({colliders.Length} before, {watched.Colliders.Length} now), " +
+                    "as they do when Curved Stick curves a blade. Its pairs with its own player's body were set again, " +
+                    "which is done for every such stick from here on (reported once).");
+            }
+            else if (DebugLogs) {
+                CompetitiveAdjustments.ConfigManager.Log(
+                    $"[StickBodyIgnore] {(player != null ? player.Username.ToString() : "?")}: stick colliders changed after spawn " +
+                    $"({colliders.Length} before, {watched.Colliders.Length} now). Pairs with the own body set again{(goalieRule ? ", and the goalie rule" : "")}.");
+            }
+        }
+
+        private static bool SameColliders(List<Collider> now, Collider[] then) {
+            if (now.Count != then.Length)
+                return false;
+
+            for (int i = 0; i < then.Length; i++) {
+                if (!ReferenceEquals(now[i], then[i]))
+                    return false;
+            }
+            return true;
+        }
+
+        private static void ReadStickColliders(Stick stick, WatchedStick watched) {
+            Collider[] colliders = stick.GetComponentsInChildren<Collider>(true);
+            var meshColliders = new MeshCollider[colliders.Length];
+            var meshes = new Mesh[colliders.Length];
+
+            for (int i = 0; i < colliders.Length; i++) {
+                if (colliders[i] is MeshCollider meshCollider) {
+                    meshColliders[i] = meshCollider;
+                    meshes[i] = meshCollider.sharedMesh;
+                }
+            }
+
+            watched.Colliders = colliders;
+            watched.MeshColliders = meshColliders;
+            watched.Meshes = meshes;
+        }
+
+        private static void ReadBodyColliders(PlayerBody body, WatchedStick watched, float now) {
+            HashSet<Collider> found = StickPatch.CollectBodyColliders(body);
+            var colliders = new Collider[found.Count];
+            found.CopyTo(colliders);
+
+            watched.Body = body;
+            watched.BodyColliders = colliders;
+            watched.NextBodyReadAt = now + WATCH_BODY_READ_INTERVAL;
+        }
+
+        /// <summary>
+        /// What StickPatch.UnapplySelfStickOnBodyCollisions does, from the colliders the
+        /// watch already holds, so the once-a-second pass allocates nothing.
+        /// </summary>
+        private static void IgnoreOwnBody(WatchedStick watched) {
+            Collider[] stickColliders = watched.Colliders, bodyColliders = watched.BodyColliders;
+
+            for (int i = 0; i < stickColliders.Length; i++) {
+                // A mesh collider with no mesh has no shape to ignore anything with.
+                if ((object)watched.MeshColliders[i] != null && watched.Meshes[i] == null)
+                    continue;
+
+                Collider stickCollider = stickColliders[i];
+                for (int j = 0; j < bodyColliders.Length; j++)
+                    StickPatch.SetIgnore(stickCollider, bodyColliders[j], true);
+            }
+        }
+
         /// <summary>
         /// Single entry point for every hook: re-arms each stick's ignore of its OWN body
         /// (StickBodyCollision), applies / undoes the goalie-stick rule
@@ -322,7 +590,16 @@ namespace CompetitivePuckTweaks.src {
                         if (player == null || player.PlayerBody == null)
                             continue;
                         StickPatch.UnapplySelfStickOnBodyCollisions(player.PlayerBody.Stick);
+
+                        // A stick that was on the ice before this was switched on.
+                        WatchStick(player.PlayerBody.Stick);
                     }
+
+                    // A body gaining colliders is one reason this is called (the goalie
+                    // glove and blocker): each watched stick reads its body again at its
+                    // next pass.
+                    foreach (WatchedStick watched in _watchedSticks.Values)
+                        watched.NextBodyReadAt = 0f;
                 }
             }
             catch (Exception ex) {
@@ -382,6 +659,9 @@ namespace CompetitivePuckTweaks.src {
                             if (player != null && !player.IsReplay && player.Role == PlayerRole.Goalie)
                                 IgnoreOtherPlayersBodies(__instance);
                         }
+
+                        // And from here on, the colliders it gets or loses after this.
+                        WatchStick(__instance);
                     }
                 }
                 catch (Exception ex) {
@@ -458,6 +738,14 @@ namespace CompetitivePuckTweaks.src {
                     }
                 }
 
+                // The call before the physics step could not be put in, which the hook has
+                // logged.  The same look at the watched sticks, from the first stick to
+                // tick: still ahead of this tick's step while the engine steps physics.
+                if (_watching && !PhysicsStepHook.Hooked && _watchedAtTick != Time.fixedTime) {
+                    _watchedAtTick = Time.fixedTime;
+                    BeforePhysicsStep(Time.fixedDeltaTime);
+                }
+
                 Rigidbody stickBody = __instance.Rigidbody;
 
                 if (_disableUnstuck) {
@@ -525,6 +813,7 @@ namespace CompetitivePuckTweaks.src {
                 if (__instance.Rigidbody && __instance.Rigidbody != null)
                     _currentlyIgnoredStickCollisions.Remove(__instance.Rigidbody);
                 _goalieIgnoredBodies.Remove(__instance);
+                _watchedSticks.Remove(__instance);
                 return true;
             }
         }
