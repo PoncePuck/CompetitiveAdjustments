@@ -479,6 +479,13 @@ namespace CompetitivePuckTweaks.src
                     rb.angularVelocity = info.PredAngular;
                     rb.position = info.PredPosition;
                     rb.rotation = info.PredRotation;
+                    // The transform too, as Slash does for a stick. Set on the rigidbody
+                    // alone, the pose only reaches the transform with the next physics
+                    // step, and until then the transform still says where the stick
+                    // pushed the body to. The body's own controllers read the transform
+                    // on the next tick (KeepUpright its up axis, Hover its position,
+                    // Movement its turn axis), so they would answer a hit that is gone.
+                    rb.transform.SetPositionAndRotation(info.PredPosition, info.PredRotation);
                     info.DbgPutBack++;
                 }
             }

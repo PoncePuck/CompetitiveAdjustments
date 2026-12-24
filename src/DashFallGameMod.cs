@@ -122,6 +122,10 @@ public sealed class DashFallGameMod
         try { GoalieDashExtend.Disable(); } catch (Exception e) { ConfigManager.Dbg("GoalieDashExtend.Disable failed: " + e.Message); }
         try { Stances.Disable(); } catch (Exception e) { ConfigManager.Dbg("Stances.Disable failed: " + e.Message); }
 
+        // The call ThinSkaterBodies asks for before the physics step is not a Harmony
+        // patch, so UnpatchSelf above leaves it in the engine's loop.
+        try { ThinSkaterBodiesPatch.Shutdown(); } catch (Exception e) { ConfigManager.Dbg("ThinSkaterBodiesPatch.Shutdown failed: " + e.Message); }
+
         // This mod no longer registers with the shared mod-menu hub: the config panel is opened
         // with F4 (DashFallClientRunner.TickPanelHotkeys) and nothing else.
         //

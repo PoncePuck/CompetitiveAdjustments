@@ -40,15 +40,51 @@ namespace CompetitivePuckTweaks.src
         // while the stick is not raised.
         internal const float VanillaMinStickAngleX = -25f;
 
-        // The limit each player actually had before HighSticking touched it, captured
-        // alongside the blade limits below. Restoring goes through this rather than the
-        // constant above, so switching the feature off can only ever put back a value the
-        // game itself supplied.
-        private static readonly Dictionary<EntityId, float> _savedMinStickAngleX = new Dictionary<EntityId, float>();
+        /// <summary>What the game gave one player, captured before the first modification.</summary>
+        private sealed class SavedLimits
+        {
+            // Kept so the entry can be dropped once the player is gone, see Save.
+            public Player Player;
 
-        // Saved vanilla blade angle limits per player (captured before first modification)
-        private static readonly Dictionary<EntityId, (int min, int max)> _savedBladeAngles =
-            new Dictionary<EntityId, (int min, int max)>();
+            // The vanilla blade angle limits.
+            public int MinBlade, MaxBlade;
+
+            // The lower limit on the stick's vertical angle the player actually had
+            // before HighSticking touched it. Restoring goes through this rather than
+            // the constant above, so switching the feature off can only ever put back a
+            // value the game itself supplied.
+            public float MinStickAngleX;
+        }
+
+        private static readonly Dictionary<EntityId, SavedLimits> _saved = new Dictionary<EntityId, SavedLimits>();
+        private static readonly List<EntityId> _goneScratch = new List<EntityId>();
+
+        /// <summary>
+        /// Captures a player's limits as they are now.
+        ///
+        /// Also where the entries of players who have left are dropped. Nothing ever
+        /// removed one, so the table kept an entry for every player object seen since
+        /// the game started: on a server everybody who ever played, on a client the
+        /// players of every replay as well. A player seen for the first time is the only
+        /// moment the table grows, so clearing out there keeps it at the players that
+        /// exist, give or take the ones who left since the last newcomer.
+        /// </summary>
+        private static void Save(Player player, EntityId id)
+        {
+            foreach (KeyValuePair<EntityId, SavedLimits> entry in _saved)
+                if (entry.Value.Player == null) _goneScratch.Add(entry.Key);
+            for (int i = 0; i < _goneScratch.Count; i++) _saved.Remove(_goneScratch[i]);
+            _goneScratch.Clear();
+
+            PlayerInput input = player.PlayerInput;
+            _saved[id] = new SavedLimits
+            {
+                Player = player,
+                MinBlade = minBladeRef(input),
+                MaxBlade = maxBladeRef(input),
+                MinStickAngleX = minStickAngleRef(input).x,
+            };
+        }
 
         /// <summary>
         /// Save the vanilla blade angle limits for a player before any modification.
@@ -58,12 +94,8 @@ namespace CompetitivePuckTweaks.src
         {
             if (player?.PlayerInput == null) return;
             EntityId id = player.GetEntityId();
-            if (_savedBladeAngles.ContainsKey(id)) return;
-            _savedBladeAngles[id] = (
-                minBladeRef(player.PlayerInput),
-                maxBladeRef(player.PlayerInput)
-            );
-            _savedMinStickAngleX[id] = minStickAngleRef(player.PlayerInput).x;
+            if (_saved.ContainsKey(id)) return;
+            Save(player, id);
         }
 
         /// <summary>
@@ -75,10 +107,10 @@ namespace CompetitivePuckTweaks.src
             min = -4;
             max = 4;
             if (player == null) return;
-            if (_savedBladeAngles.TryGetValue(player.GetEntityId(), out var saved) && saved.min <= saved.max)
+            if (_saved.TryGetValue(player.GetEntityId(), out SavedLimits saved) && saved.MinBlade <= saved.MaxBlade)
             {
-                min = saved.min;
-                max = saved.max;
+                min = saved.MinBlade;
+                max = saved.MaxBlade;
             }
         }
 
@@ -97,10 +129,10 @@ namespace CompetitivePuckTweaks.src
                     EntityId id = player.GetEntityId();
 
                     // Save originals on first encounter (for players who spawned before mod loaded)
-                    if (!_savedBladeAngles.ContainsKey(id))
+                    if (!_saved.TryGetValue(id, out SavedLimits orig))
                     {
-                        _savedBladeAngles[id] = (minBladeRef(player.PlayerInput), maxBladeRef(player.PlayerInput));
-                        _savedMinStickAngleX[id] = minStickAngleRef(player.PlayerInput).x;
+                        Save(player, id);
+                        orig = _saved[id];
                     }
 
                     if (cfg.FreeBladeEnabled)
@@ -108,10 +140,10 @@ namespace CompetitivePuckTweaks.src
                         minBladeRef(player.PlayerInput) = -127;
                         maxBladeRef(player.PlayerInput) = 127;
                     }
-                    else if (_savedBladeAngles.TryGetValue(id, out var orig))
+                    else
                     {
-                        minBladeRef(player.PlayerInput) = orig.min;
-                        maxBladeRef(player.PlayerInput) = orig.max;
+                        minBladeRef(player.PlayerInput) = orig.MinBlade;
+                        maxBladeRef(player.PlayerInput) = orig.MaxBlade;
                     }
 
                     if (cfg.HighStickingEnabled)
@@ -120,8 +152,9 @@ namespace CompetitivePuckTweaks.src
                         min.x = cfg.HighStickingMaxAngle;
                         minStickAngleRef(player.PlayerInput) = min;
                     }
-                    else if (_savedMinStickAngleX.TryGetValue(id, out float origMinX))
+                    else
                     {
+                        float origMinX = orig.MinStickAngleX;
                         // Switched off under live players. The per-tick prefix that moves
                         // this limit stops running the moment the flag goes false, so
                         // whatever it last wrote stayed: a stick that was raised at that
