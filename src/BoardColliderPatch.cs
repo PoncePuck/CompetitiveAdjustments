@@ -99,7 +99,11 @@ namespace CompetitivePuckTweaks.src
             if (rb != null && !rb.isKinematic)
                 rb.isKinematic = true;
 
-            PluginCore.Dbg($"Applied soft board physics to {collider.name} (bounciness: {mat.bounciness}, friction: {mat.dynamicFriction})");
+            // Asked first: this runs for every board collider on every body spawn, and the
+            // line (a name and two material reads) is built before Dbg can decide not to
+            // write it.
+            if (PluginCore.DebugLogs)
+                PluginCore.Dbg($"Applied soft board physics to {collider.name} (bounciness: {mat.bounciness}, friction: {mat.dynamicFriction})");
         }
     }
 }

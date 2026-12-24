@@ -34,6 +34,13 @@ namespace CompetitivePuckTweaks.src
         private static Action<float> _after;
         private static bool _hooked;
 
+        /// <summary>
+        /// Whether the calls are wired in, so a listener that was added is being called.
+        /// False only when the hook could not be put in, which is logged. For a listener
+        /// that has another way to do its work when nothing is going to call it.
+        /// </summary>
+        internal static bool Hooked => _hooked;
+
         internal static void Add(Action<float> before, Action<float> after)
         {
             _before += before;

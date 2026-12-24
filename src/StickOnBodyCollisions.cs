@@ -8,16 +8,20 @@ namespace CompetitivePuckTweaks.src {
         private const float STICK_FORCE_SOUND_THRESHOLD = 17.5f;
         public const int STICK_LAYER = 6;
 
-        // How often the stick / body ignore pairs are re-applied from the stick tick, as a
-        // safety net for spawn-order races (a body or role that was not registered yet when
-        // the spawn / role-change hooks fired) and for pairs Unity drops when a collider is
-        // disabled and enabled again.  The hooks do most of the work.
-        private const float RECONCILE_INTERVAL_SECONDS = 0.5f;
+        // Set when a stick has spawned, taken by the next stick tick, which then runs
+        // RefreshStickBodyIgnores once.  That pass is the safety net for spawn-order races
+        // (a body or role that was not registered yet when the spawn / role-change hooks
+        // fired), for pairs Unity drops when a collider is disabled and enabled again, and
+        // for colliders another mod puts on a stick as it spawns (Curved Stick's blade
+        // slices).  It is every stick against its own body and every goalie stick against
+        // every other body, and it used to run from the spawn hook itself: once per stick,
+        // so twelve times over in the one frame a faceoff respawns twelve players.  Once
+        // for the whole frame does the same job, and still before the next physics step.
+        private static bool _refreshAfterSpawn;
 
         // Used when the configured stuck distances are missing or not a positive number.
         private const float DEFAULT_STUCK_DISTANCE = 2.675f;
         private const float DEFAULT_UNSTUCK_DISTANCE = 2.52f;
-        private static float _nextReconcileAt;
 
         // Property rather than `static readonly` so flipping the master flag
         // (EnableCompAdjust) or the per-feature flag (StickBodyCollision) at
@@ -358,8 +362,34 @@ namespace CompetitivePuckTweaks.src {
         [HarmonyPatch(typeof(Stick), "OnNetworkPostSpawn")]
         public class Stick_OnNetworkPostSpawn_BodyIgnore_Patch {
             [HarmonyPostfix]
-            public static void Postfix() {
-                RefreshStickBodyIgnores();
+            public static void Postfix(Stick __instance) {
+                // Every pair this one stick is part of, here and now, as the full pass used
+                // to do from this hook.  Bodies that spawn after it are handled by the body
+                // hook below, and the pads belong to bodies, so a stick spawning changes
+                // nothing about them.
+                try {
+                    if (__instance != null) {
+                        // Its own body.  StickPatch's postfix has done this already, but
+                        // another mod's postfix may have run in between and put colliders
+                        // on the stick.  Pairs already ignored cost one cheap check each.
+                        StickPatch.UnapplySelfStickOnBodyCollisions(__instance);
+
+                        // The goalie rule: a goalie's new stick against every body on the
+                        // ice.  Not a replay player's stick: the full pass never gave
+                        // those the rule either (GetSpawnedPlayers leaves them out).
+                        if (GoalieStickIgnoreEnabled) {
+                            Player player = __instance.Player;
+                            if (player != null && !player.IsReplay && player.Role == PlayerRole.Goalie)
+                                IgnoreOtherPlayersBodies(__instance);
+                        }
+                    }
+                }
+                catch (Exception ex) {
+                    CompetitiveAdjustments.ConfigManager.LogError($"Error in {nameof(StickOnBodyCollisions)}.{nameof(Stick_OnNetworkPostSpawn_BodyIgnore_Patch)}.\n{ex}");
+                }
+
+                // Everything else, for every player: once, from the next stick tick.
+                _refreshAfterSpawn = true;
             }
         }
 
@@ -416,6 +446,18 @@ namespace CompetitivePuckTweaks.src {
         public class Stick_FixedUpdate_Patch {
             [HarmonyPrefix]
             public static void Postfix(Stick __instance) {
+                // The pass a stick spawn asked for (see _refreshAfterSpawn).  The first
+                // stick to tick after the spawn runs it, for all of them, ahead of this
+                // tick's physics step.  Cleared first, so a pass that fails is not tried
+                // again on every tick; the methods it calls catch and log their own errors.
+                if (_refreshAfterSpawn) {
+                    _refreshAfterSpawn = false;
+                    try { RefreshStickBodyIgnores(); }
+                    catch (Exception ex) {
+                        CompetitiveAdjustments.ConfigManager.LogError($"Error in {nameof(StickOnBodyCollisions)}.{nameof(RefreshStickBodyIgnores)} after a stick spawn.\n{ex}");
+                    }
+                }
+
                 Rigidbody stickBody = __instance.Rigidbody;
 
                 if (_disableUnstuck) {
