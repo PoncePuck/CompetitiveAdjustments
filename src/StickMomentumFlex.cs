@@ -129,6 +129,9 @@ namespace CompetitivePuckTweaks.src
         // side of the shaft: under this it runs along the shaft.
         private const float BOW_MIN_ACROSS = 0.2f;
 
+        // The DebugStickFlex chat line's type, as a share of the chat's own.
+        private const string DEBUG_CHAT_SIZE = "75%";
+
         // Timing a swing. Slower than SWING_TIME_MIN_SPEED (m/s, as its player sees it)
         // the blade is drifting or being held, not swung. A swing may dip under it for
         // SWING_TIME_PAUSE seconds (a hitch, the blade meeting the ice) and still be the
@@ -999,6 +1002,11 @@ namespace CompetitivePuckTweaks.src
                              + Mathf.RoundToInt(slam * 100f) + "%"
                              + (slam > 0f ? " (" + slamSpeed.ToString("0.0") + "m/s " + slamHeight.ToString("0.0") + "m)" : "")
                              + ", puck " + speedBefore.ToString("0.0") + ">" + speedAfter.ToString("0.0");
+
+                // And in smaller type. A system message is shown as rich text (the game
+                // wraps it in a colour tag itself and only escapes what players type),
+                // so a size tag is read, not printed.
+                brief = "<size=" + DEBUG_CHAT_SIZE + ">" + brief + "</size>";
 
                 var chat = NetSingleton<ChatManager>.Instance;
                 if (chat != null) chat.Server_SendChatMessage(brief, "#b8b8b8", new ulong[] { player.OwnerClientId });
