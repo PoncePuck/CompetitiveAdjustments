@@ -29,9 +29,9 @@ namespace CompetitivePuckTweaks.src {
 
         // With StickUnstuckNeedsContact: this much further than the stuck distance, a
         // stick counts as stuck with nothing seen touching it.  The lag of a stick
-        // carried at 15 m/s plus one full-speed swing, less the 0.15 m the stuck
+        // carried at 15 m/s plus one full-speed swing, less the 0.05 m the stuck
         // distance already has over the stick's range (see StickUnstuckRange).
-        private const float NO_CONTACT_EXTRA_DISTANCE = 0.85f;
+        private const float NO_CONTACT_EXTRA_DISTANCE = 0.95f;
 
         // StickBladeUnstuck, where the config has no positive number.
         private const float DEFAULT_BLADE_STUCK_DISTANCE = 1f;
