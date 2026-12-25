@@ -285,28 +285,47 @@ namespace CompetitiveAdjustments {
         //
         // The distance is from the stick's origin, which is near the blade end, to the
         // body's origin.  0 for either means "work it out": the server measures how far
-        // this kind of stick is held from the body at any aim and adds room for a stick
-        // that trails a moving player and for one that swings on past its target.  The
-        // result, and the measured range to pick numbers of your own from, is one
-        // [StickUnstuck] line in the server log per kind of stick.  The unstuck distance
-        // has to be above that range: a stick nothing holds must be able to get back
-        // inside it, or it stays switched off for as long as it is held at full reach.
-        // See StickUnstuckRange.cs.
+        // this kind of stick is held from the body at any aim (2.64 m for a skater's
+        // stick) and puts the stuck distance 0.15 m past that and the unstuck one
+        // 0.05 m past it.  The result, and the measured range to pick numbers of your
+        // own from, is one [StickUnstuck] line in the server log per kind of stick.
+        // The unstuck distance has to be above that range: a stick nothing holds must
+        // be able to get back inside it, or it stays switched off for as long as it is
+        // held at full reach.  See StickUnstuckRange.cs.
         public float StickStuckDistance = 2.66f;
         public float StickUnstuckDistance = 2.52f;
+        // Only meaningful while StickUnstuck is on.  A stick nothing is touching goes
+        // past its normal range on its own: it trails a moving player, and a fast swing
+        // carries it on.  With this on, a stick (or its shaft, below) only counts as
+        // stuck while something other than the puck, the ice or its own player has been
+        // touching it for StickUnstuckContactTime seconds without a break, so normal
+        // movement cannot register and the distances can sit close to the stick's
+        // range.  A stick 0.85 m past the stuck distance counts as stuck whatever
+        // touches it.  Off: distance alone decides, and a distance left at 0 is then
+        // worked out with about a metre of margin instead.  Server-side, not synced.
+        // See StickUnstuckContact.cs.
+        public bool StickUnstuckNeedsContact = true;
+        public float StickUnstuckContactTime = 0.1f;
         // Only meaningful while StickUnstuck is on.  The same for the other end of the
         // stick.  The rule above only sees the blade end, so a stick whose shaft is
         // carried off by a body, a net or another stick while its blade stays in range
         // never trips it.  With this on, once the shaft handle (where the hands hold the
-        // stick) is further than StickShaftStuckDistance (m) from the body, the shaft
+        // stick) is further than StickShaftStuckDistance (m) from where the game is
+        // holding it, and something is holding the shaft as described above, the shaft
         // alone passes through everything until the handle is back within
-        // StickShaftUnstuckDistance (m).  The blade keeps colliding throughout, so it
-        // still plays the puck.  0, the default for both, means "work it out" as above;
-        // until the server has measured a stick the shaft is then not checked.
-        // Server-side physics only, not synced.  See StickShaftUnstuck.cs.
+        // StickShaftUnstuckDistance (m) of that point.  The blade keeps colliding
+        // throughout, so it still plays the puck.
+        //
+        // These two are measured from the shaft's target and not from the body: the
+        // knob is normally up to 2.8 m from the body when the stick is pulled in, so
+        // distance to the body says little here.  Lower the stuck distance to let a
+        // caught shaft go sooner.  Keep the unstuck one above 0.35, which is how far a
+        // stick trails its target at a sprint, or the shaft stays off while its player
+        // skates.  0 for either is the default shown.  Server-side physics only, not
+        // synced.  See StickShaftUnstuck.cs.
         public bool StickShaftUnstuck = true;
-        public float StickShaftStuckDistance = 0f;
-        public float StickShaftUnstuckDistance = 0f;
+        public float StickShaftStuckDistance = 1f;
+        public float StickShaftUnstuckDistance = 0.5f;
 
         // --- Stick flip fix ---
         // In the unmodded game a stick swung down hard can turn end for end for a
@@ -817,7 +836,7 @@ namespace CompetitiveAdjustments {
         // Single source of truth for the config schema version.  Bump this
         // whenever fields are added or removed so existing files are migrated
         // (merged onto the current defaults) on the next load.
-        public const int CURRENT_VERSION = 51;
+        public const int CURRENT_VERSION = 52;
         public int ConfigVersion = CURRENT_VERSION;
         // Top-level section enables.  Each gates a whole feature category so
         // a user who only wants one category can disable the others without
@@ -1342,6 +1361,15 @@ namespace CompetitiveAdjustments {
             if (!clean.Contains("\"StickUnstuck\""))
                 cfg.CompAdjust.StickUnstuck = cfg.CompAdjust.StickBodyCollision;
 
+            // v52 changed what the two shaft distances are measured from (the shaft's
+            // target instead of the body).  Version 51 was the only one with the old
+            // meaning, so numbers from such a file are not carried over.
+            if (ParseConfigVersion(clean) == 51) {
+                var shaftDefaults = new CompAdjustConfig();
+                cfg.CompAdjust.StickShaftStuckDistance = shaftDefaults.StickShaftStuckDistance;
+                cfg.CompAdjust.StickShaftUnstuckDistance = shaftDefaults.StickShaftUnstuckDistance;
+            }
+
             string skatingJson = ExtractSection(clean, "CompetitiveSkating");
             if (!string.IsNullOrEmpty(skatingJson))
                 JsonUtility.FromJsonOverwrite(skatingJson, cfg.CompetitiveSkating);
@@ -1574,7 +1602,10 @@ namespace CompetitiveAdjustments {
                 || !clean.Contains("\"SlashPassThroughPush\"")
                 // v51: stick unstuck for the shaft alone.
                 || !clean.Contains("\"StickShaftUnstuck\"")
-                || !clean.Contains("\"StickShaftStuckDistance\"");
+                || !clean.Contains("\"StickShaftStuckDistance\"")
+                // v52: a stick has to be held by something to count as stuck.
+                || !clean.Contains("\"StickUnstuckNeedsContact\"")
+                || !clean.Contains("\"StickUnstuckContactTime\"");
         }
 
         // Read the integer ConfigVersion, or -1 if absent/unparseable.  Parsing

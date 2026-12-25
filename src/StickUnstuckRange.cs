@@ -1,14 +1,15 @@
 // File: StickUnstuckRange.cs
 // Stick unstuck: how far from its player's body a stick is in normal play.
 //
-// WHY THIS EXISTS. The stuck rules (StickOnBodyCollisions for the whole stick,
-// StickShaftUnstuck for the shaft) compare a distance to the player's body with a
-// number from the config. The right number depends on where the game holds a stick,
-// and that is made of values kept in the prefabs and not in the code: where the aim
-// pivot sits on the body, where the stick's handles and its origin are, where the
-// point the stick is aimed from rests. So it is worked out here, on the server, from
-// the real objects, once for each kind of stick, and written to the log. A distance
-// left at 0 in the config uses the result directly.
+// WHY THIS EXISTS. The whole-stick stuck rule (StickOnBodyCollisions) compares the
+// stick's distance to its player's body with a number from the config, and the shaft
+// rule (StickShaftUnstuck) falls back on such a distance. The right number depends
+// on where the game holds a stick, and that is made of values kept in the prefabs and
+// not in the code: where the aim pivot sits on the body, where the stick's handles
+// and its origin are, where the point the stick is aimed from rests. So it is worked
+// out here, on the server, from the real objects, once for each kind of stick, and
+// written to the log. StickStuckDistance or StickUnstuckDistance left at 0 in the
+// config uses the result directly.
 //
 // THE PART THAT IS EXACT. The game holds a stick by two points: the blade handle is
 // pulled to the blade target and the shaft handle to the shaft target. The blade
@@ -25,7 +26,7 @@
 //
 // The targets the game really sets are watched as well. One that is further out than
 // anything the sampling found (another feature moved it, or the sampling missed)
-// raises the range, by half a metre at most.
+// raises the range, by a quarter of a metre at most.
 //
 // THE PART THAT IS AN ALLOWANCE. A stick does not sit on its targets while things
 // move. Each handle is driven by gain x error minus damping x its own speed over
@@ -45,17 +46,24 @@
 // times a second, the model stick went more than a metre outside; no margin worth
 // having covers that, and it is left to register.
 //
-// So, from the range R of each of the two points:
-//   unstuck distance = R + lag at a sprint (9 m/s) + 0.10 m
-//       A stick that nothing holds has to come back inside this, or it stays switched
-//       off. With the number below R it stays off for as long as the player holds it
-//       at full reach.
-//   stuck distance   = R + lag at 15 m/s + 0.40 m
+// So distance cannot be both tight and safe on its own, and the stuck rules also ask
+// whether something is holding the stick (StickUnstuckContact). From the range R:
+//   held by something:  stuck = R + 0.15 m, unstuck = R + 0.05 m
+//       A swing or a trailing stick touches nothing and never gets here. The
+//       unstuck distance stays above R: a stick has to be able to come back inside
+//       it, or it stays switched off for as long as it is held at full reach.
+//   whatever touches it, and with the contact condition off:
+//                       stuck = R + lag at 15 m/s + 0.40 m  (R + 1.00)
+//                       unstuck = R + lag at a sprint (9 m/s) + 0.10 m  (R + 0.46)
 //       Past the lag of anything short of a dash on top of a sprint, plus one swing.
+//
+// The shaft rule measures against the shaft's target and not the body (see
+// StickShaftUnstuck), and uses the range only for the second line.
 //
 // Server only, as the sticks are simulated there. Nothing here is checked in game:
 // the model's geometry was guessed, which is why the range itself is measured here
-// and only the allowances come from the model.
+// and only the allowances come from the model. Measured in game on a skater's stick:
+// 2.64 m for the stick's origin, 2.79 m for the shaft handle.
 
 using System;
 using System.Collections.Generic;
@@ -76,6 +84,11 @@ namespace CompetitivePuckTweaks.src
         private const float UnstuckSlack = 0.10f;
         private const float SwingOvershoot = 0.40f;
 
+        // Past the range for a stick that something is holding. The unstuck one stays
+        // above the range itself, so a stick held at full reach can come back on.
+        private const float HeldStuckMargin = 0.15f;
+        private const float HeldUnstuckMargin = 0.05f;
+
         // damping / gain when the stick's own values cannot be read or make no sense.
         private const float DefaultLagPerSpeed = 0.04f;
         private const float MinLagPerSpeed = 0f;
@@ -87,7 +100,7 @@ namespace CompetitivePuckTweaks.src
         private const float YawStep = 7.5f;
 
         // The most the watched targets may add to what the sampling found.
-        private const float MaxCorrection = 0.5f;
+        private const float MaxCorrection = 0.25f;
 
         // A body leaning further than this (the cosine of about 25 degrees) is not
         // measured from: the ice would cut the reach somewhere else than it does for a
@@ -102,7 +115,7 @@ namespace CompetitivePuckTweaks.src
 
         // A new furthest distance is logged (debug logs only) once it beats the last
         // one logged by this much.
-        private const float PeakStep = 0.05f;
+        private const float PeakStep = 0.1f;
 
         internal sealed class Range
         {
@@ -127,10 +140,15 @@ namespace CompetitivePuckTweaks.src
             public float UnstuckMargin => LagPerSpeed * SprintSpeed + UnstuckSlack;
             public float StuckMargin => LagPerSpeed * TopSpeed + SwingOvershoot;
 
+            // With nothing known about what touches the stick: the wide margins.
             public float BladeStuck => Blade + StuckMargin;
             public float BladeUnstuck => Blade + UnstuckMargin;
             public float ShaftStuck => Shaft + StuckMargin;
-            public float ShaftUnstuck => Shaft + UnstuckMargin;
+
+            // For a stick that is being held by something (StickUnstuckContact): just
+            // outside the range. A swing needs no room here, it touches nothing.
+            public float BladeStuckHeld => Blade + HeldStuckMargin;
+            public float BladeUnstuckHeld => Blade + HeldUnstuckMargin;
         }
 
         private static readonly Dictionary<long, Range> _ranges = new Dictionary<long, Range>();
@@ -401,14 +419,15 @@ namespace CompetitivePuckTweaks.src
             var cfg = CompetitiveAdjustments.ConfigManager.CompAdjustEffective;
             string inUse = cfg == null ? "" :
                 $" The config has StickStuckDistance {Show(cfg.StickStuckDistance)}, StickUnstuckDistance {Show(cfg.StickUnstuckDistance)}, " +
-                $"StickShaftStuckDistance {Show(cfg.StickShaftStuckDistance)}, StickShaftUnstuckDistance {Show(cfg.StickShaftUnstuckDistance)}.";
+                $"StickUnstuckNeedsContact {(cfg.StickUnstuckNeedsContact ? "on" : "off")}.";
 
             PluginCore.Log(
                 $"[StickUnstuck] {range.Kind}: with nothing holding it and its player standing still, the stick's origin is held at most " +
                 $"{range.Blade:F2} m from the body and the shaft handle at most {range.Shaft:F2} m (every aim, reach {range.Reach:F2} m). " +
                 $"A moving stick trails by {range.LagPerSpeed:F3} m for each m/s. " +
-                $"Worked out from that: StickStuckDistance {range.BladeStuck:F2}, StickUnstuckDistance {range.BladeUnstuck:F2}, " +
-                $"StickShaftStuckDistance {range.ShaftStuck:F2}, StickShaftUnstuckDistance {range.ShaftUnstuck:F2}. " +
+                $"Worked out from that for a stick something is holding: StickStuckDistance {range.BladeStuckHeld:F2}, StickUnstuckDistance {range.BladeUnstuckHeld:F2}. " +
+                $"Without the contact condition: {range.BladeStuck:F2} and {range.BladeUnstuck:F2}. " +
+                $"A shaft is let go past {range.ShaftStuck:F2} m from the body whatever touches it. " +
                 "A distance set to 0 uses these." + inUse);
         }
 
@@ -418,7 +437,7 @@ namespace CompetitivePuckTweaks.src
         /// <summary>
         /// The furthest a stick has been from its body in play while not counted as
         /// stuck, for holding the numbers above against what happens on the ice. Debug
-        /// logs only, and then only when the last one logged is beaten by 5 cm.
+        /// logs only, and then only when the last one logged is beaten by 10 cm.
         /// </summary>
         internal static void NotePeak(Range range, bool shaft, float distance, Stick stick)
         {

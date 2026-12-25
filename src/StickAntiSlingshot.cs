@@ -157,7 +157,7 @@ namespace CompetitivePuckTweaks.src
             state.ContactTick = state.Tick;
         }
 
-        private static bool IsOwnBody(Stick stick, Collider other)
+        internal static bool IsOwnBody(Stick stick, Collider other)
         {
             PlayerBody body = stick.PlayerBody;
             if (body == null) return false;
