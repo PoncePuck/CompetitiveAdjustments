@@ -48,10 +48,11 @@
 //
 // So distance cannot be both tight and safe on its own, and the stuck rules also ask
 // whether something is holding the stick (StickUnstuckContact). From the range R:
-//   held by something:  stuck = R + 0.05 m, unstuck = R + 0.02 m
+//   held by something:  stuck = R + 0.05 m, unstuck = R - 0.20 m
 //       A swing or a trailing stick touches nothing and never gets here. The
-//       unstuck distance stays above R: a stick has to be able to come back inside
-//       it, or it stays switched off for as long as it is held at full reach.
+//       unstuck distance is under R so a stick that was let go comes well clear of
+//       what held it; a stick held at full reach comes back on by being back at its
+//       target instead (StickOnBodyCollisions).
 //   whatever touches it, and with the contact condition off:
 //                       stuck = R + lag at 15 m/s + 0.40 m  (R + 1.00)
 //                       unstuck = R + lag at a sprint (9 m/s) + 0.10 m  (R + 0.46)
@@ -84,13 +85,19 @@ namespace CompetitivePuckTweaks.src
         private const float UnstuckSlack = 0.10f;
         private const float SwingOvershoot = 0.40f;
 
-        // Past the range for a stick that something is holding. The unstuck one stays
-        // above the range itself, so a stick held at full reach can come back on.
-        // These were 0.15 and 0.05; in game that was still called too far, and with a
-        // contact asked for there is nothing the room was needed for. They cannot go
+        // For a stick that something is holding. The stuck distance is just past the
+        // range: it was 0.15 past it, which in game was still called too far, and with
+        // a contact asked for there is nothing the room was needed for. It cannot go
         // under the range: a stick at full reach that brushes something would count.
+        //
+        // The unstuck distance is under the range on purpose. Just above it (it was
+        // 0.02 past) a stick let go at 2.70 m was back on a tick later at 2.58 and
+        // caught again; 2.70 and 2.45 were tried in game and called way better. Under
+        // the range used to mean a stick held at full reach never came back on; the
+        // whole-stick rule now also brings back a stick that is at its target and no
+        // further out than it is held, so that no longer follows.
         private const float HeldStuckMargin = 0.05f;
-        private const float HeldUnstuckMargin = 0.02f;
+        private const float HeldUnstuckMargin = -0.2f;
 
         // damping / gain when the stick's own values cannot be read or make no sense.
         private const float DefaultLagPerSpeed = 0.04f;

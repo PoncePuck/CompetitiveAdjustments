@@ -882,14 +882,27 @@ namespace CompetitivePuckTweaks.src {
                             ? bladeOffTarget < bladeUnstuckDistance
                               && (stickToBodyDistance < unstuckDistance || bladeHeldOut < HELD_OUT_TOLERANCE)
                             : stickToBodyDistance < unstuckDistance;
+
+                        // And clear of whatever caught it.  Held back for that for
+                        // MaxInsideWait at most.
+                        bool waitedOut = false;
+                        if (back && held != null) {
+                            if (StickUnstuckContact.StillInside(__instance, false)) {
+                                waitedOut = ++held.InsideTicks * Time.fixedDeltaTime > StickUnstuckContact.MaxInsideWait;
+                                back = waitedOut;
+                            }
+                        }
+
                         if (back) {
+                            if (held != null) held.InsideTicks = 0;
                             // Debug only, like the line below: this fires every time a stick
                             // is held back by a body and let go, and a log write costs far
                             // more than the check itself.
                             if (DebugLogs)
                                 CompetitiveAdjustments.ConfigManager.Log(
                                     $"Stick is UNstuck ! Distance to PlayerBody ({__instance.Player.Username}) : {stickToBodyDistance}" +
-                                    (haveTarget ? $", blade handle to its target : {bladeOffTarget}" : ""));
+                                    (haveTarget ? $", blade handle to its target : {bladeOffTarget}" : "") +
+                                    (waitedOut ? $". Still inside something after {StickUnstuckContact.MaxInsideWait} s, switched back on anyway" : ""));
                             __instance.Rigidbody.excludeLayers = layerMask;
                             _currentlyIgnoredStickCollisions.Remove(__instance.Rigidbody);
                         }

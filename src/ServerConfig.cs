@@ -287,7 +287,7 @@ namespace CompetitiveAdjustments {
         // body's origin.  0 for either means "work it out": the server measures how far
         // this kind of stick is held from the body at any aim (2.64 m for a skater's
         // stick) and puts the stuck distance 0.05 m past that and the unstuck one
-        // 0.02 m past it.  The result, and the measured range to pick numbers of your
+        // 0.20 m under it (2.69 and 2.44).  The result, and the measured range to pick numbers of your
         // own from, is one [StickUnstuck] line in the server log per kind of stick.
         // See StickUnstuckRange.cs, and StickBladeUnstuckDistance below for the other
         // half of coming back on.
@@ -329,7 +329,9 @@ namespace CompetitiveAdjustments {
         // again at once.  A stick that is back at its target and no further from its
         // player than it is being held comes back on even outside StickUnstuckDistance,
         // so an unstuck distance under the stick's range no longer keeps a stick held
-        // at full reach switched off.  Keep it above 0.35, which is how far a stick trails its
+        // at full reach switched off.  Either way the collisions also wait until no
+        // part of the stick is still inside something it would collide with, for
+        // 1.5 s at most.  Keep it above 0.35, which is how far a stick trails its
         // target at a sprint, or the stick stays off while its player skates.  0 is the
         // default shown.  Server-side, not synced.
         public float StickBladeUnstuckDistance = 0.5f;
