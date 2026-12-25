@@ -289,9 +289,8 @@ namespace CompetitiveAdjustments {
         // stick) and puts the stuck distance 0.05 m past that and the unstuck one
         // 0.02 m past it.  The result, and the measured range to pick numbers of your
         // own from, is one [StickUnstuck] line in the server log per kind of stick.
-        // The unstuck distance has to be above that range: a stick nothing holds must
-        // be able to get back inside it, or it stays switched off for as long as it is
-        // held at full reach.  See StickUnstuckRange.cs.
+        // See StickUnstuckRange.cs, and StickBladeUnstuckDistance below for the other
+        // half of coming back on.
         public float StickStuckDistance = 0f;
         public float StickUnstuckDistance = 0f;
         // Only meaningful while StickUnstuck is on.  A stick nothing is touching goes
@@ -319,12 +318,20 @@ namespace CompetitiveAdjustments {
         // something, outward or sideways, is not further out than it is being pulled
         // to and does not count; one being carried off, or hooked round something and
         // pulled in, does.  Another stick on the blade is a stick check and does not
-        // count.  It comes back on once that difference is under
-        // StickBladeUnstuckDistance (m) and the stick is inside StickUnstuckDistance.
-        // Keep the unstuck one above 0.35, as for the shaft below.  0 for either is the
-        // default shown.  Server-side, not synced.
+        // count.  0 for the distance is the default shown.  Server-side, not synced.
         public bool StickBladeUnstuck = false;
         public float StickBladeStuckDistance = 1f;
+        // Used whenever StickUnstuck is on, whichever way the stick was let go.  A stick
+        // that has been let go gets its collisions back once it is inside
+        // StickUnstuckDistance AND its blade handle is within this distance (m) of where
+        // the game is holding it.  Without the second part a stick was switched back on
+        // a tick after it was let go, still at whatever had caught it, and was caught
+        // again at once.  A stick that is back at its target and no further from its
+        // player than it is being held comes back on even outside StickUnstuckDistance,
+        // so an unstuck distance under the stick's range no longer keeps a stick held
+        // at full reach switched off.  Keep it above 0.35, which is how far a stick trails its
+        // target at a sprint, or the stick stays off while its player skates.  0 is the
+        // default shown.  Server-side, not synced.
         public float StickBladeUnstuckDistance = 0.5f;
         // Only meaningful while StickUnstuck is on.  The same for the other end of the
         // stick.  The rule above only sees the blade end, so a stick whose shaft is
