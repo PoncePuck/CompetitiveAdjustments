@@ -48,7 +48,7 @@
 //
 // So distance cannot be both tight and safe on its own, and the stuck rules also ask
 // whether something is holding the stick (StickUnstuckContact). From the range R:
-//   held by something:  stuck = R + 0.15 m, unstuck = R + 0.05 m
+//   held by something:  stuck = R + 0.05 m, unstuck = R + 0.02 m
 //       A swing or a trailing stick touches nothing and never gets here. The
 //       unstuck distance stays above R: a stick has to be able to come back inside
 //       it, or it stays switched off for as long as it is held at full reach.
@@ -86,8 +86,11 @@ namespace CompetitivePuckTweaks.src
 
         // Past the range for a stick that something is holding. The unstuck one stays
         // above the range itself, so a stick held at full reach can come back on.
-        private const float HeldStuckMargin = 0.15f;
-        private const float HeldUnstuckMargin = 0.05f;
+        // These were 0.15 and 0.05; in game that was still called too far, and with a
+        // contact asked for there is nothing the room was needed for. They cannot go
+        // under the range: a stick at full reach that brushes something would count.
+        private const float HeldStuckMargin = 0.05f;
+        private const float HeldUnstuckMargin = 0.02f;
 
         // damping / gain when the stick's own values cannot be read or make no sense.
         private const float DefaultLagPerSpeed = 0.04f;

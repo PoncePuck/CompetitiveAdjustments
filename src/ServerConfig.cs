@@ -286,8 +286,8 @@ namespace CompetitiveAdjustments {
         // The distance is from the stick's origin, which is near the blade end, to the
         // body's origin.  0 for either means "work it out": the server measures how far
         // this kind of stick is held from the body at any aim (2.64 m for a skater's
-        // stick) and puts the stuck distance 0.15 m past that and the unstuck one
-        // 0.05 m past it.  The result, and the measured range to pick numbers of your
+        // stick) and puts the stuck distance 0.05 m past that and the unstuck one
+        // 0.02 m past it.  The result, and the measured range to pick numbers of your
         // own from, is one [StickUnstuck] line in the server log per kind of stick.
         // The unstuck distance has to be above that range: a stick nothing holds must
         // be able to get back inside it, or it stays switched off for as long as it is
@@ -302,7 +302,7 @@ namespace CompetitiveAdjustments {
         // close to the stick's range.  Past StickStuckDistance touching is enough.  The
         // two measures below, which act much closer in, also want the contact to have
         // lasted StickUnstuckContactTime seconds without a break, so a swing that clips
-        // something on its way does not count.  A stick 0.85 m past the stuck distance
+        // something on its way does not count.  A stick 0.95 m past the stuck distance
         // counts as stuck whatever touches it.  Off: distance alone decides, and a
         // distance left at 0 is then worked out with about a metre of margin instead.
         // Server-side, not synced.  See StickUnstuckContact.cs.
