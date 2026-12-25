@@ -318,6 +318,8 @@ namespace CompetitivePuckTweaks.src {
             if (nm == null || !nm.IsServer) return;
 
             var cmm = nm.CustomMessagingManager;
+            // Players' own stick flex is listened for here too, on the same occasions.
+            StickFlexOwn.ServerEnsureRegistered(cmm);
             if (cmm == null || cmm == _syncCmm) return;
 
             try {

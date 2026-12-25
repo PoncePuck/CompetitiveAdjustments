@@ -862,6 +862,15 @@ namespace CompetitiveAdjustments {
         // StickFlexMinShotSpeed, so it cannot end up slower than a release that just
         // missed counting. It needs EnableStickFlex, and like the rest it skips goalie
         // sticks unless StickFlexAffectGoalies is on.
+        // StickFlexPersonal lets each player pick their own flex on the FLEX tab of the
+        // F4 panel, 55 (softest) to 115 (stiffest); 85 is the standard stick, which is
+        // what all the numbers above describe. A stiffness is worked out from it,
+        // 1 + StickFlexPersonalRange x (flex - 85) / 30, so 0.75 to 1.25 by default.
+        // Every measurement (swing, slam speed, press) is divided by it before it is
+        // read, and what the load gives is multiplied by it: a soft stick loads sooner
+        // and tops out lower, a stiff one asks for more and gives more. A range of 0
+        // leaves shots alone, and the flex then only changes how far the shaft is seen
+        // to bow (a softer one further). Off: everyone plays the standard stick.
         // StickFlexAffectGoalies includes goalie sticks. DebugStickFlex tells each
         // shooter in chat what their shot measured (and logs it), for tuning.
         // StickFlexVisual shows it: the shaft bows while a stick is loaded (after a slam,
@@ -892,6 +901,8 @@ namespace CompetitiveAdjustments {
         public float StickFlexPressMin = 0.2f;
         public float StickFlexPressFull = 0.8f;
         public float StickFlexPressTime = 0.1f;
+        public bool StickFlexPersonal = true;
+        public float StickFlexPersonalRange = 0.25f;
         public bool StickFlexAffectGoalies = false;
         public bool StickFlexVisual = true;
         public float StickFlexVisualBend = 0.1f;
@@ -944,7 +955,7 @@ namespace CompetitiveAdjustments {
         // Single source of truth for the config schema version.  Bump this
         // whenever fields are added or removed so existing files are migrated
         // (merged onto the current defaults) on the next load.
-        public const int CURRENT_VERSION = 65;
+        public const int CURRENT_VERSION = 66;
         public int ConfigVersion = CURRENT_VERSION;
         // Top-level section enables.  Each gates a whole feature category so
         // a user who only wants one category can disable the others without
@@ -1817,6 +1828,8 @@ namespace CompetitiveAdjustments {
                 // v60: the shaft bows away from its player, and the side can be turned.
                 || !clean.Contains("\"StickFlexVisualTurn\"")
                 || !clean.Contains("\"StickFlexPressBonus\"")
+                // v66: each player's own flex, from the FLEX tab.
+                || !clean.Contains("\"StickFlexPersonal\"")
                 // v61 (v51 on the branch without flex): stick unstuck for the shaft alone.
                 || !clean.Contains("\"StickShaftUnstuck\"")
                 || !clean.Contains("\"StickShaftStuckDistance\"")

@@ -552,6 +552,10 @@ namespace DashFallMod.Client
                 // /curveui typed in chat: open the panel on the CURVE tab.
                 TickCurveTabRequest();
 
+                // The player's own stick flex: told to the server on joining and on change,
+                // and the FLEX tab's status line follows the server's answer.
+                TickFlexTab();
+
                 // Probe UI periodically
                 if (Time.unscaledTime >= _nextUIProbeAt)
                 {

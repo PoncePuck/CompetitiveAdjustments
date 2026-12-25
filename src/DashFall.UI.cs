@@ -41,9 +41,10 @@ namespace DashFallMod.Client
         private UITK.Button _skaterTabBtn;
         private UITK.Button _goalieTabBtn;
         private UITK.Button _curveTabBtn;
+        private UITK.Button _flexTabBtn;
         private UITK.Button _serverTabBtn;
         private UITK.Button _settingsTabBtn;
-        private enum ActiveTab { Skater, Goalie, Curve, Server, Settings }
+        private enum ActiveTab { Skater, Goalie, Curve, Flex, Server, Settings }
         private ActiveTab _activeTab = ActiveTab.Skater;
 
         // Admin config editor (SERVER tab) state
@@ -195,12 +196,14 @@ namespace DashFallMod.Client
             _skaterTabBtn = DashFallTheme.MakeTab("SKATER", _activeTab == ActiveTab.Skater, () => SwitchToTab(ActiveTab.Skater));
             _goalieTabBtn = DashFallTheme.MakeTab("GOALIE", _activeTab == ActiveTab.Goalie, () => SwitchToTab(ActiveTab.Goalie));
             _curveTabBtn  = DashFallTheme.MakeTab("CURVE",  _activeTab == ActiveTab.Curve,  () => SwitchToTab(ActiveTab.Curve));
+            _flexTabBtn   = DashFallTheme.MakeTab("FLEX",   _activeTab == ActiveTab.Flex,   () => SwitchToTab(ActiveTab.Flex));
             _serverTabBtn = DashFallTheme.MakeTab("SERVER", _activeTab == ActiveTab.Server, () => SwitchToTab(ActiveTab.Server));
             _settingsTabBtn = DashFallTheme.MakeTab("SETTINGS", _activeTab == ActiveTab.Settings, () => SwitchToTab(ActiveTab.Settings));
 
             DashFallTheme.AddTabHover(_skaterTabBtn, () => _activeTab == ActiveTab.Skater);
             DashFallTheme.AddTabHover(_goalieTabBtn, () => _activeTab == ActiveTab.Goalie);
             DashFallTheme.AddTabHover(_curveTabBtn,  () => _activeTab == ActiveTab.Curve);
+            DashFallTheme.AddTabHover(_flexTabBtn,   () => _activeTab == ActiveTab.Flex);
             DashFallTheme.AddTabHover(_serverTabBtn, () => _activeTab == ActiveTab.Server);
             DashFallTheme.AddTabHover(_settingsTabBtn, () => _activeTab == ActiveTab.Settings);
 
@@ -211,6 +214,7 @@ namespace DashFallMod.Client
             tabStrip.Add(_skaterTabBtn);
             tabStrip.Add(_goalieTabBtn);
             tabStrip.Add(_curveTabBtn);
+            tabStrip.Add(_flexTabBtn);
             tabStrip.Add(_serverTabBtn);
             tabStrip.Add(_settingsTabBtn);
             _dfPanel.Add(tabStrip);
@@ -301,6 +305,7 @@ namespace DashFallMod.Client
             DashFallTheme.SetTabVisual(_skaterTabBtn, _activeTab == ActiveTab.Skater);
             DashFallTheme.SetTabVisual(_goalieTabBtn, _activeTab == ActiveTab.Goalie);
             DashFallTheme.SetTabVisual(_curveTabBtn, _activeTab == ActiveTab.Curve);
+            DashFallTheme.SetTabVisual(_flexTabBtn, _activeTab == ActiveTab.Flex);
             DashFallTheme.SetTabVisual(_serverTabBtn, _activeTab == ActiveTab.Server);
             DashFallTheme.SetTabVisual(_settingsTabBtn, _activeTab == ActiveTab.Settings);
         }
@@ -431,6 +436,10 @@ namespace DashFallMod.Client
             else if (_activeTab == ActiveTab.Curve)
             {
                 BuildCurveUI();
+            }
+            else if (_activeTab == ActiveTab.Flex)
+            {
+                BuildFlexUI();
             }
             else if (_activeTab == ActiveTab.Server)
             {
@@ -1650,6 +1659,7 @@ namespace DashFallMod.Client
             // on screen saying what it is about to confirm.
             _serverResetArmed = false;
             ResetCurveTabSessionState();
+            ResetFlexTabSessionState();
             _footerResetArmed = false;
 
             // Refresh chips to show current bindings

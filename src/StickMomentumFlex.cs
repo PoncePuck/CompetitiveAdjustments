@@ -344,9 +344,13 @@ namespace CompetitivePuckTweaks.src
             Vector3 blade = stick.BladeHandlePosition;
 
             TrackSwing(state, cfg, body.Rigidbody.transform, blade, positioner.BladeTargetPosition, dt, now);
-            TrackSlam(state, cfg, blade, dt, now);
+            // The player's own flex (StickFlexOwn): every measurement is divided by the
+            // stiffness before it is read, and what the load gives is multiplied by it.
+            float stiffness = StickFlexOwn.Stiffness(stick, cfg);
+
+            TrackSlam(state, cfg, blade, dt, now, stiffness);
             TrackPress(state, cfg, positioner, dt, now);
-            TrackVisual(stick, state, cfg, body.Rigidbody.transform, now);
+            TrackVisual(stick, state, cfg, body.Rigidbody.transform, now, stiffness);
         }
 
         private static void TrackSwing(State state, CompetitiveAdjustments.CompTweaksConfig cfg, Transform bodyTransform,
@@ -441,7 +445,8 @@ namespace CompetitivePuckTweaks.src
             return Mathf.Clamp01(seconds / full);
         }
 
-        private static void TrackSlam(State state, CompetitiveAdjustments.CompTweaksConfig cfg, Vector3 blade, float dt, float now)
+        private static void TrackSlam(State state, CompetitiveAdjustments.CompTweaksConfig cfg, Vector3 blade, float dt, float now,
+                                      float stiffness)
         {
             // The ice is looked up, not assumed to be at zero: the arena can be moved and a
             // practice sheet is stacked 40 m away. No ice under the blade (over the boards,
@@ -504,7 +509,7 @@ namespace CompetitivePuckTweaks.src
             float fullHeight = cfg.StickFlexSlamFullHeight;
             float heightShare = fullHeight > minHeight ? Mathf.Clamp01((fell - minHeight) / (fullHeight - minHeight)) : 1f;
 
-            float strength = Curve(state.PeakDownSpeed, cfg.StickFlexSlamMinSpeed, cfg.StickFlexSlamFullSpeed) * heightShare;
+            float strength = Curve(state.PeakDownSpeed / stiffness, cfg.StickFlexSlamMinSpeed, cfg.StickFlexSlamFullSpeed) * heightShare;
             if (!(strength > 0f)) return;
 
             // A second, softer landing does not take away what a harder one loaded.
@@ -652,8 +657,12 @@ namespace CompetitivePuckTweaks.src
             float swingSeconds = state.SwingSeconds;
             if (struck) swingSeconds = Mathf.Max(swingSeconds, swingSecondsAtStart);
 
+            // The shooter's own flex: a stiffer stick reads every measurement as less and
+            // gives more for what it reads (the slam was read when it landed).
+            float stiffness = StickFlexOwn.Stiffness(stick, cfg);
+
             float now = Time.fixedTime;
-            float momentum = Curve(swing, cfg.StickFlexMomentumMinSwing, cfg.StickFlexMomentumFullSwing)
+            float momentum = Curve(swing / stiffness, cfg.StickFlexMomentumMinSwing, cfg.StickFlexMomentumFullSwing)
                            * TimeShare(cfg, swingSeconds);
             float slam = SlamNow(state, cfg, now);
             float slamSpeed = state.SlamSpeed;
@@ -662,11 +671,11 @@ namespace CompetitivePuckTweaks.src
             // The weight leaned on the stick, for a puck that was carried: a struck one
             // was not on the blade long enough to be leaned into, and has its slam.
             float pressDepth = struck ? 0f : state.Press;
-            float press = Curve(pressDepth, cfg.StickFlexPressMin, cfg.StickFlexPressFull);
+            float press = Curve(pressDepth / stiffness, cfg.StickFlexPressMin, cfg.StickFlexPressFull);
 
-            float bonus = Mathf.Max(0f, cfg.StickFlexMomentumBonus) * momentum
-                        + Mathf.Max(0f, cfg.StickFlexSlamBonus) * slam
-                        + Mathf.Max(0f, cfg.StickFlexPressBonus) * press;
+            float bonus = (Mathf.Max(0f, cfg.StickFlexMomentumBonus) * momentum
+                         + Mathf.Max(0f, cfg.StickFlexSlamBonus) * slam
+                         + Mathf.Max(0f, cfg.StickFlexPressBonus) * press) * stiffness;
             // The extra speed is scaled with the shot, so the multiplier is the whole
             // shot's and a loaded shot keeps its share.
             float kick = swingSpeed > 0f && bonus > 0f ? swingSpeed * bonus * multiplier : 0f;
@@ -716,7 +725,8 @@ namespace CompetitivePuckTweaks.src
             }
 
             if (cfg.DebugStickFlex)
-                Report(stick, struck, swing, swingSeconds, momentum, slamSpeed, slamHeight, slam, pressDepth, press, swingSpeed, speedBefore, speedAfter);
+                Report(stick, struck, swing, swingSeconds, momentum, slamSpeed, slamHeight, slam, pressDepth, press, swingSpeed, speedBefore, speedAfter,
+                       StickFlexOwn.ServerRating(stick, cfg), stiffness);
         }
 
         /// <summary>
@@ -967,7 +977,7 @@ namespace CompetitivePuckTweaks.src
         /// has changed.
         /// </summary>
         private static void TrackVisual(Stick stick, State state, CompetitiveAdjustments.CompTweaksConfig cfg,
-                                        Transform bodyTransform, float now)
+                                        Transform bodyTransform, float now, float stiffness)
         {
             float level = 0f;
             Vector3 side = Vector3.zero;
@@ -993,11 +1003,11 @@ namespace CompetitivePuckTweaks.src
                         float like = Mathf.InverseLerp(CARRY_SPEED_FROM * minShotSpeed, CARRY_SPEED_FULL * minShotSpeed, swingSpeed);
 
                         float swing = Credited(state.BladeTravel, state.AimTravel, directionInFrame);
-                        momentum = like * Curve(swing, cfg.StickFlexMomentumMinSwing, cfg.StickFlexMomentumFullSwing)
+                        momentum = like * Curve(swing / stiffness, cfg.StickFlexMomentumMinSwing, cfg.StickFlexMomentumFullSwing)
                                  * TimeShare(cfg, state.SwingSeconds);
                         // The weight on the stick shows through the same sweep, and
                         // not while the puck is only being handled close in.
-                        press = like * Curve(state.Press, cfg.StickFlexPressMin, cfg.StickFlexPressFull);
+                        press = like * Curve(state.Press / stiffness, cfg.StickFlexPressMin, cfg.StickFlexPressFull);
                     }
                 }
 
@@ -1029,6 +1039,8 @@ namespace CompetitivePuckTweaks.src
 
             float maxBend = cfg.StickFlexVisualBend;
             if (!(maxBend > 0f)) maxBend = 0f;
+            // A softer shaft bows further for the same load, a stiffer one less.
+            if (level > 0f) maxBend *= StickFlexOwn.Look(stick, cfg);
             int bendMm = Mathf.Clamp(Mathf.RoundToInt(level * maxBend * 1000f), 0, 255);
 
             // One bow, one side. The way the blade is going turns as the stick is swung
@@ -1134,7 +1146,8 @@ namespace CompetitivePuckTweaks.src
         // ── debug (DebugStickFlex) ──────────────────────────────────────────
 
         private static void Report(Stick stick, bool struck, float swing, float swingSeconds, float momentum, float slamSpeed, float slamHeight, float slam,
-                                   float pressDepth, float press, float swingSpeed, float speedBefore, float speedAfter)
+                                   float pressDepth, float press, float swingSpeed, float speedBefore, float speedAfter,
+                                   int flex, float stiffness)
         {
             try
             {
@@ -1149,6 +1162,7 @@ namespace CompetitivePuckTweaks.src
                             + ", press " + (struck ? "not counted" : pressDepth.ToString("0.00") + " m")
                             + " (" + Mathf.RoundToInt(press * 100f) + "%)"
                             + ", blade " + swingSpeed.ToString("0.0") + " m/s"
+                            + ", flex " + flex + " (x" + stiffness.ToString("0.00") + ")"
                             + ", puck " + speedBefore.ToString("0.0") + " -> " + speedAfter.ToString("0.0") + " m/s";
 
                 PluginCore.Log("[StickFlex] " + player.Username + ": " + text);

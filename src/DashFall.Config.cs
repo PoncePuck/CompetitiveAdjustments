@@ -161,6 +161,11 @@ namespace DashFallMod.Client
             min    = goalie ? FreeBladeSpinMinGoalie         : FreeBladeSpinMinSkater;
             max    = goalie ? FreeBladeSpinMaxGoalie         : FreeBladeSpinMaxSkater;
         }
+        // The player's own stick flex, picked on the FLEX tab: 55 (softest) to 115 (stiffest),
+        // 85 the standard stick. Told to the server, which decides what it does with it
+        // (CompTweaks.StickFlexPersonal). See StickFlexOwn.cs.
+        public int StickFlex = CompetitivePuckTweaks.src.StickFlexOwn.StandardFlex;
+
         public bool EnableSprintShoulderTrail = true;
         public float SprintShoulderTrailTime = 0.45f;
         public float SprintShoulderTrailWidth = 0.08f;
@@ -390,6 +395,9 @@ namespace DashFallMod.Client
             // and freezes the blade. Cheap enough to assert on every load, per role.
             NormalizeFreeBladeRange("skater", ref cfg.FreeBladeSpinMinSkater, ref cfg.FreeBladeSpinMaxSkater);
             NormalizeFreeBladeRange("goalie", ref cfg.FreeBladeSpinMinGoalie, ref cfg.FreeBladeSpinMaxGoalie);
+
+            // Not versioned either: only a hand-edited file can be off the scale.
+            cfg.StickFlex = CompetitivePuckTweaks.src.StickFlexOwn.ClampFlex(cfg.StickFlex);
         }
 
 
