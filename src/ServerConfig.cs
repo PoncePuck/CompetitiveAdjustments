@@ -888,7 +888,7 @@ namespace CompetitiveAdjustments {
         public float StickFlexSlamMinSpeed = 1f;
         public float StickFlexSlamFullSpeed = 6.5f;
         public float StickFlexSlamWindow = 0.3f;
-        public float StickFlexPressBonus = 0.2f;
+        public float StickFlexPressBonus = 0.25f;
         public float StickFlexPressMin = 0.2f;
         public float StickFlexPressFull = 0.8f;
         public float StickFlexPressTime = 0.1f;
@@ -944,7 +944,7 @@ namespace CompetitiveAdjustments {
         // Single source of truth for the config schema version.  Bump this
         // whenever fields are added or removed so existing files are migrated
         // (merged onto the current defaults) on the next load.
-        public const int CURRENT_VERSION = 63;
+        public const int CURRENT_VERSION = 64;
         public int ConfigVersion = CURRENT_VERSION;
         // Top-level section enables.  Each gates a whole feature category so
         // a user who only wants one category can disable the others without
@@ -1558,6 +1558,16 @@ namespace CompetitiveAdjustments {
             if (clean == null || !clean.Contains("\"EnableStickFlex\"")) return;
 
             var d = new CompTweaksConfig();
+
+            // 64: the press is worth a little more (its bonus, 0.2 to 0.25). The press
+            // came with 63, so that is the only version with its old default in it.
+            if (storedVersion == 63 && c.StickFlexPressBonus == 0.2f)
+            {
+                c.StickFlexPressBonus = d.StickFlexPressBonus;
+                Log($"Config v{storedVersion} -> v{ServerConfig.CURRENT_VERSION}: StickFlexPressBonus was still at its old " +
+                    $"default and was moved, 0.2 -> {d.StickFlexPressBonus}.");
+                return;
+            }
 
             // 54: swings were reading about half and a slam filled too easily, so both
             // scales moved, and a swing now has to last (StickFlexMomentumFullTime, a new
