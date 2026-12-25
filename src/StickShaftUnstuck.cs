@@ -112,9 +112,21 @@ namespace CompetitivePuckTweaks.src
                 {
                     if (offTarget < unstuckDistance)
                     {
+                        // Not while the shaft is still inside what held it, or it is
+                        // caught again at once. Held back for that for so long at most.
+                        bool waitedOut = false;
+                        if (held != null && StickUnstuckContact.StillInside(stick, true))
+                        {
+                            waitedOut = ++held.ShaftInsideTicks * Time.fixedDeltaTime > StickUnstuckContact.MaxInsideWait;
+                            if (!waitedOut) return;
+                        }
+                        if (held != null) held.ShaftInsideTicks = 0;
+
                         Restore(stick);
                         if (DebugLogs)
-                            CompetitiveAdjustments.ConfigManager.Log($"Stick shaft is UNstuck ! Shaft handle to its target ({Who(stick)}) : {offTarget}");
+                            CompetitiveAdjustments.ConfigManager.Log(
+                                $"Stick shaft is UNstuck ! Shaft handle to its target ({Who(stick)}) : {offTarget}" +
+                                (waitedOut ? $". Still inside something after {StickUnstuckContact.MaxInsideWait} s, switched back on anyway" : ""));
                     }
                     return;
                 }

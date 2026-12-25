@@ -45,6 +45,10 @@ namespace CompetitivePuckTweaks.src
             public int AnyTicks, ShaftTicks, SolidTicks;
             public int AnyGap, ShaftGap, SolidGap;
 
+            // Ticks the whole stick, and the shaft, have been kept off only because
+            // they were still inside something. See StillInside.
+            public int InsideTicks, ShaftInsideTicks;
+
             /// <summary>Seconds the stick has been held by something, 0 when it is not.</summary>
             public float AnyFor => AnyTicks * Time.fixedDeltaTime;
 
@@ -127,6 +131,119 @@ namespace CompetitivePuckTweaks.src
             StickMesh stickMesh = stick.StickMesh;
             Collider gameBlade = stickMesh != null ? stickMesh.BladeCollider : null;
             return gameBlade != null && collider.gameObject == gameBlade.gameObject;
+        }
+
+        // ---- still inside what caught it ---------------------------------------------
+        //
+        // A stick that has been let go is pulled back toward its targets through
+        // whatever was holding it. Switched back on by distance alone, it came back on
+        // a tick later while still in that thing and was caught again at once (four
+        // times in 0.7 s, seen in game). So before its collisions return, the stick's
+        // own shapes are tested against what is around them, and it stays off for as
+        // long as one of them is inside something it would collide with.
+        //
+        // A test, not a contact: a stick that is switched off has no contacts.
+        // Counted is what the stick would meet once it is back on: not triggers, not
+        // the puck or the ice, not its own body, not a pair that is ignored, not a
+        // layer the stick layer does not collide with (unless the collider asks for
+        // sticks itself, as leg pads do), not another stick that is switched off.
+
+        private const int StickBit = 1 << StickOnBodyCollisions.STICK_LAYER;
+
+        // Deeper than this counts as inside. Resting against something does not.
+        private const float InsideDepth = 0.005f;
+
+        // The longest collisions are held back for this, in seconds. A stick its player
+        // keeps inside something comes back on after it, and so does every stick should
+        // the test ever be wrong about what it sees.
+        internal const float MaxInsideWait = 1.5f;
+
+        private static readonly Collider[] _around = new Collider[32];
+        private static readonly List<Collider> _own = new List<Collider>(16);
+        private static bool _loggedInsideError;
+
+        /// <summary>
+        /// Whether a part of the stick is inside something it would collide with were
+        /// it switched on now. <paramref name="shaftOnly"/> leaves the blade out, for
+        /// the shaft rule, whose blade never went off.
+        /// </summary>
+        internal static bool StillInside(Stick stick, bool shaftOnly)
+        {
+            try
+            {
+                if (_puckLayer == -2)
+                {
+                    _puckLayer = LayerMask.NameToLayer("Puck");
+                    _iceLayer = LayerMask.NameToLayer("Ice");
+                }
+
+                Rigidbody stickBody = stick.Rigidbody;
+                stick.GetComponentsInChildren(false, _own);
+
+                for (int i = 0; i < _own.Count; i++)
+                {
+                    Collider own = _own[i];
+                    if (own == null || !own.enabled || own.isTrigger) continue;
+                    if (shaftOnly && IsBlade(stick, own)) continue;
+
+                    // The penetration test wants one side convex; a stick's shapes are.
+                    if (own is MeshCollider mesh && (mesh.sharedMesh == null || !mesh.convex)) continue;
+
+                    Bounds bounds = own.bounds;
+                    int found = Physics.OverlapBoxNonAlloc(bounds.center, bounds.extents, _around, Quaternion.identity,
+                                                           ~0, QueryTriggerInteraction.Ignore);
+                    Transform ownTransform = own.transform;
+
+                    for (int k = 0; k < found; k++)
+                    {
+                        Collider other = _around[k];
+                        _around[k] = null;
+                        if (other == null) continue;
+
+                        Rigidbody otherBody = other.attachedRigidbody;
+                        if (otherBody != null)
+                        {
+                            // This stick itself, or something switched off for sticks
+                            // (another stick that has been let go).
+                            if (otherBody == stickBody) continue;
+                            if ((otherBody.excludeLayers.value & StickBit) != 0) continue;
+                        }
+
+                        int layer = other.gameObject.layer;
+                        if (layer == _puckLayer || layer == _iceLayer) continue;
+                        if ((other.excludeLayers.value & StickBit) != 0) continue;
+                        if (Physics.GetIgnoreLayerCollision(StickOnBodyCollisions.STICK_LAYER, layer)
+                            && (other.includeLayers.value & StickBit) == 0) continue;
+                        if (Physics.GetIgnoreCollision(own, other)) continue;
+                        if (StickAntiSlingshot.IsOwnBody(stick, other)) continue;
+
+                        Transform otherTransform = other.transform;
+                        if (Physics.ComputePenetration(own, ownTransform.position, ownTransform.rotation,
+                                                       other, otherTransform.position, otherTransform.rotation,
+                                                       out _, out float depth)
+                            && depth > InsideDepth)
+                        {
+                            for (int rest = k + 1; rest < found; rest++) _around[rest] = null;
+                            _own.Clear();
+                            return true;
+                        }
+                    }
+                }
+
+                _own.Clear();
+                return false;
+            }
+            catch (Exception e)
+            {
+                // Not knowing counts as clear: a stick must never stay off over this.
+                _own.Clear();
+                if (!_loggedInsideError)
+                {
+                    _loggedInsideError = true;
+                    PluginCore.LogError($"[StickUnstuck] Testing whether a stick is still inside something failed (reported once).\n{e}");
+                }
+                return false;
+            }
         }
 
         internal static void Forget(Stick stick)
