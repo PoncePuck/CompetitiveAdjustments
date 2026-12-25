@@ -33,6 +33,10 @@ namespace CompetitivePuckTweaks.src {
         // distance already has over the stick's range (see StickUnstuckRange).
         private const float NO_CONTACT_EXTRA_DISTANCE = 0.95f;
 
+        // How much further from its player than its target a stick may be and still
+        // count as being where it is held, for coming back on.
+        private const float HELD_OUT_TOLERANCE = 0.1f;
+
         // StickBladeUnstuck, where the config has no positive number.
         private const float DEFAULT_BLADE_STUCK_DISTANCE = 1f;
         private const float DEFAULT_BLADE_UNSTUCK_DISTANCE = 0.5f;
@@ -836,33 +840,56 @@ namespace CompetitivePuckTweaks.src {
                     //
                     // Only for a stick something is holding: a blade trailing a fast
                     // player is further out than its target too.
-                    bool bladeRule = false;
-                    float bladeHeldOut = 0f, bladeStuckDistance = 0f, bladeUnstuckDistance = 0f;
-                    if (needContact && cfg.StickBladeUnstuck) {
+                    //
+                    // On the server the blade handle is also held against its target
+                    // for coming back on, whichever measure let the stick go.  Inside
+                    // StickUnstuckDistance alone was not enough: a stick let go at
+                    // 2.70 m was back inside 2.65 m one tick later, still at whatever
+                    // had caught it, and was caught again (four times in 0.7 s, seen in
+                    // game).  Its collisions now stay off until the blade handle is
+                    // also within StickBladeUnstuckDistance of where the game is
+                    // holding it, which is where it goes once nothing stops it.
+                    bool haveTarget = false, bladeRule = false;
+                    float bladeOffTarget = 0f, bladeHeldOut = 0f, bladeStuckDistance = 0f, bladeUnstuckDistance = 0f;
+                    if (held != null) {
                         StickPositioner positioner = __instance.StickPositioner;
                         if (positioner != null) {
-                            bladeRule = true;
-                            Vector3 bodyPosition = ownBody.Rigidbody.transform.position;
-                            bladeHeldOut = Vector3.Distance(__instance.BladeHandlePosition, bodyPosition)
-                                           - Vector3.Distance(positioner.BladeTargetPosition, bodyPosition);
-                            bladeStuckDistance = cfg.StickBladeStuckDistance;
-                            if (!(bladeStuckDistance > 0f)) bladeStuckDistance = DEFAULT_BLADE_STUCK_DISTANCE;
-                            bladeUnstuckDistance = cfg.StickBladeUnstuckDistance;
+                            haveTarget = true;
+                            Vector3 bladeHandle = __instance.BladeHandlePosition;
+                            Vector3 bladeTarget = positioner.BladeTargetPosition;
+                            bladeOffTarget = Vector3.Distance(bladeHandle, bladeTarget);
+                            bladeUnstuckDistance = cfg != null ? cfg.StickBladeUnstuckDistance : DEFAULT_BLADE_UNSTUCK_DISTANCE;
                             if (!(bladeUnstuckDistance > 0f)) bladeUnstuckDistance = DEFAULT_BLADE_UNSTUCK_DISTANCE;
-                            if (bladeUnstuckDistance > bladeStuckDistance) bladeUnstuckDistance = bladeStuckDistance;
+
+                            Vector3 bodyPosition = ownBody.Rigidbody.transform.position;
+                            bladeHeldOut = Vector3.Distance(bladeHandle, bodyPosition) - Vector3.Distance(bladeTarget, bodyPosition);
+
+                            if (needContact && cfg.StickBladeUnstuck) {
+                                bladeRule = true;
+                                bladeStuckDistance = cfg.StickBladeStuckDistance;
+                                if (!(bladeStuckDistance > 0f)) bladeStuckDistance = DEFAULT_BLADE_STUCK_DISTANCE;
+                            }
                         }
                     }
 
                     if (_currentlyIgnoredStickCollisions.TryGetValue(__instance.Rigidbody, out LayerMask layerMask)) {
-                        // Back on once it is inside both measures.
-                        if (stickToBodyDistance < unstuckDistance && (!bladeRule || bladeHeldOut < bladeUnstuckDistance)) {
+                        // With the target known, a stick that is back at it and no
+                        // further from its player than it is being held is back on
+                        // whatever StickUnstuckDistance says: held at full reach it is
+                        // 2.64 m out, and an unstuck distance under that would otherwise
+                        // keep it off until it is pulled in.
+                        bool back = haveTarget
+                            ? bladeOffTarget < bladeUnstuckDistance
+                              && (stickToBodyDistance < unstuckDistance || bladeHeldOut < HELD_OUT_TOLERANCE)
+                            : stickToBodyDistance < unstuckDistance;
+                        if (back) {
                             // Debug only, like the line below: this fires every time a stick
                             // is held back by a body and let go, and a log write costs far
                             // more than the check itself.
                             if (DebugLogs)
                                 CompetitiveAdjustments.ConfigManager.Log(
                                     $"Stick is UNstuck ! Distance to PlayerBody ({__instance.Player.Username}) : {stickToBodyDistance}" +
-                                    (bladeRule ? $", blade handle further out than its target by : {bladeHeldOut}" : ""));
+                                    (haveTarget ? $", blade handle to its target : {bladeOffTarget}" : ""));
                             __instance.Rigidbody.excludeLayers = layerMask;
                             _currentlyIgnoredStickCollisions.Remove(__instance.Rigidbody);
                         }
