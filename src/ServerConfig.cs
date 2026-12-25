@@ -297,15 +297,34 @@ namespace CompetitiveAdjustments {
         // Only meaningful while StickUnstuck is on.  A stick nothing is touching goes
         // past its normal range on its own: it trails a moving player, and a fast swing
         // carries it on.  With this on, a stick (or its shaft, below) only counts as
-        // stuck while something other than the puck, the ice or its own player has been
-        // touching it for StickUnstuckContactTime seconds without a break, so normal
-        // movement cannot register and the distances can sit close to the stick's
-        // range.  A stick 0.85 m past the stuck distance counts as stuck whatever
-        // touches it.  Off: distance alone decides, and a distance left at 0 is then
-        // worked out with about a metre of margin instead.  Server-side, not synced.
-        // See StickUnstuckContact.cs.
+        // stuck while something other than the puck, the ice or its own player is
+        // touching it, so normal movement cannot register and the distances can sit
+        // close to the stick's range.  Past StickStuckDistance touching is enough.  The
+        // two measures below, which act much closer in, also want the contact to have
+        // lasted StickUnstuckContactTime seconds without a break, so a swing that clips
+        // something on its way does not count.  A stick 0.85 m past the stuck distance
+        // counts as stuck whatever touches it.  Off: distance alone decides, and a
+        // distance left at 0 is then worked out with about a metre of margin instead.
+        // Server-side, not synced.  See StickUnstuckContact.cs.
         public bool StickUnstuckNeedsContact = true;
         public float StickUnstuckContactTime = 0.1f;
+        // Only meaningful while StickUnstuck and StickUnstuckNeedsContact are on.  Off
+        // by default: an optional second measure for the rule above.  Distance to the body only says a stick is
+        // caught once it is further out than a stick ever is, so a blade taken from
+        // close in, or held while its player goes round it, had a long way to go.  With
+        // this on the whole stick is also let go once the blade handle (the point the
+        // game holds the blade by) is further than StickBladeStuckDistance (m) from
+        // where the game is holding it, while something that is not another stick has
+        // been holding the stick as described above.  Another stick on the blade is a
+        // stick check and does not count.  It comes back on once the blade handle is
+        // within StickBladeUnstuckDistance (m) of that point and the stick is inside
+        // StickUnstuckDistance.  Lower the stuck distance to let a caught blade go
+        // sooner; too low and a stick pressed against a body or the boards passes
+        // through.  Keep the unstuck one above 0.35, as for the shaft below.  0 for
+        // either is the default shown.  Server-side, not synced.
+        public bool StickBladeUnstuck = false;
+        public float StickBladeStuckDistance = 1.25f;
+        public float StickBladeUnstuckDistance = 0.5f;
         // Only meaningful while StickUnstuck is on.  The same for the other end of the
         // stick.  The rule above only sees the blade end, so a stick whose shaft is
         // carried off by a body, a net or another stick while its blade stays in range
@@ -1770,7 +1789,9 @@ namespace CompetitiveAdjustments {
                 || !clean.Contains("\"StickShaftStuckDistance\"")
                 // v62 (v52 on the branch without flex): a stick has to be held by something to count as stuck.
                 || !clean.Contains("\"StickUnstuckNeedsContact\"")
-                || !clean.Contains("\"StickUnstuckContactTime\"");
+                || !clean.Contains("\"StickUnstuckContactTime\"")
+                || !clean.Contains("\"StickBladeUnstuck\"")
+                || !clean.Contains("\"StickBladeStuckDistance\"");
         }
 
         // Read the integer ConfigVersion, or -1 if absent/unparseable.  Parsing
