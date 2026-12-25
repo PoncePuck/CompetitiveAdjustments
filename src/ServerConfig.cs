@@ -309,21 +309,22 @@ namespace CompetitiveAdjustments {
         public bool StickUnstuckNeedsContact = true;
         public float StickUnstuckContactTime = 0.1f;
         // Only meaningful while StickUnstuck and StickUnstuckNeedsContact are on.  Off
-        // by default: an optional second measure for the rule above.  Distance to the body only says a stick is
-        // caught once it is further out than a stick ever is, so a blade taken from
-        // close in, or held while its player goes round it, had a long way to go.  With
-        // this on the whole stick is also let go once the blade handle (the point the
-        // game holds the blade by) is further than StickBladeStuckDistance (m) from
-        // where the game is holding it, while something that is not another stick has
-        // been holding the stick as described above.  Another stick on the blade is a
-        // stick check and does not count.  It comes back on once the blade handle is
-        // within StickBladeUnstuckDistance (m) of that point and the stick is inside
-        // StickUnstuckDistance.  Lower the stuck distance to let a caught blade go
-        // sooner; too low and a stick pressed against a body or the boards passes
-        // through.  Keep the unstuck one above 0.35, as for the shaft below.  0 for
-        // either is the default shown.  Server-side, not synced.
+        // by default: an optional second measure for the rule above.  Distance to the
+        // body only says a stick is caught once it is further out than a stick ever is,
+        // so a blade taken from close in had a long way to go.  With this on the whole
+        // stick is also let go once the blade handle (the point the game holds the blade
+        // by) is StickBladeStuckDistance (m) further from its player's body than the
+        // point the game is pulling it to, while something that is not another stick
+        // has been holding the stick as described above.  A stick pressed against
+        // something, outward or sideways, is not further out than it is being pulled
+        // to and does not count; one being carried off, or hooked round something and
+        // pulled in, does.  Another stick on the blade is a stick check and does not
+        // count.  It comes back on once that difference is under
+        // StickBladeUnstuckDistance (m) and the stick is inside StickUnstuckDistance.
+        // Keep the unstuck one above 0.35, as for the shaft below.  0 for either is the
+        // default shown.  Server-side, not synced.
         public bool StickBladeUnstuck = false;
-        public float StickBladeStuckDistance = 1.25f;
+        public float StickBladeStuckDistance = 1f;
         public float StickBladeUnstuckDistance = 0.5f;
         // Only meaningful while StickUnstuck is on.  The same for the other end of the
         // stick.  The rule above only sees the blade end, so a stick whose shaft is

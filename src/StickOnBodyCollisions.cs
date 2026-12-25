@@ -34,7 +34,7 @@ namespace CompetitivePuckTweaks.src {
         private const float NO_CONTACT_EXTRA_DISTANCE = 0.85f;
 
         // StickBladeUnstuck, where the config has no positive number.
-        private const float DEFAULT_BLADE_STUCK_DISTANCE = 1.25f;
+        private const float DEFAULT_BLADE_STUCK_DISTANCE = 1f;
         private const float DEFAULT_BLADE_UNSTUCK_DISTANCE = 0.5f;
 
         // Property rather than `static readonly` so flipping the master flag
@@ -818,20 +818,33 @@ namespace CompetitivePuckTweaks.src {
                         unstuckDistance = range == null ? DEFAULT_UNSTUCK_DISTANCE : needContact ? range.BladeUnstuckHeld : range.BladeUnstuck;
                     if (unstuckDistance > stuckDistance) unstuckDistance = stuckDistance;
 
-                    // The second measure (StickBladeUnstuck): how far the blade handle is
-                    // from where the game is holding it.  Distance to the body only says
-                    // a stick is caught once it is further out than a stick ever is, so a
-                    // blade taken from close in, or held while its player goes round it,
-                    // had a long way to go.  This says it in any pose.  Only for a stick
-                    // something is holding: a blade nothing touches is this far from its
-                    // target in the middle of any fast swing.
+                    // The second measure (StickBladeUnstuck): how much further from its
+                    // player's body the blade handle is than the point the game is
+                    // pulling it to.  Distance to the body only says a stick is caught
+                    // once it is further out than a stick ever is, so a blade taken from
+                    // close in had a long way to go.
+                    //
+                    // The first version took the plain distance between the two points.
+                    // That cannot tell a caught blade from one pressed against something:
+                    // in both the stick is kept from its target by a contact.  In game it
+                    // let a stick go that was 0.88 m from its body, leaning on something
+                    // with the aim 1.25 m past it.  A stick pressed outward or sideways
+                    // is not further from its player than it is being pulled to, and one
+                    // that is being carried off is.  That difference is all this counts.
+                    // A stick hooked round something and pulled in still counts: that is
+                    // the same thing as a stick left behind a post.
+                    //
+                    // Only for a stick something is holding: a blade trailing a fast
+                    // player is further out than its target too.
                     bool bladeRule = false;
-                    float bladeOffTarget = 0f, bladeStuckDistance = 0f, bladeUnstuckDistance = 0f;
+                    float bladeHeldOut = 0f, bladeStuckDistance = 0f, bladeUnstuckDistance = 0f;
                     if (needContact && cfg.StickBladeUnstuck) {
                         StickPositioner positioner = __instance.StickPositioner;
                         if (positioner != null) {
                             bladeRule = true;
-                            bladeOffTarget = Vector3.Distance(__instance.BladeHandlePosition, positioner.BladeTargetPosition);
+                            Vector3 bodyPosition = ownBody.Rigidbody.transform.position;
+                            bladeHeldOut = Vector3.Distance(__instance.BladeHandlePosition, bodyPosition)
+                                           - Vector3.Distance(positioner.BladeTargetPosition, bodyPosition);
                             bladeStuckDistance = cfg.StickBladeStuckDistance;
                             if (!(bladeStuckDistance > 0f)) bladeStuckDistance = DEFAULT_BLADE_STUCK_DISTANCE;
                             bladeUnstuckDistance = cfg.StickBladeUnstuckDistance;
@@ -842,14 +855,14 @@ namespace CompetitivePuckTweaks.src {
 
                     if (_currentlyIgnoredStickCollisions.TryGetValue(__instance.Rigidbody, out LayerMask layerMask)) {
                         // Back on once it is inside both measures.
-                        if (stickToBodyDistance < unstuckDistance && (!bladeRule || bladeOffTarget < bladeUnstuckDistance)) {
+                        if (stickToBodyDistance < unstuckDistance && (!bladeRule || bladeHeldOut < bladeUnstuckDistance)) {
                             // Debug only, like the line below: this fires every time a stick
                             // is held back by a body and let go, and a log write costs far
                             // more than the check itself.
                             if (DebugLogs)
                                 CompetitiveAdjustments.ConfigManager.Log(
                                     $"Stick is UNstuck ! Distance to PlayerBody ({__instance.Player.Username}) : {stickToBodyDistance}" +
-                                    (bladeRule ? $", blade handle to its target : {bladeOffTarget}" : ""));
+                                    (bladeRule ? $", blade handle further out than its target by : {bladeHeldOut}" : ""));
                             __instance.Rigidbody.excludeLayers = layerMask;
                             _currentlyIgnoredStickCollisions.Remove(__instance.Rigidbody);
                         }
@@ -877,14 +890,14 @@ namespace CompetitivePuckTweaks.src {
                         _currentlyIgnoredStickCollisions.Add(__instance.Rigidbody, __instance.Rigidbody.excludeLayers);
                         __instance.Rigidbody.excludeLayers = -1; // Everything == -1;
                     }
-                    else if (bladeRule && bladeOffTarget > bladeStuckDistance
+                    else if (bladeRule && bladeHeldOut > bladeStuckDistance
                              && held.SolidFor > 0f && held.SolidFor >= StickShaftUnstuck.ContactTime(cfg)) {
                         // Held by something that is not a stick.  Another stick on the
                         // blade is a stick check, and the blade is meant to stay solid
                         // against sticks.
                         if (DebugLogs)
                             CompetitiveAdjustments.ConfigManager.Log(
-                                $"Stick is stuck ! Blade handle to its target ({__instance.Player.Username}) : {bladeOffTarget}, " +
+                                $"Stick is stuck ! Blade handle further from PlayerBody than its target by ({__instance.Player.Username}) : {bladeHeldOut}, " +
                                 $"held for {held.SolidFor:F2} s. Distance to PlayerBody : {stickToBodyDistance}");
                         _currentlyIgnoredStickCollisions.Add(__instance.Rigidbody, __instance.Rigidbody.excludeLayers);
                         __instance.Rigidbody.excludeLayers = -1; // Everything == -1;
