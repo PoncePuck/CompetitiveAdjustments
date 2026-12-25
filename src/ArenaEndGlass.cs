@@ -277,6 +277,10 @@ namespace DashFallMod
         private static int _reportedRampHash;
         private static bool _reportedNoGlass;
 
+        // How far from centre ice the glass of the last scan reaches, in vanilla units.
+        // Only kept for ReportEffect, which uses it to say why a ramp moved nothing.
+        private static float _passMaxReach;
+
         /// <summary>
         /// Starts a scan. Returns the ramp the glass targets should carry; it is filled in
         /// by <see cref="EndVisualPass"/>, because its vertical range is only known once
@@ -534,10 +538,12 @@ namespace DashFallMod
             // the boards.
             bool any = false;
             float baseY = 0f, topY = 0f;
+            _passMaxReach = 0f;
             for (int i = 0; i < _passPieces.Count; i++)
             {
                 Bounds b = _passPieces[i];
                 float reach = Mathf.Max(Mathf.Abs(b.min.z - ramp.CentreZ), Mathf.Abs(b.max.z - ramp.CentreZ));
+                if (reach > _passMaxReach) _passMaxReach = reach;
                 if (reach <= ramp.StartZ) continue;
 
                 baseY = any ? Mathf.Min(baseY, b.min.y) : b.min.y;
@@ -623,6 +629,8 @@ namespace DashFallMod
             public MeshFilter Filter;
             public Mesh Original;
             public Mesh Deformed;
+            public int Raised;        // vertices the ramp moved in this copy
+            public float MaxRise;     // the furthest one moved, in vanilla units
         }
 
         private static readonly List<Loose> _loose = new List<Loose>();
@@ -674,11 +682,15 @@ namespace DashFallMod
                 if (source == null) continue;
 
                 Mesh deformed = BuildDeformedCopy(
-                    source, 0, source.subMeshCount, _passWorldToVanilla * mr.localToWorldMatrix, ramp);
+                    source, 0, source.subMeshCount, _passWorldToVanilla * mr.localToWorldMatrix, ramp,
+                    out int raised, out float maxRise);
                 if (deformed == null) continue;
 
                 filter.sharedMesh = deformed;
-                _loose.Add(new Loose { Filter = filter, Original = source, Deformed = deformed });
+                _loose.Add(new Loose
+                {
+                    Filter = filter, Original = source, Deformed = deformed, Raised = raised, MaxRise = maxRise,
+                });
             }
 
             ReleaseReadCache();
@@ -734,6 +746,137 @@ namespace DashFallMod
             _passPieces.Clear();
             _reportedRampHash = 0;
             _reportedNoGlass = false;
+            _reportedEffectHash = 0;
+            _pendingEffectHash = 0;
+            _passMaxReach = 0f;
+        }
+
+        // ── visual: did anything actually change on screen ───────────────────────
+        // Every step above can succeed and still leave the glass exactly where it was:
+        // the glass is found, a copy of its mesh is built and swapped in, and not one
+        // vertex of it lies inside the ramp. That happened on a live server, to every
+        // client at once, with a log that read as success, and nothing left behind to
+        // say why once the server had been restarted. So the outcome is measured rather
+        // than assumed: the number of vertices the ramp really moved is counted where
+        // they are moved, and this states the result, or the reason there is none.
+
+        private static int _reportedEffectHash;
+        private static int _pendingEffectHash;
+        private static float _pendingEffectSince;
+        private static int _modeOffWarnedFor;
+
+        /// <summary>
+        /// States, once per change, whether the glass is raised on this client and by
+        /// how much, or why it is not. Called after every scan that could draw it.
+        /// </summary>
+        internal static void ReportEffect(Transform levelRoot, Vector3 expectedScale, Vector3 expectedOffset)
+        {
+            if (!Enabled || ArenaProxyVisual.IsHeadless()) return;
+
+            ArenaProxyVisual.GetDeformStats(
+                ArenaProxyVisual.ArenaGroupKey, out int slices, out int failedSlices, out int raised, out float maxRise);
+
+            int swapped = 0;
+            for (int i = 0; i < _loose.Count; i++)
+            {
+                if (_loose[i].Filter == null || _loose[i].Filter.sharedMesh != _loose[i].Deformed) continue;
+                swapped++;
+                raised += _loose[i].Raised;
+                if (_loose[i].MaxRise > maxRise) maxRise = _loose[i].MaxRise;
+            }
+
+            Ramp ramp = _passRamp;
+            int pieces = _passPieces.Count;
+
+            string reason = null;
+            if (ramp == null) reason = "the glass scan did not run (no level root in the scene yet)";
+            else if (pieces == 0) reason = "no rink glass was found";
+            else if (!ramp.Valid)
+                reason = $"the ramp is not usable (start {ramp.StartZ:F2}, end {ramp.EndZ:F2}, glass y {ramp.BaseY:F2}..{ramp.TopY:F2})";
+            else if (slices + swapped == 0)
+                reason = $"none of the {pieces} glass mesh(es) could be copied " +
+                         $"({_unreadable.Count} mesh(es) unreadable, {failedSlices} batched slice(s) skipped, " +
+                         $"{_passLoose.Count} unbatched)";
+            else if (raised == 0)
+                reason = $"{slices} batched slice(s) and {swapped} unbatched mesh(es) were redrawn but no glass vertex lies " +
+                         $"inside the ramp. In vanilla-rink numbers the glass reaches {_passMaxReach:F2} from centre " +
+                         $"z={ramp.CentreZ:F2} and spans y {ramp.BaseY:F2}..{ramp.TopY:F2}, while the rise only starts at " +
+                         $"{ramp.StartZ:F2} (complete at {ramp.EndZ:F2}). " + DescribeLevelRoot(levelRoot, expectedScale, expectedOffset);
+
+            int hash;
+            unchecked
+            {
+                hash = reason != null ? reason.GetHashCode() : 1;
+                hash = hash * 397 ^ slices;
+                hash = hash * 397 ^ swapped;
+                hash = hash * 397 ^ raised;
+                hash = hash * 397 ^ Quantise(maxRise);
+                hash = hash * 397 ^ Quantise(_extraHeight);
+            }
+            if (hash == _reportedEffectHash) return;
+
+            if (reason != null)
+            {
+                // A failure has to hold for a few seconds before it is reported. The
+                // first scans after a join or a level spawn can land before the rink is
+                // in the scene, and a warning that the next scan takes back is how a log
+                // teaches people to ignore it.
+                if (hash != _pendingEffectHash)
+                {
+                    _pendingEffectHash = hash;
+                    _pendingEffectSince = Time.unscaledTime;
+                    return;
+                }
+                if (Time.unscaledTime - _pendingEffectSince < 3f) return;
+            }
+
+            _pendingEffectHash = 0;
+            _reportedEffectHash = hash;
+
+            if (reason != null)
+            {
+                CompetitiveAdjustments.ConfigManager.LogWarning(
+                    $"End glass: EndGlassExtraHeight is {_extraHeight:F2} but the glass is NOT raised on this client: {reason}.");
+                return;
+            }
+
+            CompetitiveAdjustments.ConfigManager.Log(
+                $"End glass: raised on this client. {slices} batched slice(s) and {swapped} unbatched mesh(es) redrawn, " +
+                $"{raised} vertices moved, the highest by {maxRise * _passHeightScale:F2} world units " +
+                $"(EndGlassExtraHeight {_extraHeight:F2}).");
+        }
+
+        /// <summary>
+        /// Unbatched glass is placed by the level root, and the ramp is worked out
+        /// assuming that root carries exactly the configured resize. A root that does
+        /// not puts every vertex in the wrong place along the rink, which is the one way
+        /// a valid ramp over real glass can move nothing.
+        /// </summary>
+        private static string DescribeLevelRoot(Transform levelRoot, Vector3 expectedScale, Vector3 expectedOffset)
+        {
+            if (levelRoot == null) return "No level root to compare against.";
+
+            return $"Level root '{levelRoot.name}' is at scale {levelRoot.localScale} position {levelRoot.localPosition}; " +
+                   $"the arena settings in use are scale {expectedScale} offset {expectedOffset}. If those disagree, the " +
+                   "glass was measured against a rink of the wrong size.";
+        }
+
+        /// <summary>
+        /// The one client setting that turns the visual off entirely. Said once per
+        /// height, not once per refresh, because the refresh runs on every player spawn.
+        /// </summary>
+        internal static void WarnVisualModeOffOnce()
+        {
+            if (!Enabled || ArenaProxyVisual.IsHeadless()) return;
+
+            int key = Quantise(_extraHeight) * 397 ^ 1;
+            if (key == _modeOffWarnedFor) return;
+            _modeOffWarnedFor = key;
+
+            CompetitiveAdjustments.ConfigManager.LogWarning(
+                $"End glass: the server asks for {_extraHeight:F2} of extra glass height, but ArenaVisualMode in this " +
+                "client's config is 'prefab'/'off', which draws the rink without the proxy, so the glass is not raised here. " +
+                "Set ArenaVisualMode to 'drawmesh' to see it.");
         }
 
         // ── visual: deforming a mesh nobody can read ─────────────────────────────
@@ -772,6 +915,21 @@ namespace DashFallMod
         /// </summary>
         internal static Mesh BuildDeformedCopy(Mesh source, int first, int count, Matrix4x4 toVanilla, Ramp ramp)
         {
+            return BuildDeformedCopy(source, first, count, toVanilla, ramp, out _, out _);
+        }
+
+        /// <summary>
+        /// As above, and also says what the ramp did to the copy: how many vertices it
+        /// moved and the furthest any of them went, in vanilla units. A copy with none
+        /// moved is still returned; it is the caller's evidence that the glass was
+        /// found and read but sits outside the ramp.
+        /// </summary>
+        internal static Mesh BuildDeformedCopy(
+            Mesh source, int first, int count, Matrix4x4 toVanilla, Ramp ramp, out int raised, out float maxRise)
+        {
+            raised = 0;
+            maxRise = 0f;
+
             if (source == null || ramp == null || !ramp.Valid || count <= 0) return null;
             if (_unreadable.Contains(source.GetEntityId())) return null;
 
@@ -779,15 +937,21 @@ namespace DashFallMod
             try
             {
                 result = source.isReadable && first == 0 && count >= source.subMeshCount
-                    ? DeformReadable(source, toVanilla, ramp)
-                    : DeformFromGpu(source, first, count, toVanilla, ramp);
+                    ? DeformReadable(source, toVanilla, ramp, ref raised, ref maxRise)
+                    : DeformFromGpu(source, first, count, toVanilla, ramp, ref raised, ref maxRise);
             }
             catch (Exception e)
             {
                 WarnReadbackOnce($"'{source.name}' threw {e.GetType().Name}: {e.Message}");
             }
 
-            if (result == null) _unreadable.Add(source.GetEntityId());
+            if (result == null)
+            {
+                // Counted before the copy was given up on; nothing was drawn from it.
+                raised = 0;
+                maxRise = 0f;
+                _unreadable.Add(source.GetEntityId());
+            }
             return result;
         }
 
@@ -800,7 +964,7 @@ namespace DashFallMod
                 "). The glass is drawn at its normal height; collision is unaffected.");
         }
 
-        private static Mesh DeformReadable(Mesh source, Matrix4x4 toVanilla, Ramp ramp)
+        private static Mesh DeformReadable(Mesh source, Matrix4x4 toVanilla, Ramp ramp, ref int raised, ref float maxRise)
         {
             Matrix4x4 fromVanilla = toVanilla.inverse;
             Vector3[] vertices = source.vertices;
@@ -808,7 +972,12 @@ namespace DashFallMod
             for (int i = 0; i < vertices.Length; i++)
             {
                 Vector3 p = toVanilla.MultiplyPoint3x4(vertices[i]);
-                if (ramp.Apply(ref p)) vertices[i] = fromVanilla.MultiplyPoint3x4(p);
+                float before = p.y;
+                if (!ramp.Apply(ref p)) continue;
+
+                vertices[i] = fromVanilla.MultiplyPoint3x4(p);
+                raised++;
+                if (p.y - before > maxRise) maxRise = p.y - before;
             }
 
             Mesh copy = UnityEngine.Object.Instantiate(source);
@@ -854,7 +1023,8 @@ namespace DashFallMod
             return data;
         }
 
-        private static Mesh DeformFromGpu(Mesh source, int first, int count, Matrix4x4 toVanilla, Ramp ramp)
+        private static Mesh DeformFromGpu(
+            Mesh source, int first, int count, Matrix4x4 toVanilla, Ramp ramp, ref int raised, ref float maxRise)
         {
             if (!source.HasVertexAttribute(VertexAttribute.Position)
                 || source.GetVertexAttributeFormat(VertexAttribute.Position) != VertexAttributeFormat.Float32
@@ -891,7 +1061,11 @@ namespace DashFallMod
                 for (int i = 0; i < d.indexCount; i++)
                 {
                     int at = (d.indexStart + i) * data.IndexStride;
-                    if (at + data.IndexStride > data.Indices.Length) return null;
+                    if (at + data.IndexStride > data.Indices.Length)
+                    {
+                        WarnReadbackOnce($"'{source.name}' sub-mesh {sm} points past the end of the index buffer");
+                        return null;
+                    }
 
                     int raw = data.IndexStride == 2
                         ? BitConverter.ToUInt16(data.Indices, at)
@@ -913,7 +1087,11 @@ namespace DashFallMod
                 }
             }
 
-            if (maxVertex < minVertex || minVertex < 0) return null;
+            if (maxVertex < minVertex || minVertex < 0)
+            {
+                WarnReadbackOnce($"'{source.name}' sub-meshes {first}..{end - 1} hold no triangles");
+                return null;
+            }
             int vertexCount = maxVertex - minVertex + 1;
 
             var slices = new byte[data.Streams.Length][];
@@ -959,7 +1137,11 @@ namespace DashFallMod
                 readMax = Vector3.Max(readMax, raw);
 
                 Vector3 p = toVanilla.MultiplyPoint3x4(raw);
+                float before = p.y;
                 if (!ramp.Apply(ref p)) continue;
+
+                raised++;
+                if (p.y - before > maxRise) maxRise = p.y - before;
 
                 Vector3 moved = fromVanilla.MultiplyPoint3x4(p);
                 xyz[0] = moved.x; xyz[1] = moved.y; xyz[2] = moved.z;
@@ -1078,6 +1260,8 @@ namespace DashFallMod
         private static Vector3 _colliderScale = Vector3.one;
         private static Vector3 _colliderOffset;
         private static int _reportedColliderHash;
+        private static float _barrierMissingSince = -1f;
+        private static bool _warnedBarrierMissing;
 
         /// <summary>
         /// Builds, rebuilds or removes the wedge to match the current config. Runs on
@@ -1108,7 +1292,24 @@ namespace DashFallMod
         {
             Transform levelRoot = _colliderLevelRoot;
             if (levelRoot == null) { DestroyCollider(); return; }
-            if (!ResolveBarrier(levelRoot)) return;
+            if (!ResolveBarrier(levelRoot))
+            {
+                // Used to return without a word, so a level with no such object (or one
+                // that had lost it) left the raised glass without collision and nothing
+                // in the log to say so. A few seconds of grace, because the first
+                // attempts routinely land before the level is fully in.
+                if (_barrierMissingSince < 0f) _barrierMissingSince = Time.unscaledTime;
+                else if (!_warnedBarrierMissing && Time.unscaledTime - _barrierMissingSince > 10f)
+                {
+                    _warnedBarrierMissing = true;
+                    CompetitiveAdjustments.ConfigManager.LogWarning(
+                        $"End glass: no collider named '{BarrierName}' under level root '{levelRoot.name}' after 10 s, " +
+                        "so the raised glass has no collision. Will keep retrying.");
+                }
+                return;
+            }
+            _barrierMissingSince = -1f;
+            _warnedBarrierMissing = false;
 
             Transform barrier = _barrierObject.transform;
 
@@ -1228,6 +1429,8 @@ namespace DashFallMod
         {
             _colliderWanted = false;
             _colliderLevelRoot = null;
+            _barrierMissingSince = -1f;
+            _warnedBarrierMissing = false;
             DestroyCollider();
         }
 

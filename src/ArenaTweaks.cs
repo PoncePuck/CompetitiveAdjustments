@@ -202,6 +202,10 @@ namespace DashFallMod
             bool unresized = IsVisuallyUnresized(worldScale, worldOffset);
             bool glassOnly = unresized && ArenaEndGlass.Enabled && mode != ArenaProxyVisual.Mode.Off;
 
+            // A client that draws the rink without the proxy cannot show the ramp at all.
+            // Silent until now; a no-op on a dedicated server and when the ramp is off.
+            if (mode == ArenaProxyVisual.Mode.Off) ArenaEndGlass.WarnVisualModeOffOnce();
+
             if (unresized) RestoreAllStrandedScenery();
             if (unresized && !glassOnly)
             {
@@ -300,6 +304,11 @@ namespace DashFallMod
             // here instead. Called even with nothing to do, so a ramp that was just
             // switched off hands the original meshes back.
             ArenaEndGlass.CommitVisualPass();
+
+            // Both halves of the glass have now been built for this scan, so this is
+            // where it can be said whether anything on screen really changed. Says
+            // nothing while the ramp is off or the answer is the one it gave last time.
+            ArenaEndGlass.ReportEffect(_proxyArenaRoot.root, _proxyWorldScale, _proxyWorldOffset);
 
             if (_proxyGlassOnly) return true;
 

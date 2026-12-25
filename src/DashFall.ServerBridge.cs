@@ -189,6 +189,8 @@ namespace PoncePuck.Keybinds
             AdminUnlocked = false;
             AdminAuthReason = "";
             _configFullRx.ClearAll();
+            // Each connection states what its server sent, even if it is what the last one did.
+            _loggedArenaRecvHash = 0;
         }
 
         public static bool IsKnown(ulong clientId)
@@ -414,6 +416,63 @@ namespace PoncePuck.Keybinds
 
         private static int _warnedArenaSyncVersion;
 
+        // What PPKB/GoalTweaks last carried, on each side, so the log holds one line per
+        // change instead of one per client or per join. They exist because of a server
+        // on which nobody saw the taller end glass, with the right value in its config,
+        // until it was restarted: by then there was no way to tell whether the server
+        // had stopped sending the height or every client had failed to draw it. With
+        // these two lines and ArenaEndGlass.ReportEffect, the logs answer that.
+        private static int _loggedArenaSendHash;
+        private static int _loggedArenaRecvHash;
+
+        private static void LogArenaSyncOnce(
+            ref int lastHash, string direction,
+            bool goalTweaks, bool arena, float scaleX, float scaleY, float scaleZ,
+            float offsetX, float offsetY, float offsetZ,
+            bool hasEndGlass, float endGlassExtra, float endGlassStart, float endGlassEnd)
+        {
+            int hash;
+            unchecked
+            {
+                hash = goalTweaks ? 3 : 5;
+                hash = hash * 397 ^ (arena ? 1 : 0);
+                hash = hash * 397 ^ scaleX.GetHashCode();
+                hash = hash * 397 ^ scaleY.GetHashCode();
+                hash = hash * 397 ^ scaleZ.GetHashCode();
+                hash = hash * 397 ^ offsetX.GetHashCode();
+                hash = hash * 397 ^ offsetY.GetHashCode();
+                hash = hash * 397 ^ offsetZ.GetHashCode();
+                hash = hash * 397 ^ (hasEndGlass ? 1 : 0);
+                hash = hash * 397 ^ endGlassExtra.GetHashCode();
+                hash = hash * 397 ^ endGlassStart.GetHashCode();
+                hash = hash * 397 ^ endGlassEnd.GetHashCode();
+                if (hash == 0) hash = 1;   // 0 means "nothing logged yet"
+            }
+            if (hash == lastHash) return;
+            lastHash = hash;
+
+            var inv = System.Globalization.CultureInfo.InvariantCulture;
+            string glass;
+            if (hasEndGlass)
+                glass = string.Format(inv, "end glass raised by {0} from z {1} to z {2}", endGlassExtra, endGlassStart, endGlassEnd);
+            else if (DashFallMod.ArenaEndGlass.IsOn(endGlassExtra) && !arena)
+                // Sender side only: a receiver that got no values reads 0 here.
+                glass = string.Format(inv,
+                    "end glass NOT included: EndGlassExtraHeight is {0} but EnableArenaTweaks is off, and the ramp needs it on",
+                    endGlassExtra);
+            else
+                glass = "no end glass values, so the ramp is off";
+
+            string line = string.Format(inv,
+                "[COMPADJUST] Arena sync {0}: goal tweaks {1}, arena tweaks {2}, scale ({3}, {4}, {5}), offset ({6}, {7}, {8}), {9}.",
+                direction, goalTweaks ? "on" : "off", arena ? "on" : "off",
+                scaleX, scaleY, scaleZ, offsetX, offsetY, offsetZ, glass);
+
+            // A height that is set and not sent is the one case here an operator has to act on.
+            if (!hasEndGlass && DashFallMod.ArenaEndGlass.IsOn(endGlassExtra)) Debug.LogWarning(line);
+            else Debug.Log(line);
+        }
+
         private static void WarnArenaSyncVersionOnce(int received)
         {
             if (_warnedArenaSyncVersion == received) return;
@@ -482,12 +541,19 @@ namespace PoncePuck.Keybinds
                 float endGlassExtraHeight = 0f;
                 float endGlassRampStartZ = 0f;
                 float endGlassRampEndZ = 0f;
-                if (reader.Length - reader.Position >= 3 * sizeof(float))
+                bool hasEndGlass = reader.Length - reader.Position >= 3 * sizeof(float);
+                if (hasEndGlass)
                 {
                     reader.ReadValueSafe(out endGlassExtraHeight);
                     reader.ReadValueSafe(out endGlassRampStartZ);
                     reader.ReadValueSafe(out endGlassRampEndZ);
                 }
+
+                LogArenaSyncOnce(
+                    ref _loggedArenaRecvHash, "received from the server",
+                    enabled, arenaEnabled, arenaScaleX, arenaScaleY, arenaScaleZ,
+                    arenaOffsetX, arenaOffsetY, arenaOffsetZ,
+                    hasEndGlass, endGlassExtraHeight, endGlassRampStartZ, endGlassRampEndZ);
 
                 // Before SetSyncedTweaks, which applies the lot in one refresh.
                 DashFallMod.GoalNetTweaks.SetSyncedEndGlass(
@@ -653,13 +719,21 @@ namespace PoncePuck.Keybinds
                     // use it sends the same bytes it always has. The client reads a
                     // missing tail as "ramp off", which is also how it learns that a ramp
                     // it was told about earlier has since been switched off.
-                    if (cfg.EnableArenaTweaks && DashFallMod.ArenaEndGlass.IsOn(cfg.EndGlassExtraHeight))
+                    bool sendEndGlass = cfg.EnableArenaTweaks && DashFallMod.ArenaEndGlass.IsOn(cfg.EndGlassExtraHeight);
+                    if (sendEndGlass)
                     {
                         writer.WriteValueSafe(cfg.EndGlassExtraHeight);
                         writer.WriteValueSafe(cfg.EndGlassRampStartZ);
                         writer.WriteValueSafe(cfg.EndGlassRampEndZ);
                     }
                     _cmm.SendNamedMessage("PPKB/GoalTweaks", clientId, writer);
+
+                    // After the send, so the line is a statement of what went out.
+                    LogArenaSyncOnce(
+                        ref _loggedArenaSendHash, "sent to clients",
+                        cfg.EnableGoalNetTweaks, cfg.EnableArenaTweaks, cfg.ArenaScaleX, cfg.ArenaScaleY, cfg.ArenaScaleZ,
+                        cfg.ArenaOffsetX, cfg.ArenaOffsetY, cfg.ArenaOffsetZ,
+                        sendEndGlass, cfg.EndGlassExtraHeight, cfg.EndGlassRampStartZ, cfg.EndGlassRampEndZ);
                 }
             }
             catch (Exception e)
