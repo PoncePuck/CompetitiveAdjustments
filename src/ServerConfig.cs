@@ -94,8 +94,7 @@ namespace CompetitiveAdjustments {
         // the boards, goals and ceiling stay where ArenaScaleY put them. The glass keeps
         // its normal height from centre ice out to the ramp start, rises in a straight
         // line from there, and is EndGlassExtraHeight taller at the ramp end. Both ends
-        // of the rink get it. Works with EnableArenaTweaks on or off: a rink at its
-        // normal size can have it too. See src/ArenaEndGlass.cs.
+        // of the rink get it. Needs EnableArenaTweaks. See src/ArenaEndGlass.cs.
         //
         // How much taller the glass is at the end boards, in world units (the same units
         // as ArenaOffsetY, applied after ArenaScaleY). The rink is not built to

@@ -653,14 +653,7 @@ namespace PoncePuck.Keybinds
                     // use it sends the same bytes it always has. The client reads a
                     // missing tail as "ramp off", which is also how it learns that a ramp
                     // it was told about earlier has since been switched off.
-                    //
-                    // EnableArenaTweaks is not part of the condition. The ramp is its own
-                    // feature and runs on a rink that was never resized; requiring the
-                    // resize here is what made the setting do nothing, without a word in
-                    // any log, on servers that have it off. A client from before that
-                    // change still reads the tail and then ignores it while the resize
-                    // is off, so it draws normal glass, as it did.
-                    if (DashFallMod.ArenaEndGlass.IsOn(cfg.EndGlassExtraHeight))
+                    if (cfg.EnableArenaTweaks && DashFallMod.ArenaEndGlass.IsOn(cfg.EndGlassExtraHeight))
                     {
                         writer.WriteValueSafe(cfg.EndGlassExtraHeight);
                         writer.WriteValueSafe(cfg.EndGlassRampStartZ);
