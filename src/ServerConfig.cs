@@ -291,8 +291,8 @@ namespace CompetitiveAdjustments {
         // own from, is one [StickUnstuck] line in the server log per kind of stick.
         // See StickUnstuckRange.cs, and StickBladeUnstuckDistance below for the other
         // half of coming back on.
-        public float StickStuckDistance = 0f;
-        public float StickUnstuckDistance = 0f;
+        public float StickStuckDistance = 2.68f;
+        public float StickUnstuckDistance = 2.45f;
         // Only meaningful while StickUnstuck is on.  A stick nothing is touching goes
         // past its normal range on its own: it trails a moving player, and a fast swing
         // carries it on.  With this on, a stick (or its shaft, below) only counts as
