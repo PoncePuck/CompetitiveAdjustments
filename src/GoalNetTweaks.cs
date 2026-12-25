@@ -752,11 +752,16 @@ namespace DashFallMod
             float arenaOffsetX   = ResolveOffset(useSynced, useSynced ? _syncedArenaOffsetX : cfg.ArenaOffsetX, "ArenaOffsetX");
             float arenaOffsetY   = ResolveOffset(useSynced, useSynced ? _syncedArenaOffsetY : cfg.ArenaOffsetY, "ArenaOffsetY");
             float arenaOffsetZ   = ResolveOffset(useSynced, useSynced ? _syncedArenaOffsetZ : cfg.ArenaOffsetZ, "ArenaOffsetZ");
-            // End-zone glass ramp. Part of the arena resize, so it is off whenever that is.
+            // End-zone glass ramp. NOT tied to EnableArenaTweaks: EndGlassExtraHeight is
+            // its own switch, and a rink nobody resized can still have taller glass. It
+            // used to be zeroed here whenever the resize was off, silently, which is how
+            // changing it on a server with EnableArenaTweaks off did nothing at all. The
+            // master switch still covers it, since cfg is the Effective config, and so
+            // does a server that never synced (a vanilla one).
             // Negative values have no meaning for any of the three (0 is "off" for the
             // height and "work it out from the rink" for the two positions), so they
             // floor at 0 rather than produce glass that dips below the boards.
-            float endGlassExtra  = arenaEnabled ? Mathf.Max(0f, ResolveOffset(useSynced, useSynced ? _syncedEndGlassExtraHeight : cfg.EndGlassExtraHeight, "EndGlassExtraHeight")) : 0f;
+            float endGlassExtra  = clientUnsynced ? 0f : Mathf.Max(0f, ResolveOffset(useSynced, useSynced ? _syncedEndGlassExtraHeight : cfg.EndGlassExtraHeight, "EndGlassExtraHeight"));
             float endGlassStartZ = Mathf.Max(0f, ResolveOffset(useSynced, useSynced ? _syncedEndGlassRampStartZ : cfg.EndGlassRampStartZ, "EndGlassRampStartZ"));
             float endGlassEndZ   = Mathf.Max(0f, ResolveOffset(useSynced, useSynced ? _syncedEndGlassRampEndZ : cfg.EndGlassRampEndZ, "EndGlassRampEndZ"));
             // Off is off. With no extra height the two positions describe a ramp that
