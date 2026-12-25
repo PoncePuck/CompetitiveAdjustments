@@ -98,6 +98,11 @@ namespace DashFallMod
             public Draw[] Draws = Array.Empty<Draw>();
             // Deformed glass copies this group created and has to destroy.
             public readonly List<Mesh> OwnedMeshes = new List<Mesh>();
+            // What the end-zone glass ramp did to this group, for ArenaEndGlass.ReportEffect.
+            public int DeformedSlices;
+            public int DeformFailed;
+            public int DeformRaised;
+            public float DeformMaxRise;
             public int LightmapDraws;
             public GameObject BatchRootObject;
 
@@ -153,6 +158,23 @@ namespace DashFallMod
                 foreach (var kv in _groups) total += kv.Value.RendererCount;
                 return total;
             }
+        }
+
+        /// <summary>
+        /// What the end-zone glass ramp did to a group when it was last built: slices
+        /// drawn from a deformed copy, slices that wanted one and could not get it, the
+        /// vertices the ramp moved and the furthest any went (vanilla units). All zero
+        /// when the group does not exist or holds no glass.
+        /// </summary>
+        internal static void GetDeformStats(EntityId key, out int slices, out int failed, out int raised, out float maxRise)
+        {
+            slices = 0; failed = 0; raised = 0; maxRise = 0f;
+            if (!_groups.TryGetValue(key, out Group group)) return;
+
+            slices = group.DeformedSlices;
+            failed = group.DeformFailed;
+            raised = group.DeformRaised;
+            maxRise = group.DeformMaxRise;
         }
 
         /// <summary>
@@ -340,7 +362,14 @@ namespace DashFallMod
                 ArenaEndGlass.Ramp ramp = targets[i].Deform;
                 if (ramp != null && ramp.Valid)
                 {
-                    Mesh deformed = ArenaEndGlass.BuildDeformedCopy(mesh, first, count, BakedToWorld(mr), ramp);
+                    Mesh deformed = ArenaEndGlass.BuildDeformedCopy(
+                        mesh, first, count, BakedToWorld(mr), ramp, out int raised, out float maxRise);
+                    if (deformed == null) group.DeformFailed++;
+                    else
+                    {
+                        group.DeformRaised += raised;
+                        if (maxRise > group.DeformMaxRise) group.DeformMaxRise = maxRise;
+                    }
 
                     // Nothing to move and nothing to reshape: this is the glass-only case
                     // on a rink of vanilla size, and taking the renderer over anyway
@@ -434,6 +463,7 @@ namespace DashFallMod
             // The whole-mesh readbacks behind those copies are only worth keeping for the
             // length of one build.
             ArenaEndGlass.ReleaseReadCache();
+            group.DeformedSlices = deformedSlices;
             if (deformedSlices > 0)
                 Debug.Log($"[COMPADJUST] Proxy visual: {deformedSlices} glass slice(s) drawn with the end-zone ramp applied.");
 
