@@ -9,7 +9,7 @@
 // the ice (StickPositioner only places its target there), so bringing the stick down hard
 // before a shot does nothing at all.
 //
-// What this adds, in three parts.
+// What this adds, in four parts.
 //
 //   1. Swing momentum. Each stick keeps a fading sum of how far its blade has travelled,
 //      as its own player sees it, so skating and turning earn nothing. It is a vector sum:
@@ -32,13 +32,23 @@
 //      tap. The load is whole for the first half of
 //      StickFlexSlamWindow seconds and gone by the end of it, so the shot has to follow.
 //
-//   3. Release. When the puck leaves the stick, it gets extra speed along the direction
+//   3. Press. A player puts weight into a wrist shot by aiming the stick further down
+//      than it takes to reach the ice: the blade cannot go lower, so the aim is pushed
+//      into the ice, the way the shaft of a real stick is leaned on. How far the end of
+//      the aim at full reach would be under the ice is the press, in metres (the game's
+//      own "soft collision" reads the same thing against the boards). It is followed
+//      while the puck is on the blade, takes StickFlexPressTime seconds to build and
+//      lets go more slowly, and counts for a carried puck only: a struck one has its
+//      slam.
+//
+//   4. Release. When the puck leaves the stick, it gets extra speed along the direction
 //      it is already leaving in (as the shooter sees it, so the aim is untouched):
 //
-//          extra = swing speed x (StickFlexMomentumBonus x momentum + StickFlexSlamBonus x slam)
+//          extra = swing speed x (StickFlexMomentumBonus x momentum + StickFlexSlamBonus x slam
+//                                 + StickFlexPressBonus x press)
 //
-//      with momentum and slam each between 0 and 1 (see Curve: 1 is approached, never
-//      reached). "Swing speed" is the blade's recent
+//      with momentum, slam and press each between 0 and 1 (see Curve: 1 is approached,
+//      never reached). "Swing speed" is the blade's recent
 //      speed along that direction, again as its own player sees it, and never more than
 //      the puck's own. So a stick that is not swinging adds nothing however it is loaded,
 //      and a puck that merely glances off a loaded stick is not thrown forward. The result
@@ -65,7 +75,7 @@
 // of it. Each tick the server works out how loaded each stick looks, as a bow in
 // millimetres and the side it bulges to, and sends that to the clients when it changes.
 // A stick looks loaded after a slam, for as long as the slam lasts; while it sweeps a puck
-// along at something like shot speed, by its momentum; and for a moment after a boosted
+// along at something like shot speed, by its momentum and its press; and for a moment after a boosted
 // shot, so a puck struck in one tick still shows. The middle of the shaft bulges the way
 // the puck is going (before it has left, the way the blade is taking it), so a backhand
 // bows the opposite way to a forehand: the blade is held back by the puck or the ice and
@@ -170,6 +180,18 @@ namespace CompetitivePuckTweaks.src
         private const float VISUAL_SEND_INTERVAL = 0.03f;
         internal const float VISUAL_HEARTBEAT = 0.25f;
 
+        // Press. A puck touched within this many ticks is on the blade this tick (the
+        // puck's own tick, which notes the touch, may run before or after the stick's).
+        private const float PRESS_TOUCH_TICKS = 1.5f;
+        // A press outlives the puck's last touch by this long, which covers the chatter
+        // of a carry and the ticks a release waits to be sure of, and is then dropped.
+        private const float PRESS_HOLD_SECONDS = 0.1f;
+        // A press lets go this many times more slowly than it builds: the blade moves
+        // away from the body through the sweep, which eases the aim off the ice just
+        // as the puck is about to leave.
+        private const float PRESS_FADE_RATIO = 3f;
+        private const float MIN_PRESS_TIME = 0.01f;
+
         // A puck touched this recently is still on the stick, for the bow of a carry.
         private const float PUCK_ON_STICK_SECONDS = 0.05f;
 
@@ -221,6 +243,9 @@ namespace CompetitivePuckTweaks.src
             public float SlamSpeed;
             public float SlamHeight;
             public float SlamAt = float.NegativeInfinity;
+
+            // Press: how far the aim is pushed into the ice, smoothed, in metres.
+            public float Press;
 
             // What players see.
             public float PuckTouchedAt = float.NegativeInfinity;
@@ -320,6 +345,7 @@ namespace CompetitivePuckTweaks.src
 
             TrackSwing(state, cfg, body.Rigidbody.transform, blade, positioner.BladeTargetPosition, dt, now);
             TrackSlam(state, cfg, blade, dt, now);
+            TrackPress(state, cfg, positioner, dt, now);
             TrackVisual(stick, state, cfg, body.Rigidbody.transform, now);
         }
 
@@ -633,8 +659,14 @@ namespace CompetitivePuckTweaks.src
             float slamSpeed = state.SlamSpeed;
             float slamHeight = state.SlamHeight;
 
+            // The weight leaned on the stick, for a puck that was carried: a struck one
+            // was not on the blade long enough to be leaned into, and has its slam.
+            float pressDepth = struck ? 0f : state.Press;
+            float press = Curve(pressDepth, cfg.StickFlexPressMin, cfg.StickFlexPressFull);
+
             float bonus = Mathf.Max(0f, cfg.StickFlexMomentumBonus) * momentum
-                        + Mathf.Max(0f, cfg.StickFlexSlamBonus) * slam;
+                        + Mathf.Max(0f, cfg.StickFlexSlamBonus) * slam
+                        + Mathf.Max(0f, cfg.StickFlexPressBonus) * press;
             // The extra speed is scaled with the shot, so the multiplier is the whole
             // shot's and a loaded shot keeps its share.
             float kick = swingSpeed > 0f && bonus > 0f ? swingSpeed * bonus * multiplier : 0f;
@@ -670,7 +702,7 @@ namespace CompetitivePuckTweaks.src
             {
                 // Shown for a moment after the puck has gone: a struck puck is on the
                 // blade for a tick or two, far too short for the bow to be seen otherwise.
-                state.PulseLevel = LoadShare(cfg, momentum, slam);
+                state.PulseLevel = LoadShare(cfg, momentum, slam, press);
                 state.PulseUntil = now + PULSE_SECONDS;
                 // The puck's own direction, now that it has one.
                 state.PulseSide = BowSide(stick, cfg, direction);
@@ -680,10 +712,11 @@ namespace CompetitivePuckTweaks.src
                 state.AimTravel = Vector3.zero;
                 state.SwingSeconds = 0f;
                 state.SlamStrength = 0f;
+                state.Press = 0f;
             }
 
             if (cfg.DebugStickFlex)
-                Report(stick, struck, swing, swingSeconds, momentum, slamSpeed, slamHeight, slam, swingSpeed, speedBefore, speedAfter);
+                Report(stick, struck, swing, swingSeconds, momentum, slamSpeed, slamHeight, slam, pressDepth, press, swingSpeed, speedBefore, speedAfter);
         }
 
         /// <summary>
@@ -737,17 +770,20 @@ namespace CompetitivePuckTweaks.src
         }
 
         /// <summary>
-        /// How loaded a stick is, as a share of the most its two bonuses can give together:
+        /// How loaded a stick is, as a share of the most its bonuses can give together:
         /// the same weighing the extra speed uses, so the bow shows what the shot will get.
+        /// A slam goes with a struck puck and a press with a carried one, so "together"
+        /// is the swing's bonus and the larger of those two, not all three.
         /// </summary>
-        private static float LoadShare(CompetitiveAdjustments.CompTweaksConfig cfg, float momentum, float slam)
+        private static float LoadShare(CompetitiveAdjustments.CompTweaksConfig cfg, float momentum, float slam, float press)
         {
             float momentumBonus = Mathf.Max(0f, cfg.StickFlexMomentumBonus);
             float slamBonus = Mathf.Max(0f, cfg.StickFlexSlamBonus);
-            float total = momentumBonus + slamBonus;
-            // Both bonuses at zero (the multiplier alone is in use): still show the load.
-            if (!(total > 0f)) return Mathf.Clamp01(Mathf.Max(momentum, slam));
-            return Mathf.Clamp01((momentumBonus * momentum + slamBonus * slam) / total);
+            float pressBonus = Mathf.Max(0f, cfg.StickFlexPressBonus);
+            float total = momentumBonus + Mathf.Max(slamBonus, pressBonus);
+            // Every bonus at zero (the multiplier alone is in use): still show the load.
+            if (!(total > 0f)) return Mathf.Clamp01(Mathf.Max(momentum, Mathf.Max(slam, press)));
+            return Mathf.Clamp01((momentumBonus * momentum + slamBonus * slam + pressBonus * press) / total);
         }
 
         /// <summary>
@@ -810,6 +846,122 @@ namespace CompetitivePuckTweaks.src
             return stick.transform.InverseTransformDirection(side).normalized;
         }
 
+        // ── press ───────────────────────────────────────────────────────────
+
+        // StickPositioner's aim, which it keeps to itself. Without it the press is
+        // worked out from where the blade's target ended up instead.
+        private static bool _aimLookedUp;
+        private static AccessTools.FieldRef<StickPositioner, GameObject> _raycastOriginRef;
+        private static AccessTools.FieldRef<StickPositioner, float> _maximumReachRef;
+
+        private static void LookUpAim()
+        {
+            _aimLookedUp = true;
+            try { _raycastOriginRef = AccessTools.FieldRefAccess<StickPositioner, GameObject>("raycastOrigin"); }
+            catch (Exception e) { PluginCore.LogError("StickFlex: the stick's aim could not be read (" + e.Message + "); the press is worked out from the blade's target instead."); }
+            try { _maximumReachRef = AccessTools.FieldRefAccess<StickPositioner, float>("maximumReach"); }
+            catch (Exception e) { PluginCore.LogError("StickFlex: the stick's reach could not be read (" + e.Message + "); the game's public figure is used instead."); }
+        }
+
+        /// <summary>
+        /// How far the stick is being pushed into the ice, in metres: the depth under the
+        /// ice of the point the aim would reach at full length. The game puts the blade's
+        /// target on the ice straight above that point, so nothing of this shows in where
+        /// the stick is except that the blade comes in closer; it is the player aiming
+        /// further down than the ice lets the blade go. Zero for a blade in the air.
+        /// </summary>
+        private static float PressDepth(StickPositioner positioner)
+        {
+            if (!positioner.IsGrounded) return 0f;
+            if (!_aimLookedUp) LookUpAim();
+
+            Vector3 origin = positioner.RaycastOriginPosition;
+            Vector3 target = positioner.BladeTargetPosition;
+
+            // Reach is the game's public figure, half a metre more than the aim's length.
+            float reach = _maximumReachRef != null ? _maximumReachRef(positioner) : positioner.Reach - 0.5f;
+            if (!(reach > 0f)) return 0f;
+
+            // The ice under the blade's target, or the target's own height when the
+            // ice cannot be found there (the target is put on whatever the aim met).
+            if (!FreeBladeIceClearancePatch.TryGetIceHeight(target, out float iceY)) iceY = target.y;
+
+            float depth;
+            GameObject aim = _raycastOriginRef != null ? _raycastOriginRef(positioner) : null;
+            if (aim != null)
+            {
+                depth = iceY - (origin.y + aim.transform.forward.y * reach);
+            }
+            else
+            {
+                // The target is level with the ice, straight above the aim's end: how
+                // far out it is says how far down the aim's end must be.
+                float outX = target.x - origin.x, outZ = target.z - origin.z;
+                float drop = Mathf.Sqrt(Mathf.Max(0f, reach * reach - outX * outX - outZ * outZ));
+                depth = drop - (origin.y - iceY);
+            }
+
+            if (!_pressRangeLogged) LogPressRange(positioner, origin.y - iceY, reach);
+
+            if (float.IsNaN(depth) || !(depth > 0f)) return 0f;
+            return Mathf.Min(depth, reach);
+        }
+
+        // The press a stick can reach depends on how high over the ice its aim starts,
+        // which is in the game's prefab and not in its code. Logged once, from the first
+        // stick measured, so StickFlexPressMin and StickFlexPressFull can be set from it.
+        private static bool _pressRangeLogged;
+
+        private static void LogPressRange(StickPositioner positioner, float height, float reach)
+        {
+            _pressRangeLogged = true;
+            try
+            {
+                Player player = positioner.Player;
+                PlayerInput input = player != null ? player.PlayerInput : null;
+                float steepest = input != null ? input.MaximumStickRaycastOriginAngle.x : 80f;
+                float most = reach * Mathf.Sin(Mathf.Clamp(steepest, 0f, 90f) * Mathf.Deg2Rad) - height;
+                PluginCore.Log("[StickFlex] press range (logged once): the aim starts " + height.ToString("0.00")
+                             + " m over the ice and is " + reach.ToString("0.00") + " m long, so the press is 0 with the blade "
+                             + Mathf.Sqrt(Mathf.Max(0f, reach * reach - height * height)).ToString("0.00")
+                             + " m out and " + Mathf.Max(0f, most).ToString("0.00") + " m at most, aimed " + steepest.ToString("0")
+                             + " degrees down.");
+            }
+            catch (Exception) { }
+        }
+
+        /// <summary>
+        /// Follows the press while the puck is on the blade. It builds over
+        /// StickFlexPressTime seconds (about two thirds of the way in that long, nine
+        /// tenths in a little over twice that) and lets go PRESS_FADE_RATIO times more
+        /// slowly. Between touches of a carry, and while a release waits to be confirmed,
+        /// it is held as it was; a stick with no puck on it has none.
+        /// </summary>
+        private static void TrackPress(State state, CompetitiveAdjustments.CompTweaksConfig cfg, StickPositioner positioner,
+                                       float dt, float now)
+        {
+            if (!(cfg.StickFlexPressBonus > 0f) && !cfg.DebugStickFlex)
+            {
+                state.Press = 0f;
+                return;
+            }
+
+            float since = now - state.PuckTouchedAt;
+            if (since > PRESS_HOLD_SECONDS)
+            {
+                state.Press = 0f;
+                return;
+            }
+            if (since > dt * PRESS_TOUCH_TICKS) return;
+
+            float depth = PressDepth(positioner);
+            float time = cfg.StickFlexPressTime;
+            if (!(time >= MIN_PRESS_TIME)) time = MIN_PRESS_TIME;
+            if (depth < state.Press) time *= PRESS_FADE_RATIO;
+
+            state.Press += (depth - state.Press) * (1f - Mathf.Exp(-dt / time));
+        }
+
         /// <summary>
         /// Works out how loaded the stick looks this tick and tells the clients when that
         /// has changed.
@@ -827,6 +979,7 @@ namespace CompetitivePuckTweaks.src
 
                 // A carry: the puck is on the blade and the blade is moving like a shot.
                 float momentum = 0f;
+                float press = 0f;
                 Vector3 swingVelocity = state.SwingVelocity[state.SwingHead];
                 float swingSpeed = swingVelocity.magnitude;
                 if (swingSpeed > 0.5f)
@@ -842,10 +995,13 @@ namespace CompetitivePuckTweaks.src
                         float swing = Credited(state.BladeTravel, state.AimTravel, directionInFrame);
                         momentum = like * Curve(swing, cfg.StickFlexMomentumMinSwing, cfg.StickFlexMomentumFullSwing)
                                  * TimeShare(cfg, state.SwingSeconds);
+                        // The weight on the stick shows through the same sweep, and
+                        // not while the puck is only being handled close in.
+                        press = like * Curve(state.Press, cfg.StickFlexPressMin, cfg.StickFlexPressFull);
                     }
                 }
 
-                level = LoadShare(cfg, momentum, slam);
+                level = LoadShare(cfg, momentum, slam, press);
                 if (level > 0f)
                 {
                     // The puck has not left yet, so where it is going is where the blade
@@ -978,7 +1134,7 @@ namespace CompetitivePuckTweaks.src
         // ── debug (DebugStickFlex) ──────────────────────────────────────────
 
         private static void Report(Stick stick, bool struck, float swing, float swingSeconds, float momentum, float slamSpeed, float slamHeight, float slam,
-                                   float swingSpeed, float speedBefore, float speedAfter)
+                                   float pressDepth, float press, float swingSpeed, float speedBefore, float speedAfter)
         {
             try
             {
@@ -990,6 +1146,8 @@ namespace CompetitivePuckTweaks.src
                             + Mathf.RoundToInt(momentum * 100f) + "%)"
                             + ", slam " + (slam > 0f ? slamSpeed.ToString("0.0") + " m/s from " + slamHeight.ToString("0.00") + " m" : "none")
                             + " (" + Mathf.RoundToInt(slam * 100f) + "%)"
+                            + ", press " + (struck ? "not counted" : pressDepth.ToString("0.00") + " m")
+                            + " (" + Mathf.RoundToInt(press * 100f) + "%)"
                             + ", blade " + swingSpeed.ToString("0.0") + " m/s"
                             + ", puck " + speedBefore.ToString("0.0") + " -> " + speedAfter.ToString("0.0") + " m/s";
 
@@ -1001,6 +1159,9 @@ namespace CompetitivePuckTweaks.src
                              + swing.ToString("0.0") + "m " + swingSeconds.ToString("0.00") + "s), slam "
                              + Mathf.RoundToInt(slam * 100f) + "%"
                              + (slam > 0f ? " (" + slamSpeed.ToString("0.0") + "m/s " + slamHeight.ToString("0.0") + "m)" : "")
+                             // A carried puck's press, also at 0%: the metres are what
+                             // StickFlexPressMin and StickFlexPressFull are set from.
+                             + (struck ? "" : ", press " + Mathf.RoundToInt(press * 100f) + "% (" + pressDepth.ToString("0.00") + "m)")
                              + ", puck " + speedBefore.ToString("0.0") + ">" + speedAfter.ToString("0.0");
 
                 // And in smaller type. A system message is shown as rich text (the game

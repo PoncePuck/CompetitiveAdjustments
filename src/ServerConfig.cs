@@ -839,7 +839,14 @@ namespace CompetitiveAdjustments {
         // is. (A full height at or under the minimum asks for the minimum only.) It stays
         // whole for the first half of
         // StickFlexSlamWindow seconds and is gone by the end, so the shot has to follow.
-        // Neither ever reaches 1. Past its "Full" value each climbs ever more slowly:
+        // Press is the weight put into a wrist shot: the stick aimed further down than
+        // it takes to reach the ice, with the puck on the blade. It is how far under the
+        // ice the end of the aim would be at full reach, in metres, which grows as the
+        // blade is brought in closer: 0 at StickFlexPressMin, 0.9 at StickFlexPressFull.
+        // It takes StickFlexPressTime seconds to build (about two thirds of it in that
+        // long), lets go three times more slowly, and counts for a carried puck only.
+        // StickFlexPressBonus is its share of the swing speed, like the other two.
+        // None of them ever reaches 1. Past its "Full" value each climbs ever more slowly:
         // 0.99 at twice the distance from Min to Full, 0.999 at three times. So "Full"
         // is where a very good swing or slam lands, and 100% is not on the scale. The
         // climb is steepest at the start: halfway from Min to Full is already 0.68.
@@ -881,6 +888,10 @@ namespace CompetitiveAdjustments {
         public float StickFlexSlamMinSpeed = 1f;
         public float StickFlexSlamFullSpeed = 6.5f;
         public float StickFlexSlamWindow = 0.3f;
+        public float StickFlexPressBonus = 0.2f;
+        public float StickFlexPressMin = 0.2f;
+        public float StickFlexPressFull = 0.8f;
+        public float StickFlexPressTime = 0.1f;
         public bool StickFlexAffectGoalies = false;
         public bool StickFlexVisual = true;
         public float StickFlexVisualBend = 0.1f;
@@ -933,7 +944,7 @@ namespace CompetitiveAdjustments {
         // Single source of truth for the config schema version.  Bump this
         // whenever fields are added or removed so existing files are migrated
         // (merged onto the current defaults) on the next load.
-        public const int CURRENT_VERSION = 62;
+        public const int CURRENT_VERSION = 63;
         public int ConfigVersion = CURRENT_VERSION;
         // Top-level section enables.  Each gates a whole feature category so
         // a user who only wants one category can disable the others without
@@ -1794,6 +1805,7 @@ namespace CompetitiveAdjustments {
                 || !clean.Contains("\"SlashPassThroughPush\"")
                 // v60: the shaft bows away from its player, and the side can be turned.
                 || !clean.Contains("\"StickFlexVisualTurn\"")
+                || !clean.Contains("\"StickFlexPressBonus\"")
                 // v61 (v51 on the branch without flex): stick unstuck for the shaft alone.
                 || !clean.Contains("\"StickShaftUnstuck\"")
                 || !clean.Contains("\"StickShaftStuckDistance\"")
