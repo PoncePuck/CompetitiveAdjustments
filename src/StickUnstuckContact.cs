@@ -11,7 +11,9 @@
 // What a caught stick has that a swinging one has not is something touching it. So
 // each stick's contacts are noted here, tick by tick, from Stick.OnCollisionStay
 // (Unity calls it once per tick for each collider pair in contact), and the stuck
-// rules ask how long the stick, or its shaft, has been held without a break.
+// rules ask how long the stick, or its shaft, has been held without a break. Past its
+// range from the body any contact will do; the measures that act closer in
+// (StickShaftUnstuck, StickBladeUnstuck) wait StickUnstuckContactTime.
 //
 // Not counted: the puck and the ice, which hold nothing, and the stick's own body,
 // whose pairs with the stick are ignored but can be dropped for a moment.
@@ -35,17 +37,22 @@ namespace CompetitivePuckTweaks.src
         {
             // Set by the contacts of the physics step that has just run, taken by the
             // next stick tick.
-            public bool AnyNow, ShaftNow;
+            // Any: anything counted. Shaft: on a part of this stick that is not the
+            // blade. Solid: with something that is not another stick.
+            public bool AnyNow, ShaftNow, SolidNow;
 
             // Ticks in a row with a contact, gaps of up to GapTicks let through.
-            public int AnyTicks, ShaftTicks;
-            public int AnyGap, ShaftGap;
+            public int AnyTicks, ShaftTicks, SolidTicks;
+            public int AnyGap, ShaftGap, SolidGap;
 
             /// <summary>Seconds the stick has been held by something, 0 when it is not.</summary>
             public float AnyFor => AnyTicks * Time.fixedDeltaTime;
 
             /// <summary>Seconds anything but the blade has been held by something.</summary>
             public float ShaftFor => ShaftTicks * Time.fixedDeltaTime;
+
+            /// <summary>Seconds the stick has been held by something that is not a stick.</summary>
+            public float SolidFor => SolidTicks * Time.fixedDeltaTime;
         }
 
         private static readonly Dictionary<Stick, Held> _held = new Dictionary<Stick, Held>();
@@ -71,8 +78,12 @@ namespace CompetitivePuckTweaks.src
             if (held.ShaftNow) { held.ShaftTicks++; held.ShaftGap = 0; }
             else if (held.ShaftTicks != 0 && ++held.ShaftGap > GapTicks) held.ShaftTicks = 0;
 
+            if (held.SolidNow) { held.SolidTicks++; held.SolidGap = 0; }
+            else if (held.SolidTicks != 0 && ++held.SolidGap > GapTicks) held.SolidTicks = 0;
+
             held.AnyNow = false;
             held.ShaftNow = false;
+            held.SolidNow = false;
             return held;
         }
 
@@ -81,7 +92,7 @@ namespace CompetitivePuckTweaks.src
             // Only sticks the stuck rules are looking at have an entry, so this is one
             // failed lookup for everything else (a client, the feature off).
             if (_held.Count == 0 || collision == null || !_held.TryGetValue(stick, out Held held)) return;
-            if (held.AnyNow && held.ShaftNow) return;
+            if (held.AnyNow && held.ShaftNow && held.SolidNow) return;
 
             Collider other = collision.collider;
             if (other == null) return;
@@ -97,6 +108,7 @@ namespace CompetitivePuckTweaks.src
             if (StickAntiSlingshot.IsOwnBody(stick, other)) return;
 
             held.AnyNow = true;
+            if (layer != StickOnBodyCollisions.STICK_LAYER) held.SolidNow = true;
             if (held.ShaftNow) return;
 
             // Which part of this stick it is on. Unknown counts as the shaft.
