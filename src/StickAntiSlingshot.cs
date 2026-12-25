@@ -164,7 +164,7 @@ namespace CompetitivePuckTweaks.src
             return !Slash.ImmovableToEveryStickTouchingIt(stick);
         }
 
-        private static bool IsOwnBody(Stick stick, Collider other)
+        internal static bool IsOwnBody(Stick stick, Collider other)
         {
             PlayerBody body = stick.PlayerBody;
             if (body == null) return false;

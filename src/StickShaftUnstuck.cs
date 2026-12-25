@@ -4,15 +4,36 @@
 // The whole-stick rule (StickOnBodyCollisions.Stick_FixedUpdate_Patch) measures the
 // stick's origin against its player's body, and the origin is near the blade end. A
 // stick whose blade is where it belongs while its shaft has been taken along by a
-// body, a net or another stick never trips it: the knob can be metres from the hands
-// with the blade still in range.
+// body, a net or another stick never trips it.
 //
-// So the other end is measured the same way. The shaft handle is the point the game
-// holds the top of the stick by (the hands). Once it is further than
-// StickShaftStuckDistance from the body's origin, every collider of the stick that is
-// not part of the blade stops colliding with anything, and the game's own pull brings
-// the shaft back. Within StickShaftUnstuckDistance they collide again. The blade's
-// colliders are never touched, so the blade keeps playing the puck throughout.
+// WHAT IS MEASURED. The shaft handle is the point the game holds the top of the stick
+// by, and the shaft target is where the game is pulling it to. The distance between
+// the two is how far the shaft is from where it belongs, whatever the pose.
+//
+// The first version measured the handle against the body, as the whole-stick rule
+// does. That does not work for this end of the stick: with the stick pulled in the
+// knob is normally far behind the player (2.79 m from the body's origin, measured on
+// a skater's stick), so "further than normal" only began there, and a shaft taken
+// from an ordinary pose had metres to go first. In game it was let go at 3.8 m.
+//
+// WHEN IT COUNTS. A shaft nothing touches is often far from its target too: around a
+// metre in the middle of a fast aim change, more when it is wiggled. What sets a
+// caught one apart is that something is holding it. So the shaft is let go when
+//   - its handle is further than StickShaftStuckDistance from its target, and
+//   - something has been touching the shaft (not the blade) for
+//     StickUnstuckContactTime without a break (StickUnstuckContact).
+// StickUnstuckNeedsContact off drops the second condition.
+//
+// Whatever is touching it, a handle further from the body than this kind of stick
+// ever is in play, by the wide margin of StickUnstuckRange, is let go as well. That
+// is the old rule, kept for a contact that was not seen.
+//
+// WHAT IS DONE. Every collider of the stick that is not part of the blade stops
+// colliding with anything, and the game's own pull brings the shaft back. Once the
+// handle is within StickShaftUnstuckDistance of its target they collide again. That
+// distance has to stay above how far a carried stick trails (0.35 m at a sprint), or
+// the shaft stays off while its player skates. The blade's colliders are never
+// touched, so the blade keeps playing the puck throughout.
 //
 // The blade is the game's blade collider, whatever shares its object (Curved Stick
 // puts the slices of a curved blade there) and anything tagged as a blade, as in
@@ -22,8 +43,8 @@
 // on the rigidbody: the two do not know of each other and each puts back only what it
 // took. No other feature writes a stick collider's excludeLayers.
 //
-// A distance left at 0 is worked out from the stick (StickUnstuckRange). Server only;
-// nothing is sent to clients. Compiled and reasoned through, not seen in game.
+// Server only; nothing is sent to clients. Compiled and reasoned through; the first
+// version was seen working in game (released and restored), this measure was not.
 
 using System;
 using System.Collections.Generic;
@@ -49,12 +70,17 @@ namespace CompetitivePuckTweaks.src
         /// <summary>Whether any shaft is switched off right now. For callers that only have to undo.</summary>
         internal static bool Any => _released.Count != 0;
 
+        // Used where the config has no positive number.
+        private const float DefaultStuckDistance = 1f;
+        private const float DefaultUnstuckDistance = 0.5f;
+
         /// <summary>
         /// One stick, once per physics tick, on the server, while StickUnstuck is on.
-        /// <paramref name="range"/> is the stick's normal range, null while unknown.
+        /// <paramref name="range"/> is the stick's normal range, null while unknown;
+        /// <paramref name="held"/> is what has been touching it.
         /// </summary>
         internal static void Tick(Stick stick, PlayerBody body, CompetitiveAdjustments.CompAdjustConfig cfg,
-                                  StickUnstuckRange.Range range)
+                                  StickUnstuckRange.Range range, StickUnstuckContact.Held held)
         {
             try
             {
@@ -68,41 +94,61 @@ namespace CompetitivePuckTweaks.src
                     return;
                 }
 
+                StickPositioner positioner = stick.StickPositioner;
+                if (positioner == null) return;
+
                 // Read every tick so a config edit applies at once. Written this way
-                // round so a NaN counts as not set.
+                // round so a NaN falls back too.
                 float stuckDistance = cfg.StickShaftStuckDistance;
+                if (!(stuckDistance > 0f)) stuckDistance = DefaultStuckDistance;
                 float unstuckDistance = cfg.StickShaftUnstuckDistance;
-                if (!(stuckDistance > 0f) || !(unstuckDistance > 0f))
-                {
-                    // Not set, and nothing to work it out from yet: left as it is.
-                    if (range == null) return;
-                    if (!(stuckDistance > 0f)) stuckDistance = range.ShaftStuck;
-                    if (!(unstuckDistance > 0f)) unstuckDistance = range.ShaftUnstuck;
-                }
+                if (!(unstuckDistance > 0f)) unstuckDistance = DefaultUnstuckDistance;
                 if (unstuckDistance > stuckDistance) unstuckDistance = stuckDistance;
 
-                float distance = Vector3.Distance(stick.ShaftHandlePosition, body.Rigidbody.transform.position);
+                Vector3 handle = stick.ShaftHandlePosition;
+                float offTarget = Vector3.Distance(handle, positioner.ShaftTargetPosition);
 
                 if (released)
                 {
-                    if (distance < unstuckDistance)
+                    if (offTarget < unstuckDistance)
                     {
                         Restore(stick);
                         if (DebugLogs)
-                            CompetitiveAdjustments.ConfigManager.Log($"Stick shaft is UNstuck ! Shaft handle to PlayerBody ({Who(stick)}) : {distance}");
+                            CompetitiveAdjustments.ConfigManager.Log($"Stick shaft is UNstuck ! Shaft handle to its target ({Who(stick)}) : {offTarget}");
                     }
                     return;
                 }
 
-                if (distance > stuckDistance)
+                if (offTarget > stuckDistance)
                 {
-                    int count = Release(stick);
-                    if (DebugLogs)
-                        CompetitiveAdjustments.ConfigManager.Log($"Stick shaft is stuck ! Shaft handle to PlayerBody ({Who(stick)}) : {distance}. {count} shaft collider(s) switched off, the blade left on.");
-                    return;
+                    bool needContact = cfg.StickUnstuckNeedsContact && held != null;
+                    float heldFor = held != null ? held.ShaftFor : 0f;
+                    if (!needContact || (heldFor > 0f && heldFor >= ContactTime(cfg)))
+                    {
+                        int count = Release(stick);
+                        if (DebugLogs)
+                            CompetitiveAdjustments.ConfigManager.Log(
+                                $"Stick shaft is stuck ! Shaft handle to its target ({Who(stick)}) : {offTarget}, " +
+                                $"{(needContact ? $"held for {heldFor:F2} s" : "contact not asked for")}. " +
+                                $"{count} shaft collider(s) switched off, the blade left on.");
+                        return;
+                    }
                 }
 
-                StickUnstuckRange.NotePeak(range, true, distance, stick);
+                // Whatever is or is not touching it: further from the body than this
+                // kind of stick ever is in play.
+                if (range != null)
+                {
+                    float toBody = Vector3.Distance(handle, body.Rigidbody.transform.position);
+                    if (toBody > range.ShaftStuck)
+                    {
+                        int count = Release(stick);
+                        if (DebugLogs)
+                            CompetitiveAdjustments.ConfigManager.Log(
+                                $"Stick shaft is stuck ! Shaft handle to PlayerBody ({Who(stick)}) : {toBody}, past the {range.ShaftStuck:F2} m " +
+                                $"no stick reaches in play; {offTarget:F2} m from its target. {count} shaft collider(s) switched off, the blade left on.");
+                    }
+                }
             }
             catch (Exception ex)
             {
@@ -112,6 +158,18 @@ namespace CompetitivePuckTweaks.src
                 CompetitiveAdjustments.ConfigManager.LogError($"Error in {nameof(StickShaftUnstuck)}.{nameof(Tick)} (reported once).\n{ex}");
             }
         }
+
+        /// <summary>
+        /// How long something has to hold a stick before it counts as caught. 0 means
+        /// any contact; a NaN or a negative number is the default.
+        /// </summary>
+        internal static float ContactTime(CompetitiveAdjustments.CompAdjustConfig cfg)
+        {
+            float time = cfg != null ? cfg.StickUnstuckContactTime : DefaultContactTime;
+            return time >= 0f ? time : DefaultContactTime;
+        }
+
+        internal const float DefaultContactTime = 0.1f;
 
         private static string Who(Stick stick)
         {

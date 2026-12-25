@@ -27,6 +27,12 @@ namespace CompetitivePuckTweaks.src {
         private const float DEFAULT_STUCK_DISTANCE = 2.675f;
         private const float DEFAULT_UNSTUCK_DISTANCE = 2.52f;
 
+        // With StickUnstuckNeedsContact: this much further than the stuck distance, a
+        // stick counts as stuck with nothing seen touching it.  The lag of a stick
+        // carried at 15 m/s plus one full-speed swing, less the 0.15 m the stuck
+        // distance already has over the stick's range (see StickUnstuckRange).
+        private const float NO_CONTACT_EXTRA_DISTANCE = 0.85f;
+
         // Property rather than `static readonly` so flipping the master flag
         // (EnableCompAdjust) or the per-feature flag (StickBodyCollision) at
         // runtime takes effect on the next patched call.  A field initializer
@@ -778,10 +784,13 @@ namespace CompetitivePuckTweaks.src {
                 // kind of stick is in normal play (null until it could be worked out),
                 // and the shaft's own check, which switches off the shaft alone and has
                 // nothing to do with the state of the whole stick below.
+                // Also there only: what has been touching the stick (null elsewhere).
                 StickUnstuckRange.Range range = null;
+                StickUnstuckContact.Held held = null;
                 if (NetworkManager.Singleton != null && NetworkManager.Singleton.IsServer) {
                     range = StickUnstuckRange.For(__instance, ownBody);
-                    StickShaftUnstuck.Tick(__instance, ownBody, cfg, range);
+                    held = StickUnstuckContact.Advance(__instance);
+                    StickShaftUnstuck.Tick(__instance, ownBody, cfg, range, held);
                 }
 
                 try {
@@ -792,10 +801,17 @@ namespace CompetitivePuckTweaks.src {
                     // set is the one worked out from the stick, and the built-in one
                     // where there is none (a client, or before the first stick could be
                     // measured).
+                    //
+                    // With StickUnstuckNeedsContact the stick also has to be held by
+                    // something to count as stuck (see StickUnstuckContact), so the
+                    // worked-out distances sit just outside the stick's range.
+                    bool needContact = held != null && cfg != null && cfg.StickUnstuckNeedsContact;
                     float stuckDistance = cfg != null ? cfg.StickStuckDistance : DEFAULT_STUCK_DISTANCE;
-                    if (!(stuckDistance > 0f)) stuckDistance = range != null ? range.BladeStuck : DEFAULT_STUCK_DISTANCE;
+                    if (!(stuckDistance > 0f))
+                        stuckDistance = range == null ? DEFAULT_STUCK_DISTANCE : needContact ? range.BladeStuckHeld : range.BladeStuck;
                     float unstuckDistance = cfg != null ? cfg.StickUnstuckDistance : DEFAULT_UNSTUCK_DISTANCE;
-                    if (!(unstuckDistance > 0f)) unstuckDistance = range != null ? range.BladeUnstuck : DEFAULT_UNSTUCK_DISTANCE;
+                    if (!(unstuckDistance > 0f))
+                        unstuckDistance = range == null ? DEFAULT_UNSTUCK_DISTANCE : needContact ? range.BladeUnstuckHeld : range.BladeUnstuck;
                     if (unstuckDistance > stuckDistance) unstuckDistance = stuckDistance;
 
                     if (_currentlyIgnoredStickCollisions.TryGetValue(__instance.Rigidbody, out LayerMask layerMask)) {
@@ -811,9 +827,17 @@ namespace CompetitivePuckTweaks.src {
                         return;
                     }
 
-                    if (stickToBodyDistance > stuckDistance) {
+                    // Past the distance and held by something for long enough. Or far
+                    // enough past it that no swing accounts for it, for a contact that
+                    // was not seen: a stick left behind is let go either way.
+                    if (stickToBodyDistance > stuckDistance
+                        && (!needContact
+                            || (held.AnyFor > 0f && held.AnyFor >= StickShaftUnstuck.ContactTime(cfg))
+                            || stickToBodyDistance > stuckDistance + NO_CONTACT_EXTRA_DISTANCE)) {
                         if (DebugLogs)
-                            CompetitiveAdjustments.ConfigManager.Log($"Stick is stuck ! Distance to PlayerBody ({__instance.Player.Username}) : {stickToBodyDistance}");
+                            CompetitiveAdjustments.ConfigManager.Log(
+                                $"Stick is stuck ! Distance to PlayerBody ({__instance.Player.Username}) : {stickToBodyDistance}" +
+                                (needContact ? $", held for {held.AnyFor:F2} s" : ""));
                         _currentlyIgnoredStickCollisions.Add(__instance.Rigidbody, __instance.Rigidbody.excludeLayers);
                         __instance.Rigidbody.excludeLayers = -1; // Everything == -1;
                     }
@@ -836,6 +860,7 @@ namespace CompetitivePuckTweaks.src {
                 _goalieIgnoredBodies.Remove(__instance);
                 _watchedSticks.Remove(__instance);
                 StickShaftUnstuck.Forget(__instance);
+                StickUnstuckContact.Forget(__instance);
                 return true;
             }
         }
