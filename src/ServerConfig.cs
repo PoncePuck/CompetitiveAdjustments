@@ -828,13 +828,17 @@ namespace CompetitiveAdjustments {
         // sees it (skating and turning earn nothing): 0 at StickFlexMomentumMinSwing
         // metres, 0.9 at StickFlexMomentumFullSwing. Travel fades with a time constant of
         // StickFlexMomentumMemory seconds, and stickhandling back and forth cancels out.
-        // A swing also has to last, timed from when the blade last started going one
-        // way: it counts for nothing up to StickFlexMomentumMinTime seconds, for all of
-        // its distance from StickFlexMomentumFullTime, and in proportion between (a jab
-        // covers two metres in under a tenth of a second, so distance alone is not a
-        // wind-up). A full time of 0 asks nothing of its length.
+        // Only the part of a swing made at speed is the swing: the run of ticks, back
+        // from the shot, at half the blade's top speed or more. A stick brought to the
+        // puck at an easy pace and then jabbed through has only the jab to its name,
+        // in distance and in time. And a swing has to last: it counts for nothing up
+        // to StickFlexMomentumMinTime seconds, for all of its distance from
+        // StickFlexMomentumFullTime, and in proportion between. A full time of 0 asks
+        // nothing of its length.
         // Slam is the blade coming down onto the ice from StickFlexSlamMinHeight metres
-        // or more: 0 at StickFlexSlamMinSpeed (m/s, downward), 0.9 at
+        // or more (measured, like the swing, over the part of the drop made at half its
+        // top speed or more: a stick lowered to just over the puck and then jabbed down
+        // has only the jab): 0 at StickFlexSlamMinSpeed (m/s, downward), 0.9 at
         // StickFlexSlamFullSpeed. That is then scaled by how far the blade came down in
         // one go: nothing at StickFlexSlamMinHeight, all of it from StickFlexSlamFullHeight
         // metres, so a quick tap from just over the ice is worth little however fast it
@@ -894,8 +898,8 @@ namespace CompetitiveAdjustments {
         public float StickFlexMomentumBonus = 0.3f;
         public float StickFlexMomentumMinSwing = 1f;
         public float StickFlexMomentumFullSwing = 3f;
-        public float StickFlexMomentumMinTime = 0.08f;
-        public float StickFlexMomentumFullTime = 0.25f;
+        public float StickFlexMomentumMinTime = 0.05f;
+        public float StickFlexMomentumFullTime = 0.2f;
         public float StickFlexMomentumMemory = 0.25f;
         public float StickFlexSlamBonus = 0.25f;
         public float StickFlexSlamMinHeight = 0.15f;
@@ -963,7 +967,7 @@ namespace CompetitiveAdjustments {
         // Single source of truth for the config schema version.  Bump this
         // whenever fields are added or removed so existing files are migrated
         // (merged onto the current defaults) on the next load.
-        public const int CURRENT_VERSION = 67;
+        public const int CURRENT_VERSION = 68;
         public int ConfigVersion = CURRENT_VERSION;
         // Top-level section enables.  Each gates a whole feature category so
         // a user who only wants one category can disable the others without
@@ -1577,6 +1581,28 @@ namespace CompetitiveAdjustments {
             if (clean == null || !clean.Contains("\"EnableStickFlex\"")) return;
 
             var d = new CompTweaksConfig();
+
+            // 68: only the part of a swing made at speed is timed now, which is shorter
+            // than the whole movement was, so the two times came down with it: the
+            // minimum from 0.08 (version 67 alone) to 0.05, the full time from 0.25
+            // (since 54) to 0.2. Values somebody tuned are left as they are.
+            if (storedVersion >= 54 && storedVersion <= 67)
+            {
+                var times = new System.Collections.Generic.List<string>();
+                if (storedVersion == 67 && c.StickFlexMomentumMinTime == 0.08f)
+                {
+                    c.StickFlexMomentumMinTime = d.StickFlexMomentumMinTime;
+                    times.Add($"StickFlexMomentumMinTime 0.08 -> {d.StickFlexMomentumMinTime}");
+                }
+                if (c.StickFlexMomentumFullTime == 0.25f)
+                {
+                    c.StickFlexMomentumFullTime = d.StickFlexMomentumFullTime;
+                    times.Add($"StickFlexMomentumFullTime 0.25 -> {d.StickFlexMomentumFullTime}");
+                }
+                if (times.Count > 0)
+                    Log($"Config v{storedVersion} -> v{ServerConfig.CURRENT_VERSION}: a swing is now timed over the part of it " +
+                        $"made at speed, so the times still at their old defaults were moved: {string.Join(", ", times)}.");
+            }
 
             // 64 raised the press's bonus from 0.2 to 0.25, and moved files still at 0.2
             // along with it. More testing in game found 0.2 right, so 65 put it back: a
