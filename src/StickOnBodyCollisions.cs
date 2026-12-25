@@ -1,6 +1,7 @@
 ﻿using HarmonyLib;
 using System;
 using System.Collections.Generic;
+using Unity.Netcode;
 using UnityEngine;
 
 namespace CompetitivePuckTweaks.src {
@@ -756,6 +757,9 @@ namespace CompetitivePuckTweaks.src {
                         stickBody.excludeLayers = saved;
                         _currentlyIgnoredStickCollisions.Remove(stickBody);
                     }
+                    // The same for a shaft that was switched off on its own.
+                    if (StickShaftUnstuck.Any)
+                        StickShaftUnstuck.Restore(__instance);
                     return;
                 }
 
@@ -768,16 +772,30 @@ namespace CompetitivePuckTweaks.src {
                 if (stickBody == null || ownBody == null || ownBody.Rigidbody == null)
                     return;
 
+                var cfg = CompetitiveAdjustments.ConfigManager.CompAdjustEffective;
+
+                // On the server, where sticks are simulated: how far from the body this
+                // kind of stick is in normal play (null until it could be worked out),
+                // and the shaft's own check, which switches off the shaft alone and has
+                // nothing to do with the state of the whole stick below.
+                StickUnstuckRange.Range range = null;
+                if (NetworkManager.Singleton != null && NetworkManager.Singleton.IsServer) {
+                    range = StickUnstuckRange.For(__instance, ownBody);
+                    StickShaftUnstuck.Tick(__instance, ownBody, cfg, range);
+                }
+
                 try {
                     float stickToBodyDistance = Vector3.Distance(__instance.Rigidbody.transform.position, __instance.PlayerBody.Rigidbody.transform.position);
 
                     // Read every tick so a live config edit applies at once. Written this
-                    // way round so a NaN falls back too.
-                    var cfg = CompetitiveAdjustments.ConfigManager.CompAdjustEffective;
+                    // way round so a NaN counts as not set too. A distance that is not
+                    // set is the one worked out from the stick, and the built-in one
+                    // where there is none (a client, or before the first stick could be
+                    // measured).
                     float stuckDistance = cfg != null ? cfg.StickStuckDistance : DEFAULT_STUCK_DISTANCE;
-                    if (!(stuckDistance > 0f)) stuckDistance = DEFAULT_STUCK_DISTANCE;
+                    if (!(stuckDistance > 0f)) stuckDistance = range != null ? range.BladeStuck : DEFAULT_STUCK_DISTANCE;
                     float unstuckDistance = cfg != null ? cfg.StickUnstuckDistance : DEFAULT_UNSTUCK_DISTANCE;
-                    if (!(unstuckDistance > 0f)) unstuckDistance = DEFAULT_UNSTUCK_DISTANCE;
+                    if (!(unstuckDistance > 0f)) unstuckDistance = range != null ? range.BladeUnstuck : DEFAULT_UNSTUCK_DISTANCE;
                     if (unstuckDistance > stuckDistance) unstuckDistance = stuckDistance;
 
                     if (_currentlyIgnoredStickCollisions.TryGetValue(__instance.Rigidbody, out LayerMask layerMask)) {
@@ -799,6 +817,9 @@ namespace CompetitivePuckTweaks.src {
                         _currentlyIgnoredStickCollisions.Add(__instance.Rigidbody, __instance.Rigidbody.excludeLayers);
                         __instance.Rigidbody.excludeLayers = -1; // Everything == -1;
                     }
+                    else {
+                        StickUnstuckRange.NotePeak(range, false, stickToBodyDistance, __instance);
+                    }
                 }
                 catch (Exception ex) {
                     CompetitiveAdjustments.ConfigManager.LogError($"Error in {nameof(StickOnBodyCollisions)}.{nameof(Stick_FixedUpdate_Patch)}.\n{ex}");
@@ -814,6 +835,7 @@ namespace CompetitivePuckTweaks.src {
                     _currentlyIgnoredStickCollisions.Remove(__instance.Rigidbody);
                 _goalieIgnoredBodies.Remove(__instance);
                 _watchedSticks.Remove(__instance);
+                StickShaftUnstuck.Forget(__instance);
                 return true;
             }
         }

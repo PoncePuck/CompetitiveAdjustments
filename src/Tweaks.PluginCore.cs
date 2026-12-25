@@ -146,6 +146,8 @@ namespace CompetitivePuckTweaks.src {
                 StickOnBodyImmovable.Unsubscribe();
                 StickOnBodyCollisions.RestoreStickPadRule();
                 StickOnBodyCollisions.StopWatchingSticks();
+                StickShaftUnstuck.RestoreAll();
+                StickUnstuckRange.Reset();
                 if (_physicsListenersLoaded) {
                     utilObj.UnloadListeners();
                     _physicsListenersLoaded = false;
