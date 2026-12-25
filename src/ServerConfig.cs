@@ -828,15 +828,20 @@ namespace CompetitiveAdjustments {
         // sees it (skating and turning earn nothing): 0 at StickFlexMomentumMinSwing
         // metres, 0.9 at StickFlexMomentumFullSwing. Travel fades with a time constant of
         // StickFlexMomentumMemory seconds, and stickhandling back and forth cancels out.
-        // A swing also has to last: one shorter than StickFlexMomentumFullTime seconds
-        // counts for that share only (half of it for a swing half as long), timed from
-        // when the blade last started going one way. 0 asks nothing of its length.
+        // A swing also has to last, timed from when the blade last started going one
+        // way: it counts for nothing up to StickFlexMomentumMinTime seconds, for all of
+        // its distance from StickFlexMomentumFullTime, and in proportion between (a jab
+        // covers two metres in under a tenth of a second, so distance alone is not a
+        // wind-up). A full time of 0 asks nothing of its length.
         // Slam is the blade coming down onto the ice from StickFlexSlamMinHeight metres
         // or more: 0 at StickFlexSlamMinSpeed (m/s, downward), 0.9 at
         // StickFlexSlamFullSpeed. That is then scaled by how far the blade came down in
         // one go: nothing at StickFlexSlamMinHeight, all of it from StickFlexSlamFullHeight
         // metres, so a quick tap from just over the ice is worth little however fast it
-        // is. (A full height at or under the minimum asks for the minimum only.) It stays
+        // is. (A full height at or under the minimum asks for the minimum only.) And by
+        // how long the blade was off the ice before it came down: nothing up to
+        // StickFlexSlamMinAirTime seconds, all of it from StickFlexSlamFullAirTime, so a
+        // flick up and straight back down is not a slam (0 full time asks nothing). It stays
         // whole for the first half of
         // StickFlexSlamWindow seconds and is gone by the end, so the shot has to follow.
         // Press is the weight put into a wrist shot: the stick aimed further down than
@@ -889,11 +894,14 @@ namespace CompetitiveAdjustments {
         public float StickFlexMomentumBonus = 0.3f;
         public float StickFlexMomentumMinSwing = 1f;
         public float StickFlexMomentumFullSwing = 3f;
+        public float StickFlexMomentumMinTime = 0.08f;
         public float StickFlexMomentumFullTime = 0.25f;
         public float StickFlexMomentumMemory = 0.25f;
         public float StickFlexSlamBonus = 0.25f;
         public float StickFlexSlamMinHeight = 0.15f;
         public float StickFlexSlamFullHeight = 0.8f;
+        public float StickFlexSlamMinAirTime = 0.15f;
+        public float StickFlexSlamFullAirTime = 0.4f;
         public float StickFlexSlamMinSpeed = 1f;
         public float StickFlexSlamFullSpeed = 6.5f;
         public float StickFlexSlamWindow = 0.3f;
@@ -955,7 +963,7 @@ namespace CompetitiveAdjustments {
         // Single source of truth for the config schema version.  Bump this
         // whenever fields are added or removed so existing files are migrated
         // (merged onto the current defaults) on the next load.
-        public const int CURRENT_VERSION = 66;
+        public const int CURRENT_VERSION = 67;
         public int ConfigVersion = CURRENT_VERSION;
         // Top-level section enables.  Each gates a whole feature category so
         // a user who only wants one category can disable the others without
@@ -1830,6 +1838,9 @@ namespace CompetitiveAdjustments {
                 || !clean.Contains("\"StickFlexPressBonus\"")
                 // v66: each player's own flex, from the FLEX tab.
                 || !clean.Contains("\"StickFlexPersonal\"")
+                // v67: a swing and a slam both need a wind-up that took time.
+                || !clean.Contains("\"StickFlexMomentumMinTime\"")
+                || !clean.Contains("\"StickFlexSlamMinAirTime\"")
                 // v61 (v51 on the branch without flex): stick unstuck for the shaft alone.
                 || !clean.Contains("\"StickShaftUnstuck\"")
                 || !clean.Contains("\"StickShaftStuckDistance\"")
