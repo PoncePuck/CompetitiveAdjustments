@@ -292,8 +292,8 @@ namespace CompetitiveAdjustments {
         // has to be above that range: a stick nothing holds must be able to get back
         // inside it, or it stays switched off for as long as it is held at full reach.
         // See StickUnstuckRange.cs.
-        public float StickStuckDistance = 2.66f;
-        public float StickUnstuckDistance = 2.52f;
+        public float StickStuckDistance = 0f;
+        public float StickUnstuckDistance = 0f;
         // Only meaningful while StickUnstuck is on.  The same for the other end of the
         // stick.  The rule above only sees the blade end, so a stick whose shaft is
         // carried off by a body, a net or another stick while its blade stays in range
