@@ -85,18 +85,31 @@ namespace DashFallMod
             // cached _scaledLevelRoot and never needed the scan.
             if (!enabled)
             {
-                // Nothing is wanted, so nothing is missing. The runner forces a full pass
-                // every second while this is set.
-                _loggedArenaRootMissing = false;
-                _proxyWanted = false;
-                _proxyGlassOnly = false;
-                ArenaProxyVisual.Clear();
-                ArenaEndGlass.ClearVisuals();
-                ArenaEndGlass.ClearCollider();
+                // The end-zone glass ramp does not need the resize: EndGlassExtraHeight is
+                // its own switch. It used to be dropped here together with everything
+                // else, with nothing logged on either side, so on a server that had never
+                // turned EnableArenaTweaks on the setting simply did nothing.
+                bool glassWanted = ArenaEndGlass.Enabled;
+
+                if (!glassWanted)
+                {
+                    // Nothing is wanted, so nothing is missing. The runner forces a full
+                    // pass every second while this is set.
+                    _loggedArenaRootMissing = false;
+                    _proxyWanted = false;
+                    _proxyGlassOnly = false;
+                    ArenaProxyVisual.Clear();
+                    ArenaEndGlass.ClearVisuals();
+                    ArenaEndGlass.ClearCollider();
+                }
+
+                // The resize itself comes off either way.
                 RestoreAllStrandedScenery();
                 RestoreLevelDefaultScale();
                 RemoveNetworkBoundsPatches();
                 RestoreAudioEnvironment();
+
+                if (glassWanted) SyncEndGlassOnVanillaRink();
                 return;
             }
 
@@ -133,6 +146,41 @@ namespace DashFallMod
             SyncProxyVisual(ResolveArenaVisualMode(), arenaRoot, width, height, length, offsetX, offsetY, offsetZ);
         }
 
+
+        /// <summary>
+        /// The end-zone glass ramp with the arena resize switched off: the rink is the
+        /// game's own, at its own size and position, and only the glass changes.
+        ///
+        /// This is the same state as a resize left at its defaults, which already ran the
+        /// proxy for the glass alone (see SyncProxyVisual), so it goes down that path with
+        /// an identity scale and no offset. The level root has just been put back to
+        /// vanilla by the caller, which is what makes identity the truth.
+        /// </summary>
+        private static void SyncEndGlassOnVanillaRink()
+        {
+            var arenaRoot = FindArenaRoot();                                    // 'Rink'
+            Transform levelRoot = arenaRoot != null ? arenaRoot.root : null;    // 'Level Default'
+
+            if (arenaRoot == null || levelRoot == null)
+            {
+                // Also what makes the runner come back every second until the level is in.
+                if (!_loggedArenaRootMissing)
+                {
+                    CompetitiveAdjustments.ConfigManager.LogWarning("Could not find arena/Level Default root in scene; end glass height not applied yet.");
+                    _loggedArenaRootMissing = true;
+                }
+                return;
+            }
+            _loggedArenaRootMissing = false;
+
+            // Collision first, as in the resized case. Not a rendering step, so it runs
+            // on a dedicated server too.
+            ArenaEndGlass.SyncCollider(levelRoot, Vector3.one, Vector3.zero);
+
+            // An unresized rink by construction, so this redraws the glass and nothing
+            // else. Headless resolves to Off and clears whatever visual state there was.
+            SyncProxyVisual(ResolveArenaVisualMode(), arenaRoot, 1f, 1f, 1f, 0f, 0f, 0f);
+        }
 
         /// <summary>
         /// Tears the whole visual layer back down to vanilla so the next pass can build it

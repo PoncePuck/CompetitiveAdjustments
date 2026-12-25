@@ -455,11 +455,6 @@ namespace PoncePuck.Keybinds
             string glass;
             if (hasEndGlass)
                 glass = string.Format(inv, "end glass raised by {0} from z {1} to z {2}", endGlassExtra, endGlassStart, endGlassEnd);
-            else if (DashFallMod.ArenaEndGlass.IsOn(endGlassExtra) && !arena)
-                // Sender side only: a receiver that got no values reads 0 here.
-                glass = string.Format(inv,
-                    "end glass NOT included: EndGlassExtraHeight is {0} but EnableArenaTweaks is off, and the ramp needs it on",
-                    endGlassExtra);
             else
                 glass = "no end glass values, so the ramp is off";
 
@@ -468,9 +463,7 @@ namespace PoncePuck.Keybinds
                 direction, goalTweaks ? "on" : "off", arena ? "on" : "off",
                 scaleX, scaleY, scaleZ, offsetX, offsetY, offsetZ, glass);
 
-            // A height that is set and not sent is the one case here an operator has to act on.
-            if (!hasEndGlass && DashFallMod.ArenaEndGlass.IsOn(endGlassExtra)) Debug.LogWarning(line);
-            else Debug.Log(line);
+            Debug.Log(line);
         }
 
         private static void WarnArenaSyncVersionOnce(int received)
@@ -719,7 +712,14 @@ namespace PoncePuck.Keybinds
                     // use it sends the same bytes it always has. The client reads a
                     // missing tail as "ramp off", which is also how it learns that a ramp
                     // it was told about earlier has since been switched off.
-                    bool sendEndGlass = cfg.EnableArenaTweaks && DashFallMod.ArenaEndGlass.IsOn(cfg.EndGlassExtraHeight);
+                    //
+                    // EnableArenaTweaks is not part of the condition. The ramp is its own
+                    // feature and runs on a rink that was never resized; requiring the
+                    // resize here is what made the setting do nothing, without a word in
+                    // any log, on servers that have it off. A client from before that
+                    // change still reads the tail and then ignores it while the resize
+                    // is off, so it draws normal glass, as it did.
+                    bool sendEndGlass = DashFallMod.ArenaEndGlass.IsOn(cfg.EndGlassExtraHeight);
                     if (sendEndGlass)
                     {
                         writer.WriteValueSafe(cfg.EndGlassExtraHeight);
