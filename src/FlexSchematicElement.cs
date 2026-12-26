@@ -1,7 +1,7 @@
 // FlexSchematicElement.cs - side view of a stick's shaft under load, for the FLEX tab.
 //
 // The counterpart of BladeSchematicElement on the CURVE tab, drawn the same way (Painter2D,
-// colours and fonts from DashFallTheme). It shows one thing: how far a shaft of the chosen
+// colours from DashFallTheme). It shows one thing: how far a shaft of the chosen
 // flex bows next to the standard stick, with the blade on the ice and the hands pushing
 // through. The shape is the one the game draws (StickFlexVisual): half a sine from the knob
 // to where the blade starts, the blade itself left alone.
@@ -40,23 +40,21 @@ namespace DashFallMod.Client
         {
             style.height = 220;
             style.minHeight = 200;
-            style.backgroundColor = WithAlpha(DashFallTheme.PanelBg, 1f);
-            DashFallTheme.SetUniformRadius(this, DashFallTheme.ROW_RADIUS);
-            DashFallTheme.SetUniformBorder(this, 1f, DashFallTheme.SectionBorder);
+            style.backgroundColor = DashFallTheme.Well;
             style.overflow = UITK.Overflow.Hidden;
-            style.marginBottom = 8;
+            style.marginBottom = DashFallTheme.GAP;
 
-            _viewBadge = MakeOverlayLabel("SIDE VIEW  ·  FULL LOAD", 10f, DashFallTheme.TextMuted);
+            _viewBadge = BladeSchematicElement.MakeOverlayLabel("SIDE VIEW  ·  FULL LOAD", DashFallTheme.TextMuted);
             _viewBadge.style.left = 10;
             _viewBadge.style.top = 7;
             Add(_viewBadge);
 
-            _flexBadge = MakeOverlayLabel("FLEX 85", 10f, DashFallTheme.Accent);
+            _flexBadge = BladeSchematicElement.MakeOverlayLabel("FLEX 85", DashFallTheme.Accent);
             _flexBadge.style.right = 10;
             _flexBadge.style.top = 7;
             Add(_flexBadge);
 
-            _legend = MakeOverlayLabel("DASHED = STANDARD 85", 9f, DashFallTheme.TextDim);
+            _legend = BladeSchematicElement.MakeOverlayLabel("DASHED = STANDARD 85", DashFallTheme.TextMuted);
             _legend.style.left = 10;
             _legend.style.bottom = 7;
             Add(_legend);
@@ -69,18 +67,6 @@ namespace DashFallMod.Client
 
             generateVisualContent += OnGenerateVisualContent;
         }
-
-        private static UITK.Label MakeOverlayLabel(string text, float fontSize, Color color)
-        {
-            var lbl = DashFallTheme.MakeLabel(text, fontSize, color);
-            lbl.pickingMode = UITK.PickingMode.Ignore;
-            lbl.style.position = UITK.Position.Absolute;
-            lbl.style.unityFontStyleAndWeight = FontStyle.Bold;
-            lbl.style.letterSpacing = 1;
-            return lbl;
-        }
-
-        private static Color WithAlpha(Color c, float a) => new Color(c.r, c.g, c.b, a);
 
         internal void UpdateFlex(int flex)
         {
@@ -149,7 +135,7 @@ namespace DashFallMod.Client
             p.lineCap = UITK.LineCap.Round;
 
             // 1. Subtle grid, as on the blade schematic.
-            p.strokeColor = WithAlpha(DashFallTheme.TextPrimary, 0.045f);
+            p.strokeColor = BladeSchematicElement.WithAlpha(DashFallTheme.TextPrimary, 0.045f);
             p.lineWidth = 1f;
             const float gridStep = 24f;
             for (float x = gridStep; x < rect.width; x += gridStep)
@@ -162,19 +148,19 @@ namespace DashFallMod.Client
             }
 
             // 2. The ice.
-            p.strokeColor = WithAlpha(DashFallTheme.TextMuted, 0.55f);
+            p.strokeColor = BladeSchematicElement.WithAlpha(DashFallTheme.TextPrimary, 0.30f);
             p.lineWidth = 1.5f;
             p.BeginPath(); p.MoveTo(new Vector2(12f, _iceY)); p.LineTo(new Vector2(rect.width - 12f, _iceY)); p.Stroke();
 
             // 3. The straight stick it would be with nothing on it.
-            p.strokeColor = WithAlpha(DashFallTheme.TextMuted, 0.25f);
+            p.strokeColor = BladeSchematicElement.WithAlpha(DashFallTheme.TextPrimary, 0.15f);
             p.lineWidth = 1.25f;
             p.BeginPath(); p.MoveTo(_knob); p.LineTo(_heel); p.Stroke();
 
             // 4. The standard stick's bow, dashed, when this one is not it.
             if (_flex != CompetitivePuckTweaks.src.StickFlexOwn.StandardFlex)
             {
-                p.strokeColor = WithAlpha(DashFallTheme.TextMuted, 0.7f);
+                p.strokeColor = DashFallTheme.TextDim;
                 p.lineWidth = 1.5f;
                 for (int i = 0; i + 1 < _standardShaft.Count; i += 2)
                 {

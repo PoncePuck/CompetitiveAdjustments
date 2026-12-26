@@ -1,8 +1,8 @@
 // BladeSchematicElement.cs - live top-down & face-loft schematic of a curved hockey stick blade.
 //
 // Drawn with UI Toolkit's Painter2D using the same smoothstep bone-blending kinematics as
-// CurvedStick's rig. Every colour and font comes from DashFallTheme so the schematic reads as
-// part of the CompetitiveAdjustments panel rather than a foreign widget.
+// CurvedStick's rig. Every colour comes from DashFallTheme so the schematic reads as part of the
+// CompetitiveAdjustments panel rather than a foreign widget.
 
 using System;
 using System.Collections.Generic;
@@ -47,7 +47,7 @@ namespace DashFallMod.Client
         private float _loftAngleRad;
         private bool _geometryValid;
 
-        // Overlay labels (all created through DashFallTheme.MakeLabel so ForceUIFont is guaranteed)
+        // Overlay labels
         private readonly UITK.Label _viewBadge;
         private readonly UITK.Label _limitBadge;
         private readonly UITK.Label _lengthBadge;
@@ -60,45 +60,43 @@ namespace DashFallMod.Client
         {
             style.height = 220;
             style.minHeight = 200;
-            style.backgroundColor = WithAlpha(DashFallTheme.PanelBg, 1f);
-            DashFallTheme.SetUniformRadius(this, DashFallTheme.ROW_RADIUS);
-            DashFallTheme.SetUniformBorder(this, 1f, DashFallTheme.SectionBorder);
+            style.backgroundColor = DashFallTheme.Well;
             style.overflow = UITK.Overflow.Hidden;
-            style.marginBottom = 8;
+            style.marginBottom = DashFallTheme.GAP;
 
-            _viewBadge = MakeOverlayLabel("TOP-DOWN  ·  SKATER", 10f, DashFallTheme.TextMuted, FontStyle.Bold);
+            _viewBadge = MakeOverlayLabel("TOP-DOWN  ·  SKATER", DashFallTheme.TextMuted);
             _viewBadge.style.left = 10;
             _viewBadge.style.top = 7;
             Add(_viewBadge);
 
-            _limitBadge = MakeOverlayLabel("WITHIN NHL LIMIT", 10f, DashFallTheme.Accent, FontStyle.Bold);
+            _limitBadge = MakeOverlayLabel("WITHIN NHL LIMIT", DashFallTheme.Accent);
             _limitBadge.style.right = 10;
             _limitBadge.style.top = 7;
             Add(_limitBadge);
 
-            _forehandLabel = MakeOverlayLabel("FOREHAND", 9f, DashFallTheme.TextDim, FontStyle.Bold);
+            _forehandLabel = MakeOverlayLabel("FOREHAND", DashFallTheme.TextMuted);
             _forehandLabel.style.left = 10;
-            _forehandLabel.style.top = 24;
+            _forehandLabel.style.top = 26;
             Add(_forehandLabel);
 
-            _backhandLabel = MakeOverlayLabel("BACKHAND", 9f, DashFallTheme.TextDim, FontStyle.Bold);
+            _backhandLabel = MakeOverlayLabel("BACKHAND", DashFallTheme.TextMuted);
             _backhandLabel.style.left = 10;
-            _backhandLabel.style.bottom = 24;
+            _backhandLabel.style.bottom = 26;
             Add(_backhandLabel);
 
-            _lengthBadge = MakeOverlayLabel("BLADE LENGTH +0%", 10f, DashFallTheme.TextMuted, FontStyle.Bold);
+            _lengthBadge = MakeOverlayLabel("BLADE LENGTH +0%", DashFallTheme.TextMuted);
             _lengthBadge.style.left = 10;
             _lengthBadge.style.bottom = 7;
             Add(_lengthBadge);
 
-            _loftLabel = MakeOverlayLabel("LOFT 0°", 9f, DashFallTheme.TextMuted, FontStyle.Bold);
+            _loftLabel = MakeOverlayLabel("LOFT 0°", DashFallTheme.TextMuted);
             _loftLabel.style.right = 10;
             _loftLabel.style.bottom = 7;
             Add(_loftLabel);
 
             for (int i = 0; i < _jointLabelElements.Length; i++)
             {
-                var lbl = MakeOverlayLabel(JOINT_LABELS[i], 9f, DashFallTheme.TextPrimary, FontStyle.Bold);
+                var lbl = MakeOverlayLabel(JOINT_LABELS[i], DashFallTheme.TextPrimary);
                 lbl.style.unityTextAlign = new UITK.StyleEnum<TextAnchor>(TextAnchor.MiddleCenter);
                 lbl.style.width = 36;
                 _jointLabelElements[i] = lbl;
@@ -114,17 +112,15 @@ namespace DashFallMod.Client
             generateVisualContent += OnGenerateVisualContent;
         }
 
-        private static UITK.Label MakeOverlayLabel(string text, float fontSize, Color color, FontStyle fontStyle)
+        /// <summary>A word on a drawing. FlexSchematicElement's are made here too.</summary>
+        internal static UITK.Label MakeOverlayLabel(string text, Color color)
         {
-            var lbl = DashFallTheme.MakeLabel(text, fontSize, color);
-            lbl.pickingMode = UITK.PickingMode.Ignore;
+            var lbl = DashFallTheme.MakeLabel(text, DashFallTheme.TEXT_TINY, color);
             lbl.style.position = UITK.Position.Absolute;
-            lbl.style.unityFontStyleAndWeight = fontStyle;
-            lbl.style.letterSpacing = 1;
             return lbl;
         }
 
-        private static Color WithAlpha(Color c, float a) => new Color(c.r, c.g, c.b, a);
+        internal static Color WithAlpha(Color c, float a) => new Color(c.r, c.g, c.b, a);
 
         internal void UpdateCurve(
             float[] legalCurves,
@@ -253,7 +249,7 @@ namespace DashFallMod.Client
                 var lbl = _jointLabelElements[i];
                 lbl.style.display = UITK.DisplayStyle.Flex;
                 lbl.style.left = pt.x - 18f;
-                lbl.style.top = pt.y + ((pt.y > rect.height - 46f) ? -22f : 12f);
+                lbl.style.top = pt.y + ((pt.y > rect.height - 46f) ? -24f : 10f);
             }
 
             // 5. NHL heel-to-toe chord & max perpendicular depth gauge
@@ -419,9 +415,9 @@ namespace DashFallMod.Client
 
             Color primaryTone = _limitExceeded ? DashFallTheme.Danger : DashFallTheme.Accent;
             Color gridCol = WithAlpha(DashFallTheme.TextPrimary, 0.045f);
-            Color ghostCol = WithAlpha(DashFallTheme.TextMuted, 0.25f);
+            Color ghostCol = WithAlpha(DashFallTheme.TextPrimary, 0.15f);
             Color spineCol = WithAlpha(DashFallTheme.TextPrimary, 0.40f);
-            Color chordCol = WithAlpha(DashFallTheme.TextMuted, 0.55f);
+            Color chordCol = WithAlpha(DashFallTheme.TextPrimary, 0.30f);
 
             var p = mgc.painter2D;
             p.lineJoin = UITK.LineJoin.Round;
@@ -525,9 +521,7 @@ namespace DashFallMod.Client
             float x0 = rect.width - boxW - 10f;
             float y0 = rect.height - boxH - 26f;
 
-            p.fillColor = DashFallTheme.SectionBg;
-            p.strokeColor = DashFallTheme.SectionBorder;
-            p.lineWidth = 1f;
+            p.fillColor = DashFallTheme.Film;
             p.BeginPath();
             p.MoveTo(new Vector2(x0, y0));
             p.LineTo(new Vector2(x0 + boxW, y0));
@@ -535,7 +529,6 @@ namespace DashFallMod.Client
             p.LineTo(new Vector2(x0, y0 + boxH));
             p.ClosePath();
             p.Fill();
-            p.Stroke();
 
             Vector2 pivot = new Vector2(x0 + boxW * 0.5f, y0 + boxH - 12f);
             p.strokeColor = ghostCol;
