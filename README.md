@@ -179,7 +179,8 @@ src/                            all source
   PracticeSheets.cs             floor of the MaxPractice practice sheet under a point, by reflection
   ModMenuHub.cs                 shared Ponce mod-menu hub, no longer used by this mod (see below)
   ServerConfig.cs               nested JSON config (Dashfall / CompAdjust / CompTweaks / CompetitiveSkating)
-  DashFall.Theme.cs             shared design system: palette, geometry, widget factories
+  DashFall.Theme.cs             the look of the client UI: colours, sizes, widget factories
+  DashFall.Glass.cs             the game's glass, window fade and darkened rink, for the client UI
   DashFall.{Config,UI,HUD,Input,ClientRunner,RoleSuppression,ServerBridge,Parsing}.cs   DashFall-side runtime
   Companion.PluginCore.cs       companion (client-only) plugin
   Tweaks.PluginCore.cs          comp-tweaks plugin core

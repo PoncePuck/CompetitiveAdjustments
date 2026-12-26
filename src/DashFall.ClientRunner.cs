@@ -4,6 +4,7 @@ using System;
 using System.Collections;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using UnityEngine;
 using UITK = UnityEngine.UIElements;
 
@@ -21,6 +22,20 @@ namespace DashFallMod.Client
         /// </summary>
         public static bool IsPanelOpenStatic =>
             _instance != null && _instance.IsDashFallPanelOpen;
+
+        /// <summary>
+        /// True while one of this mod's windows is up, the panel or the version popup, which is
+        /// when the rink behind it is darkened (WindowDimView).
+        /// </summary>
+        internal static bool IsWindowUpStatic =>
+            _instance != null && (_instance._panelVisible || _instance._versionBackdrop != null);
+
+        /// <summary>
+        /// True once the game does that darkening for us. Until then a window's own backdrop does.
+        /// Kept here and not on WindowDimView, so that asking is safe even when an update has
+        /// broken that class.
+        /// </summary>
+        internal static bool GameDimsRink;
 
         // UI elements. There are no on-screen entry points any more: the panel is opened
         // and closed with F4 only (see TickPanelHotkeys), so nothing here has to survive
@@ -98,7 +113,13 @@ namespace DashFallMod.Client
             // one-shot null-gated subscribe here would silently skip disconnect cleanup.
             DashFallMod.GoalNetTweaks.OnTweaksSynced += OnTweaksSynced;
 
+            try { AddDimView(); }
+            catch (Exception e) { ConfigManager.Dbg("The game does not darken the rink for this mod: " + e.Message); }
         }
+
+        // In a method of its own, so that a class the game no longer supports fails in the try above.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private void AddDimView() => gameObject.AddComponent<WindowDimView>();
 
         private void OnServerFeaturesReceived()
         {
@@ -110,11 +131,9 @@ namespace DashFallMod.Client
                 Stances.Enabled = features.GoalieStancesEnabled;
             }
             
-            // Refresh the UI to show enabled/disabled states. Gated on the logical open flag rather
-            // than the panel's display, which disagree while a rebind overlay has the panel hidden.
-            // The extra _isCapturing check is not redundant with it: rebuilding the rows mid-capture
-            // would detach the very BIND button _captureButton still points at, so the refresh is
-            // deferred to the end of the capture instead.
+            // Refresh the UI to show enabled/disabled states. The _isCapturing check is not
+            // redundant with the open one: rebuilding the rows mid-capture would detach the very
+            // BIND button _captureButton still points at.
             if (IsDashFallPanelOpen && !_isCapturing)
             {
                 RefreshActionsUI();
@@ -445,6 +464,7 @@ namespace DashFallMod.Client
                 _captureOverlay?.RemoveFromHierarchy();
 
                 _dfPanel = null;
+                _dfFade = null;
                 _dfBackdrop = null;
                 _captureOverlay = null;
             }
@@ -599,9 +619,8 @@ namespace DashFallMod.Client
             // other key, and the capture routine handles its own ESC-to-cancel.
             if (_isCapturing) return;
 
-            // Ask the panel whether it is open instead of reading its display. The two disagree
-            // in both directions: a rebind overlay hides the panel while it is still logically
-            // open, and a UIDocument root swap nulls the element out from under us.
+            // Ask the panel whether it is open instead of reading its display, which stays on
+            // while a closed panel fades out.
             bool panelOpen = IsDashFallPanelOpen;
 
             // Only act on our own key, and only when the game is not eating keystrokes. Chat
@@ -802,6 +821,7 @@ namespace DashFallMod.Client
                     _hudRoot?.RemoveFromHierarchy();
                     _dfBackdrop = null;
                     _dfPanel = null;
+                    _dfFade = null;
                     _captureOverlay = null;
                     _hudRoot = null;
                     

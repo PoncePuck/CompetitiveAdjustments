@@ -78,7 +78,7 @@ namespace DashFallMod.Client
             {
                 _actionsSection.Add(DashFallTheme.MakeNote(
                     "The client config could not be loaded, so the stick flex cannot be changed here.",
-                    DashFallTheme.TextDim));
+                    DashFallTheme.TextMuted));
                 return;
             }
 
@@ -88,18 +88,11 @@ namespace DashFallMod.Client
                 _flexEditInitialized = true;
             }
 
-            // Top action bar, as on the CURVE tab.
-            var actionRow = new UITK.VisualElement();
-            actionRow.style.flexDirection = UITK.FlexDirection.Row;
-            actionRow.style.marginBottom = 12;
-
-            actionRow.Add(MakeServerEditorButton("Save & apply", OnFlexSaveApply, DashFallTheme.ButtonVariant.Primary));
-
-            // One click: it only moves the slider back, and nothing is applied until SAVE & APPLY.
-            var resetBtn = MakeServerEditorButton("Reset flex", OnFlexReset, DashFallTheme.ButtonVariant.Secondary);
-            resetBtn.style.marginRight = 0;
-            actionRow.Add(resetBtn);
-            _actionsSection.Add(actionRow);
+            // RESET FLEX takes one click: it only moves the slider back, and nothing is applied
+            // until SAVE & APPLY.
+            _actionsSection.Add(MakeTabButtonRow(
+                MakeButton("Save & apply", OnFlexSaveApply, DashFallTheme.ButtonVariant.Primary),
+                MakeButton("Reset flex", OnFlexReset)));
 
             // Not a cfg-section, so SEARCH leaves the schematic in view, as on the CURVE tab.
             var schematicCard = DashFallTheme.AddSection(_actionsSection, "Shaft schematic",
@@ -110,8 +103,7 @@ namespace DashFallMod.Client
             schematicCard.Add(_flexSchematic);
 
             // Two lines of room, always, so the rows below do not jump while the slider is dragged.
-            _flexStatusLabel = DashFallTheme.MakeNote("", DashFallTheme.TextMuted);
-            _flexStatusLabel.style.minHeight = 32;
+            _flexStatusLabel = MakeStatusLines();
             schematicCard.Add(_flexStatusLabel);
 
             var flexSec = AddCfgSection(_actionsSection, "Stick flex",
@@ -120,8 +112,7 @@ namespace DashFallMod.Client
                 "Softer loads sooner and tops out lower. Stiffer needs more swing, slam or press and gives more"));
 
             var serverSec = DashFallTheme.AddSection(_actionsSection, "On this server");
-            _flexServerLabel = DashFallTheme.MakeNote("", DashFallTheme.TextMuted);
-            _flexServerLabel.style.minHeight = 32;
+            _flexServerLabel = MakeStatusLines();
             serverSec.Add(_flexServerLabel);
 
             RefreshFlexSchematicAndStatus();
@@ -129,37 +120,22 @@ namespace DashFallMod.Client
 
         private UITK.VisualElement MakeFlexSliderRow(string title, string description)
         {
-            var row = DashFallTheme.MakeRow(true);
+            var row = DashFallTheme.MakeRow();
             MarkSearchable(row, title);
             row.Add(DashFallTheme.MakeRowText(title, description));
-
-            var controls = new UITK.VisualElement();
-            controls.style.flexDirection = UITK.FlexDirection.Row;
-            controls.style.alignItems = UITK.Align.Center;
-            controls.style.flexShrink = 0;
-            controls.style.width = 330;
 
             const int min = StickFlexOwn.MinFlex, max = StickFlexOwn.MaxFlex;
             int initial = Mathf.Clamp(_flexEdit, min, max);
 
             var slider = new UITK.Slider(min, max) { value = initial };
-            slider.style.flexGrow = 1;
-            slider.style.flexBasis = 0;
             DashFallTheme.StyleSlider(slider);
+            DashFallTheme.TakeShare(slider, 1f);
 
             var field = new UITK.TextField { value = initial.ToString() };
             DashFallTheme.StyleValueField(field, 62f, true);
 
             // Says RESET, not "85", for the reason the CURVE tab's says RESET and not "0".
-            var resetBtn = new UITK.Button { text = "RESET" };
-            DashFallTheme.StyleStepButton(resetBtn);
-            resetBtn.style.width = 56;
-            resetBtn.style.height = 28;
-            resetBtn.style.fontSize = 10;
-            resetBtn.style.letterSpacing = 1;
-            resetBtn.style.marginLeft = 2;
-            resetBtn.style.marginRight = 0;
-            DashFallTheme.AddButtonFlash(resetBtn);
+            var resetBtn = MakeRowButton("Reset", null, 64f);
 
             bool syncing = false;
 
@@ -199,6 +175,7 @@ namespace DashFallMod.Client
 
             resetBtn.clicked += () => Commit(StickFlexOwn.StandardFlex, writeSlider: true, writeField: true);
 
+            var controls = MakeSliderControls();
             controls.Add(slider);
             controls.Add(field);
             controls.Add(resetBtn);

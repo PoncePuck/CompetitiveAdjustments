@@ -115,7 +115,7 @@ namespace DashFallMod.Client
             {
                 _actionsSection.Add(DashFallTheme.MakeNote(
                     "Curved Stick mod is not installed or enabled. Enable Curved Stick to adjust blade curves here.",
-                    DashFallTheme.TextDim));
+                    DashFallTheme.TextMuted));
                 return;
             }
 
@@ -143,56 +143,48 @@ namespace DashFallMod.Client
             if (!bladeLengthAllowed)
                 _curveEdit.BladeLength = CurvedStickBridge.ReadCurrent().BladeLength;
 
-            // Top action bar (matches the SERVER tab's SAVE & APPLY / two-click RESET layout).
-            var actionRow = new UITK.VisualElement();
-            actionRow.style.flexDirection = UITK.FlexDirection.Row;
-            actionRow.style.marginBottom = 12;
-
-            var applyBtn = MakeServerEditorButton("Save & apply", OnCurveSaveApply, DashFallTheme.ButtonVariant.Primary);
-            actionRow.Add(applyBtn);
-
             // Not "Reset to defaults": the footer under this tab has a button with exactly that
             // label, and that one wipes every keybind.
-            var resetBtn = MakeServerEditorButton(
-                _curveResetArmed ? "Confirm reset" : "Reset curve",
-                OnCurveResetDefaults,
-                DashFallTheme.ButtonVariant.Secondary,
-                addFlash: false);
-            resetBtn.style.marginRight = 0;
+            var resetBtn = MakeButton(_curveResetArmed ? "Confirm reset" : "Reset curve", OnCurveResetDefaults);
             DashFallTheme.SetArmedLook(resetBtn, _curveResetArmed);
-            actionRow.Add(resetBtn);
-            _actionsSection.Add(actionRow);
+            _actionsSection.Add(MakeTabButtonRow(
+                MakeButton("Save & apply", OnCurveSaveApply, DashFallTheme.ButtonVariant.Primary),
+                resetBtn));
 
-            // Live schematic card (not filtered out by SEARCH so the player sees the blade while searching a slider).
+            // Live schematic (not filtered out by SEARCH so the player sees the blade while searching a slider).
             var schematicCard = DashFallTheme.AddSection(_actionsSection, "Blade schematic",
                 "Live top-down preview and face loft. Drag the sliders below, then press SAVE & APPLY. "
                 + "Typing /curveui in chat opens this tab.");
 
-            // Role & handedness switcher strip inside the schematic card.
+            // Role & handedness switcher strip above the drawing.
             var modeRow = new UITK.VisualElement();
             modeRow.style.flexDirection = UITK.FlexDirection.Row;
-            modeRow.style.alignItems = UITK.Align.Center;
-            modeRow.style.marginBottom = 10;
+            modeRow.style.marginBottom = DashFallTheme.GAP;
 
-            modeRow.Add(MakeCurveModeButton("Skater", !_curveEditingGoalie, () =>
+            var skaterBtn = MakeButton("Skater", () =>
             {
                 if (!_curveEditingGoalie) return;
                 _curveEditingGoalie = false;
                 _curveResetArmed = false;
                 RefreshActionsUI();
-            }));
+            });
+            skaterBtn.style.marginLeft = 0;
+            DashFallTheme.SetChosen(skaterBtn, !_curveEditingGoalie);
+            modeRow.Add(skaterBtn);
 
-            modeRow.Add(MakeCurveModeButton("Goalie", _curveEditingGoalie, () =>
+            var goalieBtn = MakeButton("Goalie", () =>
             {
                 if (_curveEditingGoalie) return;
                 _curveEditingGoalie = true;
                 _curveResetArmed = false;
                 RefreshActionsUI();
-            }));
+            });
+            DashFallTheme.SetChosen(goalieBtn, _curveEditingGoalie);
+            modeRow.Add(goalieBtn);
 
             modeRow.Add(DashFallTheme.MakeSpacer());
 
-            var handBtn = MakeCompactButton(_curvePreviewRightHanded ? "View: Right" : "View: Left", () =>
+            var handBtn = MakeButton(_curvePreviewRightHanded ? "View: Right" : "View: Left", () =>
             {
                 _curveHandednessOverridden = true;
                 _curvePreviewRightHanded = !_curvePreviewRightHanded;
@@ -208,8 +200,7 @@ namespace DashFallMod.Client
             // normal one and wraps at the panel's narrow end, and it appears while a slider is
             // being dragged: without the reserve every row below, the one under the cursor
             // included, dropped a line the moment the curve crossed the limit.
-            _curveStatusLabel = DashFallTheme.MakeNote("", DashFallTheme.TextMuted);
-            _curveStatusLabel.style.minHeight = 32;
+            _curveStatusLabel = MakeStatusLines();
             schematicCard.Add(_curveStatusLabel);
 
             // Slider sections
@@ -235,7 +226,7 @@ namespace DashFallMod.Client
                     () => _curveEdit.TipCurve, v => _curveEdit.TipCurve = v));
 
                 // Off unless the server says otherwise (CompAdjust.CurvedStickBladeLengthEnabled).
-                // The whole card is greyed, header included, so it reads as a section that is
+                // The whole section is greyed, header included, so it reads as one that is
                 // switched off rather than as one broken row. The reason names the server only
                 // when there is one to name.
                 var lengthSec = AddCfgSection(_actionsSection, "Blade dimensions");
@@ -252,7 +243,7 @@ namespace DashFallMod.Client
                     bool onModdedServer = (nm != null && nm.IsServer) || PoncePuck.Keybinds.ServerBridge.HasReceivedFeatures;
                     lengthOffReason = onModdedServer ? "DISABLED BY SERVER" : "ONLY ON A SERVER THAT ALLOWS IT";
                 }
-                if (lengthOffReason != null && lengthSec.childCount > 0) lengthSec[0].style.opacity = 0.7f;
+                if (lengthOffReason != null) lengthSec[0].style.opacity = DashFallTheme.OFF_OPACITY;
                 lengthSec.Add(MakeCurveSliderRow("BLADE LENGTH (%)", "Stretches the skater blade along its length without changing thickness",
                     limits.BladeLengthMin, limits.BladeLengthMax,
                     () => _curveEdit.BladeLength, v => _curveEdit.BladeLength = v,
@@ -268,7 +259,7 @@ namespace DashFallMod.Client
                 // none of these three values: the sliders moved, SAVE & APPLY sent nothing for
                 // them, and they sprang back to 0.
                 string goalieOffReason = CurvedStickBridge.SupportsGoalieCurve ? null : CURVE_NEEDS_NEWER_MOD;
-                if (goalieOffReason != null && goalieSec.childCount > 0) goalieSec[0].style.opacity = 0.7f;
+                if (goalieOffReason != null) goalieSec[0].style.opacity = DashFallTheme.OFF_OPACITY;
 
                 goalieSec.Add(MakeCurveSliderRow("GOALIE HEEL CURVE", "Goalie blade curve near the heel",
                     limits.HeelMin, limits.HeelMax,
@@ -289,18 +280,14 @@ namespace DashFallMod.Client
             RefreshCurveSchematicAndStatus();
         }
 
-        // Pill toggle styled with AccentDim/Accent when active, neutral when inactive (no flash so
-        // hover never fights the active state, matching DashFallTheme.StylePillButton's rule).
-        private UITK.Button MakeCurveModeButton(string label, bool active, Action onClick)
+        // What a drawing shows, or what the server says about it, in words. It has room for two
+        // lines whether it needs them or not.
+        private static UITK.Label MakeStatusLines()
         {
-            var b = new UITK.Button(onClick) { text = label };
-            DashFallTheme.StyleCompactButton(b);
-            b.style.marginLeft = 0;
-            b.style.marginRight = DashFallTheme.GAP;
-            b.style.backgroundColor = active ? DashFallTheme.AccentDim : DashFallTheme.ButtonBg;
-            b.style.color = active ? DashFallTheme.TextPrimary : DashFallTheme.TextMuted;
-            DashFallTheme.SetBorderColor(b, active ? DashFallTheme.Accent : DashFallTheme.PanelBorder);
-            return b;
+            var lines = DashFallTheme.MakeText("", DashFallTheme.TextMuted);
+            lines.style.minHeight = 44;
+            lines.style.marginBottom = DashFallTheme.GAP;
+            return lines;
         }
 
         private UITK.VisualElement MakeCurveSliderRow(
@@ -313,53 +300,25 @@ namespace DashFallMod.Client
             string suffix = "",
             string disabledReason = null)
         {
-            // Same treatment as a bind the server has switched off: no hover, the sunk fill, and
-            // the reason where the description would be.
+            // Same treatment as a bind the server has switched off: the sunk row, and the reason
+            // where the description would be.
             bool enabled = string.IsNullOrEmpty(disabledReason);
             var row = DashFallTheme.MakeRow(enabled);
             MarkSearchable(row, title);
-            DashFallTheme.SetRowEnabledLook(row, enabled);
-
-            var text = DashFallTheme.MakeRowText(title, enabled ? description : null);
-            if (!enabled)
-            {
-                var why = DashFallTheme.MakeRowDescription(disabledReason);
-                why.style.color = DashFallTheme.DangerFaded;
-                why.style.unityFontStyleAndWeight = FontStyle.Bold;
-                text.Add(why);
-            }
-            row.Add(text);
-
-            var controls = new UITK.VisualElement();
-            controls.style.flexDirection = UITK.FlexDirection.Row;
-            controls.style.alignItems = UITK.Align.Center;
-            controls.style.flexShrink = 0;
-            controls.style.width = 330;
+            row.Add(DashFallTheme.MakeRowText(title, enabled ? description : disabledReason, enabled));
 
             int initial = Mathf.Clamp(getter(), min, max);
 
             var slider = new UITK.Slider(min, max) { value = initial };
-            slider.style.flexGrow = 1;
-            slider.style.flexBasis = 0;
             DashFallTheme.StyleSlider(slider);
-            DashFallTheme.SetSliderEnabledLook(slider, enabled);
+            DashFallTheme.TakeShare(slider, 1f);
 
             var field = new UITK.TextField { value = initial + suffix };
             DashFallTheme.StyleValueField(field, 62f, enabled);
 
             // Says RESET, not "0". A bare "0" in a box directly beside a value field that also
-            // reads "0" looked like a second value rather than a button. Field height, so the
-            // two sit on one line.
-            var zeroBtn = new UITK.Button { text = "RESET" };
-            DashFallTheme.StyleStepButton(zeroBtn);
-            zeroBtn.style.width = 56;
-            zeroBtn.style.height = 28;
-            zeroBtn.style.fontSize = 10;
-            zeroBtn.style.letterSpacing = 1;
-            zeroBtn.style.marginLeft = 2;
-            zeroBtn.style.marginRight = 0;
-            if (enabled) DashFallTheme.AddButtonFlash(zeroBtn);
-            else zeroBtn.style.color = DashFallTheme.TextDim;
+            // reads "0" looked like a second value rather than a button.
+            var zeroBtn = MakeRowButton("Reset", null, 64f);
 
             bool syncing = false;
 
@@ -401,11 +360,11 @@ namespace DashFallMod.Client
 
             zeroBtn.clicked += () => Commit(0, writeSlider: true, writeField: true);
 
+            var controls = MakeSliderControls();
             controls.Add(slider);
             controls.Add(field);
             controls.Add(zeroBtn);
-            // Takes the slider, the field and the button out of picking and focus in one go.
-            controls.SetEnabled(enabled);
+            DashFallTheme.SetOn(controls, enabled);
             row.Add(controls);
 
             return row;
