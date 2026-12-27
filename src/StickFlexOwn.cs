@@ -196,8 +196,35 @@ namespace CompetitivePuckTweaks.src
         private static int _tries;
         private static float _nextTry;
         private static bool _hostWarned;
+        private static bool _askAgain;
+        private static bool _serverSaid;
+        private static bool _serverUses;
 
         public static ServerAnswer Answered => _answer;
+
+        /// <summary>
+        /// Whether the server this client is on has said that players' own flex is in use
+        /// there (EnableStickFlex and StickFlexPersonal). Unlike <see cref="Answered"/>
+        /// this is not emptied while a new rating is on its way, only on leaving the
+        /// server, so the FLEX tab can be shown by it without blinking. False until the
+        /// server has said so, and so on a server without this mod.
+        /// </summary>
+        public static bool ServerUsesOwnFlex => _serverSaid && _serverUses;
+
+        /// <summary>True once the server has said either way.</summary>
+        public static bool ServerSaid => _serverSaid;
+
+        /// <summary>
+        /// Asks a server that has answered before once more, keeping what it said until
+        /// the new answer is in: its settings can be changed while a player is on it.
+        /// </summary>
+        public static void ClientAskAgain()
+        {
+            if (!_answer.Known) return;
+            _askAgain = true;
+            _tries = 0;
+            _nextTry = 0f;
+        }
 
         /// <summary>True once the server has been asked as often as it will be without answering.</summary>
         public static bool ServerSilent => !_answer.Known && _tries >= MAX_TRIES;
@@ -233,6 +260,8 @@ namespace CompetitivePuckTweaks.src
                     Range = SanitizeRange(range),
                     Flex = ClampFlex(flex),
                 };
+                _serverSaid = true;
+                _serverUses = _answer.InUse;
             }
             catch { }
         }
@@ -259,6 +288,9 @@ namespace CompetitivePuckTweaks.src
                 {
                     _wasConnected = false;
                     _answer = default;
+                    _serverSaid = false;
+                    _serverUses = false;
+                    _askAgain = false;
                     ClientResend();
                 }
                 return;
@@ -287,6 +319,8 @@ namespace CompetitivePuckTweaks.src
                         Range = cfg != null ? SanitizeRange(cfg.StickFlexPersonalRange) : 0f,
                         Flex = flex,
                     };
+                    _serverSaid = true;
+                    _serverUses = _answer.InUse;
                 }
                 catch (Exception e)
                 {
@@ -298,7 +332,7 @@ namespace CompetitivePuckTweaks.src
             }
 
             bool answeredThis = _answer.Known && _sentFlex == flex && _answer.Flex == flex;
-            if (answeredThis) return;
+            if (answeredThis && !_askAgain) return;
             if (_sentFlex != flex) { _tries = 0; _nextTry = 0f; }
             if (_tries >= MAX_TRIES || Time.unscaledTime < _nextTry) return;
 
@@ -315,6 +349,7 @@ namespace CompetitivePuckTweaks.src
                 }
                 if (_sentFlex != flex) _answer = default;
                 _sentFlex = flex;
+                _askAgain = false;
             }
             catch (Exception) { }
 

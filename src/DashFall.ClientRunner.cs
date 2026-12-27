@@ -556,6 +556,10 @@ namespace DashFallMod.Client
                 // and the FLEX tab's status line follows the server's answer.
                 TickFlexTab();
 
+                // CURVE only with the Curved Stick mod loaded, FLEX only where the server
+                // uses players' own flex. After the two above, which can open either.
+                TickTabVisibility();
+
                 // Probe UI periodically
                 if (Time.unscaledTime >= _nextUIProbeAt)
                 {
