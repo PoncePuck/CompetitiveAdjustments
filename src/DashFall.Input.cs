@@ -308,7 +308,7 @@ namespace DashFallMod.Client
                 var inst = _instance;
                 if (inst != null)
                 {
-                    if (inst._dfPanel != null && inst._dfPanel.style.display == UnityEngine.UIElements.DisplayStyle.Flex)
+                    if (inst.IsDashFallPanelOpen)
                         return true;
                     if (inst._isCapturing)
                         return true;

@@ -462,14 +462,11 @@ namespace DashFallMod.Client
         {
             if (root == null) return;
 
-            // Modal backdrop: dim the screen and swallow clicks so the game behind is inert.
-            // ModalBackdrop rather than the config panel's lighter Backdrop, because both can be
-            // on screen at once and this one has to out-dim the panel or it stops reading as a
-            // stop sign.
-            _versionBackdrop = DashFallTheme.MakeBackdrop("COMPADJUST_VersionBackdrop");
-            _versionBackdrop.style.backgroundColor = DashFallTheme.ModalBackdrop;
-            _versionBackdrop.style.alignItems = UITK.Align.Center;
-            _versionBackdrop.style.justifyContent = UITK.Justify.Center;
+            // It covers the screen and takes every click, so the game behind is inert. Over the
+            // rink the game does the darkening, as it does behind its own windows. Over the config
+            // panel the overlay does it, or the two windows could not be told apart.
+            _versionBackdrop = DashFallTheme.MakeOverlay("COMPADJUST_VersionBackdrop");
+            if (GameDimsRink && !IsDashFallPanelOpen) _versionBackdrop.style.backgroundColor = Color.clear;
 
             // This popup owns the cursor while it is up. Its main trigger is OnJoinedModdedServer,
             // which fires with the player on the ice where the game keeps the cursor locked and
@@ -479,33 +476,12 @@ namespace DashFallMod.Client
             SuppressPlayerInput();
             UnityEngine.Cursor.lockState = CursorLockMode.None;
             UnityEngine.Cursor.visible = true;
-            // The shared backdrop starts hidden because the panel's copy is built long before it
-            // is shown. This one is built at the moment it is wanted, so it shows immediately.
+            // Overlays start hidden because the key capture's is built long before it is shown.
+            // This one is built at the moment it is wanted, so it shows immediately.
             _versionBackdrop.style.display = UITK.DisplayStyle.Flex;
-            _versionBackdrop.RegisterCallback<UITK.PointerUpEvent>(e => e.StopPropagation());
 
-            // The card is ordinary panel chrome with one deliberate exception: the 3px top edge is
-            // Danger rather than the accent.
-            //
-            // That band, plus the red headline and the red rule under it, is the whole answer to a
-            // problem the retheme created. This popup used to carry its urgency in a warm colour,
-            // which worked only while nothing else in the mod was warm. Orange is now the ambient
-            // accent on every surface, so warmth no longer means "pay attention" and red has to.
-            // Red is spent on exactly those three things; the section bar and both buttons stay on
-            // the ordinary orange, so the card still reads as this mod's rather than as a system
-            // error dialog.
-            var panel = new UITK.VisualElement { name = "COMPADJUST_VersionCard" };
-            panel.style.width = 560;
-            panel.style.maxWidth = new UITK.Length(92, UITK.LengthUnit.Percent);
-            panel.style.backgroundColor = DashFallTheme.PanelBg;
-            panel.style.flexDirection = UITK.FlexDirection.Column;
-            panel.style.paddingLeft = 28; panel.style.paddingRight = 28;
-            panel.style.paddingTop = 24; panel.style.paddingBottom = 22;
-            DashFallTheme.SetUniformRadius(panel, DashFallTheme.PANEL_RADIUS);
-            DashFallTheme.SetUniformBorder(panel, 1f, DashFallTheme.PanelBorder);
-            panel.style.borderTopWidth = 3;
-            panel.style.borderTopColor = DashFallTheme.Danger;
-            DashFallTheme.ForceUIFont(panel);
+            var window = DashFallTheme.MakeWindow();
+            window.name = "COMPADJUST_VersionCard";
 
             // The two cases need different instructions. "Close the game so Steam can finish
             // updating" is actively wrong once the files are ALREADY updated, which is the
@@ -515,36 +491,14 @@ namespace DashFallMod.Client
             bool alreadyDownloaded = _staleReason == StaleReason.FilesReplaced;
             bool serverRejected = _staleReason == StaleReason.ServerRejected;
 
-            // Kicker, in the family's 11px letterSpacing 3 grammar. The titles below say what is
-            // wrong but never say who is saying it, and a red headline that appears unannounced
-            // mid-match is worth one line of attribution.
-            var kicker = new UITK.Label("COMPADJUST");
-            kicker.style.fontSize = 11;
-            kicker.style.color = DashFallTheme.TextDim;
-            kicker.style.unityFontStyleAndWeight = FontStyle.Bold;
-            kicker.style.letterSpacing = 3;
-            kicker.style.marginBottom = 6;
-            DashFallTheme.ForceUIFont(kicker);
-            panel.Add(kicker);
-
-            var title = new UITK.Label(
+            // Red where every other window of the mod has its title in orange: this one is a
+            // warning. The line under it says who is speaking, because it can come up in the
+            // middle of a match.
+            window.Add(DashFallTheme.MakeHeader(
                 serverRejected ? "THIS SERVER NEEDS A NEWER BUILD"
                 : alreadyDownloaded ? "RESTART TO FINISH UPDATING"
-                : "MOD OUT OF DATE");
-            title.style.fontSize = 32;
-            title.style.unityFontStyleAndWeight = FontStyle.Bold;
-            title.style.color = DashFallTheme.Danger;
-            title.style.marginBottom = 12;
-            title.style.whiteSpace = UITK.WhiteSpace.Normal;
-            DashFallTheme.ForceUIFont(title);
-            panel.Add(title);
-
-            // The header rule, which is AccentDim everywhere else in the mod. Painted Danger it
-            // becomes a full-width severity band for no extra layout, and the swap is legible
-            // precisely because the same 2px rule sits under the config panel's title in orange.
-            var rule = DashFallTheme.MakeSeparator();
-            rule.style.backgroundColor = DashFallTheme.Danger;
-            panel.Add(rule);
+                : "MOD OUT OF DATE",
+                "COMPADJUST  ·  Esc to dismiss", ink: DashFallTheme.Danger));
 
             // Careful with the middle paragraph. This variant only ever reaches a client that
             // ANSWERED the server's version handshake, which is the same thing as saying it
@@ -552,7 +506,7 @@ namespace DashFallMod.Client
             // you" line the chat notice uses is not true here and would read as alarmism to
             // somebody whose rink looks fine. What is true is narrower: the server is running
             // settings this build has no field for, and those are the ones silently missing.
-            var body = new UITK.Label(serverRejected
+            var body = DashFallTheme.MakeText(serverRejected
                 ? "The server you are on requires a newer COMPADJUST build than this one "
                   + $"(yours is {_serverRejectedOurBuild}, it needs {_serverRejectedMinimum} or newer).\n\n"
                   + "Anything it is running that your build does not know about is being ignored "
@@ -569,34 +523,13 @@ namespace DashFallMod.Client
                 : "A newer version of COMPADJUST is available on the Steam Workshop.\n\n"
                   + "Fully close the game so Steam can finish updating the mod, then relaunch. "
                   + "Playing on the old build while the Workshop files have already changed can "
-                  + "cause bugs (physics glitches, desync, crashes).");
-            body.style.whiteSpace = UITK.WhiteSpace.Normal;
-            body.style.fontSize = 14;
-            // TextPrimary, not muted. This paragraph is the actual instruction and it is the one
-            // thing on the card that has to be read rather than glanced at.
-            body.style.color = DashFallTheme.TextPrimary;
-            // The section card's own bottom padding is 4, on the assumption that whatever sits in
-            // it carries 8 below itself, so this is what makes the gap read as 12.
-            body.style.marginBottom = 8;
-            DashFallTheme.ForceUIFont(body);
+                  + "cause bugs (physics glitches, desync, crashes).",
+                // White, not muted: this is the instruction, and it has to be read.
+                DashFallTheme.TextPrimary);
+            body.style.marginLeft = body.style.marginRight = body.style.marginTop = DashFallTheme.PAD;
+            window.Add(body);
 
-            // The instructions live in an ordinary section card, so the part of this surface the
-            // player has to act on sits in the same container their settings do. Its bar is the
-            // ordinary orange: red is reserved for the band and the title above, and an accent bar
-            // here is what keeps the card in the family instead of turning it into an alarm.
-            var section = DashFallTheme.MakeSection("What to do");
-            section.Add(body);
-            panel.Add(section);
-
-            var buttonRow = DashFallTheme.MakeFooter();
-
-            // TextMuted rather than TextDim: at 13px the dim tone disappears, and this line is the
-            // only thing telling the player how to get rid of the popup.
-            var hint = DashFallTheme.MakeLabel("Press ESC to dismiss", 13, DashFallTheme.TextMuted);
-            hint.style.flexShrink = 1;
-            buttonRow.Add(hint);
-            // Pushes the two buttons to the right edge, which is the family's footer shape.
-            buttonRow.Add(DashFallTheme.MakeSpacer());
+            var footer = DashFallTheme.MakeFooter();
 
             // Both variants open the Workshop item, and only the caption differs.
             //
@@ -609,9 +542,7 @@ namespace DashFallMod.Client
             // forward, which is where any of that gets done.
             //
             // An earlier comment here claimed there was nothing worth opening. There is.
-            var updateBtn = MakeVersionButton(alreadyDownloaded ? "Quit to Update" : "Open Workshop & Quit",
-                true);
-            updateBtn.clicked += () =>
+            var updateBtn = new UITK.Button(() =>
             {
                 try
                 {
@@ -626,44 +557,20 @@ namespace DashFallMod.Client
                     catch { }
                 }
                 Application.Quit();
-            };
+            }) { text = alreadyDownloaded ? "Quit to Update" : "Open Workshop & Quit" };
+            DashFallTheme.StyleFooterButton(updateBtn, DashFallTheme.ButtonVariant.Primary);
+            footer.Add(updateBtn);
 
-            var dismissBtn = MakeVersionButton("Dismiss", false);
-            dismissBtn.clicked += () => DismissVersionPopup();
+            // Plain, because it leads away from the fix and should not look like the thing to click.
+            var dismissBtn = new UITK.Button(DismissVersionPopup) { text = "Dismiss" };
+            DashFallTheme.StyleFooterButton(dismissBtn);
+            footer.Add(dismissBtn);
+            window.Add(footer);
 
-            buttonRow.Add(updateBtn);
-            buttonRow.Add(dismissBtn);
-            panel.Add(buttonRow);
-
-            _versionBackdrop.Add(panel);
+            _versionBackdrop.Add(window);
             root.Add(_versionBackdrop);
             _versionBackdrop.BringToFront();
             Debug.Log($"[COMPADJUST] Version popup shown (root children={root.childCount}).");
-        }
-
-        /// <summary>
-        /// One of the popup's two footer buttons.
-        ///
-        /// The primary gets the mod's ordinary accent pair, an AccentDim fill inside an Accent
-        /// border that hovers further toward Accent, which is the same treatment the config panel
-        /// gives its one affirmative action. The secondary stays neutral and is deliberately not
-        /// accent tinted, because Dismiss is the path away from the fix and should never look like
-        /// the thing to click. Neither is red: the alarm on this card belongs to the title and the
-        /// band, and a red button next to a red headline would put two reds on one surface and stop
-        /// either of them meaning anything.
-        /// </summary>
-        private static UITK.Button MakeVersionButton(string text, bool primary)
-        {
-            var b = new UITK.Button { text = text };
-            if (primary) DashFallTheme.StylePrimaryButton(b);
-            else DashFallTheme.StyleSecondaryButton(b);
-            // These captions are sentences rather than the one-word verbs a panel footer carries,
-            // so they get extra room and are pinned against both wrapping and being squeezed by
-            // the ESC hint sharing their row.
-            b.style.paddingLeft = 18; b.style.paddingRight = 18;
-            b.style.whiteSpace = UITK.WhiteSpace.NoWrap;
-            b.style.flexShrink = 0;
-            return b;
         }
     }
 }
