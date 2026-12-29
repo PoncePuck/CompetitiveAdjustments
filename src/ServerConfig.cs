@@ -517,8 +517,18 @@ namespace CompetitiveAdjustments {
         public bool EnableGoalieMicrodash = false;
         public float MicrodashStamCostFraction = 0.75f;
         public bool EnableSmallerModels = false;
+        // Body collider size, as a multiplier on the game's own radius (1 is vanilla).
+        // "Torso" is the main capsule of the body and "Head" the sphere on the body's
+        // root, not the torso and head meshes. These two are for SKATERS ONLY since
+        // ConfigVersion 69 (53 on the branch without flex); before that they resized the
+        // goalie's body as well.
         public float TorsoColliderRadiusFactor = 1f;
         public float HeadColliderRadiusFactor = 1f;
+        // The same two multipliers for GOALIES ONLY. 1 is vanilla. A file from before
+        // that version gets 1 here whatever the skater values were, so a goalie that
+        // was resized by them goes back to the vanilla size until these are set.
+        public float GoalieTorsoColliderRadiusFactor = 1f;
+        public float GoalieHeadColliderRadiusFactor = 1f;
         public float PlayerColliderBounciness = 0.2f;
         public float SlideDrag = 0.1f;
         public float CenterSpawnOffset = 0f;
@@ -967,7 +977,7 @@ namespace CompetitiveAdjustments {
         // Single source of truth for the config schema version.  Bump this
         // whenever fields are added or removed so existing files are migrated
         // (merged onto the current defaults) on the next load.
-        public const int CURRENT_VERSION = 68;
+        public const int CURRENT_VERSION = 69;
         public int ConfigVersion = CURRENT_VERSION;
         // Top-level section enables.  Each gates a whole feature category so
         // a user who only wants one category can disable the others without
@@ -1874,7 +1884,11 @@ namespace CompetitiveAdjustments {
                 || !clean.Contains("\"StickUnstuckNeedsContact\"")
                 || !clean.Contains("\"StickUnstuckContactTime\"")
                 || !clean.Contains("\"StickBladeUnstuck\"")
-                || !clean.Contains("\"StickBladeStuckDistance\"");
+                || !clean.Contains("\"StickBladeStuckDistance\"")
+                // v69 (v53 on the branch without flex): the body collider radius factors are
+                // skater only, goalies have their own.
+                || !clean.Contains("\"GoalieTorsoColliderRadiusFactor\"")
+                || !clean.Contains("\"GoalieHeadColliderRadiusFactor\"");
         }
 
         // Read the integer ConfigVersion, or -1 if absent/unparseable.  Parsing

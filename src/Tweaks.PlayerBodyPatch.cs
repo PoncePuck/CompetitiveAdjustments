@@ -95,10 +95,20 @@ namespace CompetitivePuckTweaks.src
             ___tackleForceMultiplier = PluginCore.config.TackleForceMultiplier;
             ___tackleForceThreshold = PluginCore.config.TackleForceThreshold;
             ___tackleSpeedThreshold = PluginCore.config.TackleSpeedThreshold;
-            __instance.GetComponent<CapsuleCollider>().radius *= PluginCore.config.TorsoColliderRadiusFactor;
-            __instance.GetComponent<SphereCollider>().radius *= PluginCore.config.HeadColliderRadiusFactor;
 
-            bool isGoalie = __instance.name.Contains("Goalie");
+            // The game spawns the goalie body prefab for a player whose role is goalie
+            // (Player.Server_SpawnPlayerBody), so the two tests agree. The role is asked as
+            // well so this does not rest on the prefab's name alone.
+            bool isGoalie = __instance.name.Contains("Goalie") || __instance.Player.Role == PlayerRole.Goalie;
+
+            // Skaters and goalies each have their own pair of radius factors, so a skater's
+            // body can be resized without touching the goalie's and the other way round.
+            __instance.GetComponent<CapsuleCollider>().radius *= isGoalie
+                ? PluginCore.config.GoalieTorsoColliderRadiusFactor
+                : PluginCore.config.TorsoColliderRadiusFactor;
+            __instance.GetComponent<SphereCollider>().radius *= isGoalie
+                ? PluginCore.config.GoalieHeadColliderRadiusFactor
+                : PluginCore.config.HeadColliderRadiusFactor;
 
             // The custom skater torso used to be swapped in here, mesh and collider both,
             // from the CompAssets bundle. That bundle is gone, so there is nothing to swap
