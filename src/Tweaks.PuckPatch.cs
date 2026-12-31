@@ -49,8 +49,8 @@ namespace CompetitivePuckTweaks.src {
         // an already-counter-scaled value on the second call onward.
         // Cleared in PuckDespawnPatch so this cannot grow across a long
         // server session.
-        internal static readonly Dictionary<int, UnityEngine.Vector3> _originalStickColliderScale =
-            new Dictionary<int, UnityEngine.Vector3>();
+        internal static readonly Dictionary<EntityId, UnityEngine.Vector3> _originalStickColliderScale =
+            new Dictionary<UnityEngine.EntityId, UnityEngine.Vector3>();
 
         // Cached PhysicsMaterial instances, built once and reused, rather than
         // a new UnityEngine.PhysicsMaterial allocated every single spawn.
@@ -194,8 +194,8 @@ namespace CompetitivePuckTweaks.src {
                 puck.StickCollider.sharedMaterial = _stickContactMaterial;
             }
 
-            int stickColId = puck.StickCollider.GetInstanceID();
-            int iceColId = puck.IceCollider.GetInstanceID();
+            EntityId stickColId = puck.StickCollider.GetEntityId();
+            EntityId iceColId = puck.IceCollider.GetEntityId();
             if (!PluginCore.PuckIDs.Contains(stickColId)) PluginCore.PuckIDs.Add(stickColId);
             if (!PluginCore.PuckIDs.Contains(iceColId)) PluginCore.PuckIDs.Add(iceColId);
 
@@ -204,8 +204,12 @@ namespace CompetitivePuckTweaks.src {
 
             if (PluginCore.config.EnableMidStickCollider) {
                 foreach (Stick stick in UnityEngine.Object.FindObjectsByType<Stick>(FindObjectsSortMode.None)) {
-                    Physics.IgnoreCollision(puck.StickCollider, stick.GetComponent<BoxCollider>());
-                    Physics.IgnoreCollision(puck.IceCollider, stick.GetComponent<BoxCollider>());
+                    // Only a stick that spawned while the flag was on has the box, and
+                    // Physics.IgnoreCollision throws on a null collider.
+                    BoxCollider midStick = stick.GetComponent<BoxCollider>();
+                    if (midStick == null) continue;
+                    Physics.IgnoreCollision(puck.StickCollider, midStick);
+                    Physics.IgnoreCollision(puck.IceCollider, midStick);
                 }
             }
         }
@@ -266,9 +270,16 @@ namespace CompetitivePuckTweaks.src {
             float newDrag = PluginCore.config.PuckDrag * (1 + PluginCore.config.PuckDragFactor * delta * delta * delta);
             __instance.Rigidbody.linearDamping = Mathf.Max(PluginCore.config.PuckDrag, newDrag);
 
-            if (PluginCore.config.PuckHeightDependentDrag) {
-                if (__instance.Rigidbody.position.y > PluginCore.config.PuckHeightLimit && __instance.Rigidbody.linearVelocity.y > 0) {
-                    float overheight = __instance.Rigidbody.position.y - PluginCore.config.PuckHeightLimit;
+            if (PluginCore.config.PuckHeightDependentDrag && __instance.Rigidbody.linearVelocity.y > 0) {
+                // Height above the ice of the rink the puck is on. This used to be world Y,
+                // which put a puck resting on a MaxPractice sheet stacked 40 m up 38 m over
+                // the limit (slammed down the moment it rose at all) and one on a sheet below
+                // forever under it. The floor is exactly 0 on the arena's rink, so the
+                // arithmetic there is unchanged. See PracticeSheets.
+                UnityEngine.Vector3 position = __instance.Rigidbody.position;
+                float height = position.y - CompetitiveAdjustments.PracticeSheets.FloorAt(position);
+                if (height > PluginCore.config.PuckHeightLimit) {
+                    float overheight = height - PluginCore.config.PuckHeightLimit;
                     float heightDrag = PluginCore.config.PuckHeightDragFactor * overheight;
                     __instance.Rigidbody.AddForce(new UnityEngine.Vector3(0f, -heightDrag, 0f), ForceMode.VelocityChange);
                 }
@@ -280,13 +291,13 @@ namespace CompetitivePuckTweaks.src {
     public class PuckDespawnPatch {
         [HarmonyPrefix]
         public static void Prefix(Puck __instance) {
-            if (PluginCore.PuckIDs.Contains(__instance.StickCollider.GetInstanceID())) { PluginCore.PuckIDs.Remove(__instance.StickCollider.GetInstanceID()); }
-            if (PluginCore.PuckIDs.Contains(__instance.IceCollider.GetInstanceID())) { PluginCore.PuckIDs.Remove(__instance.IceCollider.GetInstanceID()); }
+            if (PluginCore.PuckIDs.Contains(__instance.StickCollider.GetEntityId())) { PluginCore.PuckIDs.Remove(__instance.StickCollider.GetEntityId()); }
+            if (PluginCore.PuckIDs.Contains(__instance.IceCollider.GetEntityId())) { PluginCore.PuckIDs.Remove(__instance.IceCollider.GetEntityId()); }
             CompetitiveAdjustments.BallModeHelper.OnPuckDespawned(__instance);
 
             // PuckModifier integration — see its own comment on
             // ApplyPuckPhysics for why this exists at all.
-            PuckPatch._originalStickColliderScale.Remove(__instance.GetInstanceID());
+            PuckPatch._originalStickColliderScale.Remove(__instance.GetEntityId());
         }
     }
 }

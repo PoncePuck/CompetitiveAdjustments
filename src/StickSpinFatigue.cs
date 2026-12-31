@@ -107,10 +107,10 @@ namespace CompetitiveAdjustments
             public bool HasLastSentValue;
         }
 
-        private static readonly Dictionary<int, SpinState> _clientStates = new Dictionary<int, SpinState>();
-        private static readonly Dictionary<int, SpinState> _serverStates = new Dictionary<int, SpinState>();
+        private static readonly Dictionary<EntityId, SpinState> _clientStates = new Dictionary<EntityId, SpinState>();
+        private static readonly Dictionary<EntityId, SpinState> _serverStates = new Dictionary<EntityId, SpinState>();
 
-        private static SpinState StateFor(Dictionary<int, SpinState> states, int key)
+        private static SpinState StateFor(Dictionary<EntityId, SpinState> states, EntityId key)
         {
             SpinState state;
             if (!states.TryGetValue(key, out state))
@@ -125,7 +125,7 @@ namespace CompetitiveAdjustments
         public static void Forget(PlayerInput input)
         {
             if (input == null) return;
-            int key = input.GetInstanceID();
+            EntityId key = input.GetEntityId();
             _clientStates.Remove(key);
             _serverStates.Remove(key);
         }
@@ -193,7 +193,7 @@ namespace CompetitiveAdjustments
             Stick stick = input.Player != null ? input.Player.Stick : null;
             if (stick == null) return deltaUnits;
 
-            return ThrottleUnits(StateFor(_clientStates, input.GetInstanceID()), stick, deltaUnits, cfg, 1f);
+            return ThrottleUnits(StateFor(_clientStates, input.GetEntityId()), stick, deltaUnits, cfg, 1f);
         }
 
         /// <summary>
@@ -207,7 +207,7 @@ namespace CompetitiveAdjustments
             Stick stick = input.Player != null ? input.Player.Stick : null;
             if (stick == null) return requested;
 
-            SpinState state = StateFor(_serverStates, input.GetInstanceID());
+            SpinState state = StateFor(_serverStates, input.GetEntityId());
             int period = CompetitiveCompanion.BladeSpinWrap.Period(stick);
 
             // Adopt the value outright when there is no usable reference: the first message

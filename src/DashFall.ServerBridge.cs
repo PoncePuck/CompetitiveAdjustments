@@ -29,6 +29,9 @@ namespace PoncePuck.Keybinds
         // Tells the client its lateral / carve keys are live. Defaults off, and a server
         // from before the section existed never sets the bit, which reads as off too.
         public bool CompetitiveSkatingEnabled = false;
+        // Unlocks the blade length section of the CURVE tab. Defaults off for the same
+        // reason: a server from before the flag never sets the bit.
+        public bool CurvedStickBladeLengthEnabled = false;
         
         /// <summary>Pack features into a ushort for network transmission</summary>
         public ushort ToUShort()
@@ -45,6 +48,7 @@ namespace PoncePuck.Keybinds
             if (GoalieStancesEnabled) b |= 512;
             if (SprintShoulderTrailEnabled) b |= 1024;
             if (CompetitiveSkatingEnabled) b |= 2048;
+            if (CurvedStickBladeLengthEnabled) b |= 4096;
             return b;
         }
         
@@ -66,7 +70,8 @@ namespace PoncePuck.Keybinds
                 GoalieDashExtendEnabled = (b & 256) != 0,
                 GoalieStancesEnabled = (b & 512) != 0,
                 SprintShoulderTrailEnabled = (b & 1024) != 0,
-                CompetitiveSkatingEnabled = (b & 2048) != 0
+                CompetitiveSkatingEnabled = (b & 2048) != 0,
+                CurvedStickBladeLengthEnabled = (b & 4096) != 0
             };
         }
         
@@ -184,6 +189,8 @@ namespace PoncePuck.Keybinds
             AdminUnlocked = false;
             AdminAuthReason = "";
             _configFullRx.ClearAll();
+            // Each connection states what its server sent, even if it is what the last one did.
+            _loggedArenaRecvHash = 0;
         }
 
         public static bool IsKnown(ulong clientId)
@@ -229,7 +236,7 @@ namespace PoncePuck.Keybinds
         // client is always >= 1, while the host's own loopback send is 0 and must
         // keep working (the admin editor unlock depends on it).  Gating on IsServer
         // instead would break that loopback, which is why this checks the sender.
-        private static bool FromServer(ulong senderId, string msgName)
+        internal static bool FromServer(ulong senderId, string msgName)
         {
             if (senderId == NetworkManager.ServerClientId) return true;
             Debug.LogWarning($"[COMPADJUST] Rejected {msgName} from client {senderId}: server->client message, clients may not send it.");
@@ -303,6 +310,10 @@ namespace PoncePuck.Keybinds
                 // and idempotent -- it returns on the first comparison once bound.
                 CompetitivePuckTweaks.src.PluginCore.EnsureSyncRequestHandler();
 
+                // This frame's own timings, for the object sync clock. Has to be read
+                // from an Update: inside the physics step Unity reports the step's.
+                try { CompetitivePuckTweaks.src.SyncClockGuard.FrameTick(); } catch { }
+
                 // Announce our build as a client, and sweep for silent ones as a server.
                 // Hung off this Update rather than a new runner because this is the object
                 // that already owns _cmm and already ticks on every role.
@@ -340,6 +351,20 @@ namespace PoncePuck.Keybinds
                 }
                 catch { }
                 _cmm = null;
+
+                // The messaging manager belongs to one session, so this is the end of one,
+                // and everything below is keyed by a client id of that session. Client ids
+                // are handed out again in the next, and these were only ever removed one
+                // client at a time from the disconnect callback, which a server that is
+                // shutting down does not have to raise for whoever is still connected. The
+                // one that matters is _authedClients: a new client that landed on a reused
+                // id started out authorised for the config editor.
+                _declared.Clear();
+                _held.Clear();
+                _authedClients.Clear();
+                _configSetRx.ClearAll();
+                _configReqServedAt.Clear();
+                CompetitiveAdjustments.ClientVersionCheck.ForgetAll();
             }
 
             private static void OnClientLeft(ulong clientId)
@@ -348,6 +373,7 @@ namespace PoncePuck.Keybinds
                 _held.Remove(clientId);
                 _authedClients.Remove(clientId);
                 _configSetRx.Clear(clientId);
+                _configReqServedAt.Remove(clientId);
                 CompetitiveAdjustments.ClientVersionCheck.ForgetClient(clientId);
             }
         }
@@ -389,6 +415,63 @@ namespace PoncePuck.Keybinds
         private const int ArenaSyncWireVersion = unchecked((int)0xCA000002);
 
         private static int _warnedArenaSyncVersion;
+
+        // What PPKB/GoalTweaks last carried, on each side, so the log holds one line per
+        // change instead of one per client or per join. They exist because of a server
+        // on which nobody saw the taller end glass, with the right value in its config,
+        // until it was restarted: by then there was no way to tell whether the server
+        // had stopped sending the height or every client had failed to draw it. With
+        // these two lines and ArenaEndGlass.ReportEffect, the logs answer that.
+        private static int _loggedArenaSendHash;
+        private static int _loggedArenaRecvHash;
+
+        private static void LogArenaSyncOnce(
+            ref int lastHash, string direction,
+            bool goalTweaks, bool arena, float scaleX, float scaleY, float scaleZ,
+            float offsetX, float offsetY, float offsetZ,
+            bool hasEndGlass, float endGlassExtra, float endGlassStart, float endGlassEnd)
+        {
+            int hash;
+            unchecked
+            {
+                hash = goalTweaks ? 3 : 5;
+                hash = hash * 397 ^ (arena ? 1 : 0);
+                hash = hash * 397 ^ scaleX.GetHashCode();
+                hash = hash * 397 ^ scaleY.GetHashCode();
+                hash = hash * 397 ^ scaleZ.GetHashCode();
+                hash = hash * 397 ^ offsetX.GetHashCode();
+                hash = hash * 397 ^ offsetY.GetHashCode();
+                hash = hash * 397 ^ offsetZ.GetHashCode();
+                hash = hash * 397 ^ (hasEndGlass ? 1 : 0);
+                hash = hash * 397 ^ endGlassExtra.GetHashCode();
+                hash = hash * 397 ^ endGlassStart.GetHashCode();
+                hash = hash * 397 ^ endGlassEnd.GetHashCode();
+                if (hash == 0) hash = 1;   // 0 means "nothing logged yet"
+            }
+            if (hash == lastHash) return;
+            lastHash = hash;
+
+            var inv = System.Globalization.CultureInfo.InvariantCulture;
+            string glass;
+            if (hasEndGlass)
+                glass = string.Format(inv, "end glass raised by {0} from z {1} to z {2}", endGlassExtra, endGlassStart, endGlassEnd);
+            else if (DashFallMod.ArenaEndGlass.IsOn(endGlassExtra) && !arena)
+                // Sender side only: a receiver that got no values reads 0 here.
+                glass = string.Format(inv,
+                    "end glass NOT included: EndGlassExtraHeight is {0} but EnableArenaTweaks is off, and the ramp needs it on",
+                    endGlassExtra);
+            else
+                glass = "no end glass values, so the ramp is off";
+
+            string line = string.Format(inv,
+                "[COMPADJUST] Arena sync {0}: goal tweaks {1}, arena tweaks {2}, scale ({3}, {4}, {5}), offset ({6}, {7}, {8}), {9}.",
+                direction, goalTweaks ? "on" : "off", arena ? "on" : "off",
+                scaleX, scaleY, scaleZ, offsetX, offsetY, offsetZ, glass);
+
+            // A height that is set and not sent is the one case here an operator has to act on.
+            if (!hasEndGlass && DashFallMod.ArenaEndGlass.IsOn(endGlassExtra)) Debug.LogWarning(line);
+            else Debug.Log(line);
+        }
 
         private static void WarnArenaSyncVersionOnce(int received)
         {
@@ -446,6 +529,35 @@ namespace PoncePuck.Keybinds
                 reader.ReadValueSafe(out arenaOffsetX);
                 reader.ReadValueSafe(out arenaOffsetY);
                 reader.ReadValueSafe(out arenaOffsetZ);
+
+                // End-zone glass ramp: an OPTIONAL tail, which is why adding it did not
+                // bump ArenaSyncWireVersion. The version guards against two builds
+                // reading the same bytes and meaning different things by them, and
+                // nothing before this point has moved or changed meaning. A server that
+                // predates the ramp sends no tail and reads here as "ramp off"; a client
+                // that predates it stops reading before the tail and draws normal glass.
+                // Bumping instead would have cost every not-yet-updated client the whole
+                // arena resize for the sake of a feature it can simply not show.
+                float endGlassExtraHeight = 0f;
+                float endGlassRampStartZ = 0f;
+                float endGlassRampEndZ = 0f;
+                bool hasEndGlass = reader.Length - reader.Position >= 3 * sizeof(float);
+                if (hasEndGlass)
+                {
+                    reader.ReadValueSafe(out endGlassExtraHeight);
+                    reader.ReadValueSafe(out endGlassRampStartZ);
+                    reader.ReadValueSafe(out endGlassRampEndZ);
+                }
+
+                LogArenaSyncOnce(
+                    ref _loggedArenaRecvHash, "received from the server",
+                    enabled, arenaEnabled, arenaScaleX, arenaScaleY, arenaScaleZ,
+                    arenaOffsetX, arenaOffsetY, arenaOffsetZ,
+                    hasEndGlass, endGlassExtraHeight, endGlassRampStartZ, endGlassRampEndZ);
+
+                // Before SetSyncedTweaks, which applies the lot in one refresh.
+                DashFallMod.GoalNetTweaks.SetSyncedEndGlass(
+                    endGlassExtraHeight, endGlassRampStartZ, endGlassRampEndZ);
 
                 DashFallMod.GoalNetTweaks.SetSyncedTweaks(
                     enabled,
@@ -522,7 +634,8 @@ namespace PoncePuck.Keybinds
                 GoalieDashExtendEnabled = cfg.GoalieDashExtendEnabled,
                 GoalieStancesEnabled = cfg.GoalieStancesEnabled,
                 SprintShoulderTrailEnabled = compAdjust.SprintShoulderTrailEnabled,
-                CompetitiveSkatingEnabled = CompetitiveSkatingMod.Skating.ServerActive
+                CompetitiveSkatingEnabled = CompetitiveSkatingMod.Skating.ServerActive,
+                CurvedStickBladeLengthEnabled = compAdjust.CurvedStickBladeLengthEnabled
             };
         }
 
@@ -534,8 +647,7 @@ namespace PoncePuck.Keybinds
             var features = BuildCurrentFeaturesOrNull();
             if (features == null) return;
 
-            var pm = PlayerManager.Instance;
-            var players = pm != null ? pm.GetPlayers() : null;
+            var players = PlayerRegistry.GetPlayers();
             if (players == null || players.Count == 0)
             {
                 CompetitiveAdjustments.ConfigManager.LogWarning("No players to send features to");
@@ -600,7 +712,28 @@ namespace PoncePuck.Keybinds
                     writer.WriteValueSafe(cfg.ArenaOffsetX);
                     writer.WriteValueSafe(cfg.ArenaOffsetY);
                     writer.WriteValueSafe(cfg.ArenaOffsetZ);
+                    // Optional tail, see OnGoalTweaksMsg. Anything added after this must
+                    // stay optional too, or bump ArenaSyncWireVersion.
+                    //
+                    // Left off entirely while the ramp is off, so a server that does not
+                    // use it sends the same bytes it always has. The client reads a
+                    // missing tail as "ramp off", which is also how it learns that a ramp
+                    // it was told about earlier has since been switched off.
+                    bool sendEndGlass = cfg.EnableArenaTweaks && DashFallMod.ArenaEndGlass.IsOn(cfg.EndGlassExtraHeight);
+                    if (sendEndGlass)
+                    {
+                        writer.WriteValueSafe(cfg.EndGlassExtraHeight);
+                        writer.WriteValueSafe(cfg.EndGlassRampStartZ);
+                        writer.WriteValueSafe(cfg.EndGlassRampEndZ);
+                    }
                     _cmm.SendNamedMessage("PPKB/GoalTweaks", clientId, writer);
+
+                    // After the send, so the line is a statement of what went out.
+                    LogArenaSyncOnce(
+                        ref _loggedArenaSendHash, "sent to clients",
+                        cfg.EnableGoalNetTweaks, cfg.EnableArenaTweaks, cfg.ArenaScaleX, cfg.ArenaScaleY, cfg.ArenaScaleZ,
+                        cfg.ArenaOffsetX, cfg.ArenaOffsetY, cfg.ArenaOffsetZ,
+                        sendEndGlass, cfg.EndGlassExtraHeight, cfg.EndGlassRampStartZ, cfg.EndGlassRampEndZ);
                 }
             }
             catch (Exception e)
@@ -614,8 +747,7 @@ namespace PoncePuck.Keybinds
             var nm = NetworkManager.Singleton;
             if (nm == null || !nm.IsServer || _cmm == null) return;
 
-            var pm = PlayerManager.Instance;
-            var players = pm != null ? pm.GetPlayers() : null;
+            var players = PlayerRegistry.GetPlayers();
             if (players == null) return;
 
             foreach (var player in players)
@@ -715,12 +847,23 @@ namespace PoncePuck.Keybinds
             var nm = NetworkManager.Singleton;
             if (nm == null || !nm.IsServer || _cmm == null) return;
 
-            var pm = PlayerManager.Instance;
-            var players = pm != null ? pm.GetPlayers() : null;
+            var players = PlayerRegistry.GetPlayers();
             if (players == null) return;
 
+            var cfg = CompetitiveAdjustments.ConfigManager.Config;
+            if (cfg == null)
+            {
+                CompetitiveAdjustments.ConfigManager.LogWarning("ConfigFull broadcast skipped: live config is null.");
+                return;
+            }
+
+            // Once for everybody. It is the same text for every client, and this used to
+            // serialize and credential-check the whole config again for each of them.
+            string json = cfg.SerializeForWire();
+            if (!CompetitiveAdjustments.AdminAuth.AssertNoCredentials(json)) return; // never leak creds (already logged)
+
             foreach (var player in players)
-                SendConfigFullToClient(player.OwnerClientId);
+                SendStringInParts("PPKB/ConfigFull", player.OwnerClientId, json);
         }
 
         // Client -> server: ask the server to (re)send the full config.  The
@@ -743,12 +886,24 @@ namespace PoncePuck.Keybinds
 
         // Server handler for a client's config request: push the (credential-free)
         // full config back to just that client.
+        // When each client was last answered. A request is one byte and the answer is the
+        // whole config: four ToJson calls and around ten reliable 1 KB messages, with
+        // nothing to stop a client asking as fast as it can send. The client's own retry
+        // is every two seconds, so one answer a second costs a well-behaved client nothing.
+        private static readonly Dictionary<ulong, float> _configReqServedAt = new Dictionary<ulong, float>();
+        private const float ConfigReqCooldownSeconds = 1f;
+
         private static void OnConfigReqMsg(ulong senderId, FastBufferReader reader)
         {
             var nm = NetworkManager.Singleton;
             if (nm == null || !nm.IsServer) return;
             try
             {
+                float now = Time.unscaledTime;
+                if (_configReqServedAt.TryGetValue(senderId, out float servedAt)
+                    && now - servedAt < ConfigReqCooldownSeconds) return;
+                _configReqServedAt[senderId] = now;
+
                 SendConfigFullToClient(senderId);
             }
             catch (Exception e) { Debug.LogError($"[COMPADJUST] OnConfigReqMsg exception: {e}"); }
@@ -834,16 +989,25 @@ namespace PoncePuck.Keybinds
                 reader.ReadValueSafe(out index);
                 reader.ReadValueSafe(out chunk);
 
-                string json = _configSetRx.Feed(senderId, total, index, chunk);
-                if (json == null) return; // awaiting more parts
-
                 // Defense in depth: re-validate authority, never trust the client UI lock.
+                // Before the chunk is kept, not after the last one has arrived: it used to
+                // be the other way round, so a client with no authority could park up to
+                // 255 chunks on the server and leave them there until it disconnected.
+                // Answered on the first chunk only, so a refused edit gets one reply, as
+                // it did, rather than one per chunk.
                 if (!_authedClients.Contains(senderId))
                 {
-                    Debug.LogWarning($"[COMPADJUST] Rejected PPKB/AdminConfigSet from un-authed client {senderId}.");
-                    SendAdminAuthResult(senderId, false, "Not authorized.");
+                    _configSetRx.Clear(senderId);
+                    if (index == 0)
+                    {
+                        Debug.LogWarning($"[COMPADJUST] Rejected PPKB/AdminConfigSet from un-authed client {senderId}.");
+                        SendAdminAuthResult(senderId, false, "Not authorized.");
+                    }
                     return;
                 }
+
+                string json = _configSetRx.Feed(senderId, total, index, chunk);
+                if (json == null) return; // awaiting more parts
 
                 CompetitiveAdjustments.ConfigApplyService.ApplyServerConfigEdit(json);
                 SendAdminAuthResult(senderId, true, "Applied.");

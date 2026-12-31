@@ -1,6 +1,6 @@
 # CompetitiveAdjustments
 
-Server-side and client-side gameplay, physics, visual, and network adjustments for **Puck (B897)**.
+Server-side and client-side gameplay, physics, visual, and network adjustments for **Puck** (this branch: the Steam beta branch; see [Game beta branch](#game-beta-branch)).
 
 Built as a BepInEx-style plugin DLL loaded from `Puck/Plugins/CompetitiveAdjustments/`. Server config is a single nested JSON; client preferences are stored per-user. Clients joining a server without this mod stay fully inert. No Harmony patches install and no visuals change.
 
@@ -10,13 +10,22 @@ Built as a BepInEx-style plugin DLL loaded from `Puck/Plugins/CompetitiveAdjustm
 - Skater dive, twist while sliding, slide influence.
 - Goalie dive, standing dash, dash extend (speed curve), twist while sliding, stances.
 - Goalie sliding reach reduction with configurable scale.
+- Body collider radius (CompTweaks): `TorsoColliderRadiusFactor` and `HeadColliderRadiusFactor` scale a skater's main body capsule and head sphere and leave goalies alone. `GoalieTorsoColliderRadiusFactor` and `GoalieHeadColliderRadiusFactor` do the same for goalies only. All four default to 1 (vanilla) and are applied when a body spawns.
+- Goalie leg pad scale: `GoaliePadScale` (uniform) times `GoaliePadScaleX/Y/Z` (the pad model's local axes), server driven. The pad's underside stays at its vanilla height above the ice, so pads grow up and out instead of into it. Each final axis is clamped to 0.1..4.
+- Goalie leg pad offset: `GoaliePadOffsetX/Y/Z`, in metres, server driven, added to the pads in every pose. X is outward from the goalie's centre line (mirrored per pad, so positive spreads the pads apart), Y is up from the ice, Z is forward. Clamped to -1.5..1.5, `0` is vanilla. Separate from `ButterflyPadOffset`, which only widens the dropped poses; the two add up.
+- Goalie blocker (`EnableGoalieBlocker`): a solid upright board on the stick hand, in front of the stick. It follows the stick positioner's shaft target and is fixed to the stick, so it goes round with the stick when the stick is swung to the other side. Server driven, off by default.
+- Goalie glove (`EnableGoalieGlove`): a solid mitt on the other hand, held out to that side of the goalie. It rises and drops with the stick's aim and sweeps a little with it, but stays on its own side. Server driven, off by default, and independent of the blocker. Both deflect the puck the way a leg pad does; there is no catching. See [Goalie blocker and glove](#goalie-blocker-and-glove).
+- No grunt on equipment saves (`MuteGoalieEquipmentGrunt`): a puck off a goalie's leg pads, blocker or glove does not play the goalie's grunt. A puck on the goalie's body itself still does, and so do body checks. Server side only, off by default (vanilla grunts on every save).
 
 ### Stamina
 - Separate skater and goalie regeneration and drain curves.
 - `SprintStaminaDrainRateOffset` corrects floating point drift on sprint drain.
+- `LegacyStaminaRounding` (CompTweaks, off by default) keeps the stamina arithmetic of B1231 on the beta. Stamina replicates as one byte, and up to B1231 the server rounded its own value down to that byte's step whenever the step changed, so every drain cost a whole number of 1/255 steps, rounded up. The beta keeps the value exact, which on its own makes sprint last about 10% longer at the stock rate and small continuous drains (the skating costs) up to twice as long. Every stamina value in the config was tuned on the old arithmetic; `false` is the beta's own.
+- `LegacyStaminaRecoveryRounding` (CompTweaks, off by default, only read while `LegacyStaminaRounding` is on) is the recovery half of the same rounding. In B1231 a gain that crossed a step lost what it had above it, which slows recovery by 2% at the stock rate (10.2 s for a full bar instead of 10) and by a quarter or more at some `StaminaRegenerationRate` / `FixedDeltaTime` pairs. `true` keeps that; `false` rounds drains only, so recovery runs at the exact configured rate.
 
 ### Visuals
 - Arena rescale, offset, and rotation, with a custom arena prefab and collider clone.
+- End-zone glass ramp: taller glass behind the nets, rising in a straight line from the end-zone faceoff dots to the end boards. Glass only, visuals and collision. See [End-zone glass ramp](#end-zone-glass-ramp).
 - Goal net resize (per axis), thickness scale, back offset.
 - Audio reverb zone follows the resized arena.
 - Custom skater torso mesh and collider, with a client-side visibility toggle.
@@ -26,17 +35,28 @@ Built as a BepInEx-style plugin DLL loaded from `Puck/Plugins/CompetitiveAdjustm
 
 ### Stick
 - Free blade.
+- `FreeBladeKeepAboveIce` (CompAdjust, on by default, server only, inert unless free blade is on): a blade turned past the vanilla range no longer sinks into the ice. The game never tests the blade against the ice; it only rolls it about the shaft, and since the shaft meets the ice at a slant, a large roll swings the toe down through the surface. The stick is raised just far enough that the lowest point of the blade rests on the ice: first by geometry, from where the blade would be with the stick on its target, then by a small trim from where the blade actually is, since the stick hangs slightly under its target. A blade inside the vanilla +/-4 range is never touched, so stock stick handling is unchanged, and the correction comes in over the first two steps past that range. `FreeBladeIceClearance` (0 by default, up to 0.1) keeps an extra gap, for a drawn blade that still shows a sliver in the ice. With `Dashfall.EnableDebugLogs` on, the numbers are logged as `[FreeBladeIce]` twice a second ([FreeBladeIceClearance.cs](src/FreeBladeIceClearance.cs)).
+- `CustomBladeKeepAboveIce` (CompAdjust, on by default, server only, inert unless another mod reshapes the blade): a blade that is longer than the game's own, such as CurvedStick's, reaches further from the shaft and so dips further into the ice when it is turned, inside the vanilla range too. With this on, such a blade is never deeper in the ice than the stock blade of the same stick would be in the same pose and at the same roll: the stick is raised by the difference, by the same geometry and trim as `FreeBladeKeepAboveIce`. The blade's shape is read from every mesh collider on the blade's object (CurvedStick cuts its blade into several), and the stock blade from the stick prefab, so the blade's length is not a setting here and any length works. A stick that still has the game's own blade is never touched. Independent of free blade; when both rules apply the larger lift wins. `CustomBladeIceClearance` (0 by default, -0.1 to 0.1) raises or lowers the custom blade against that reference. Debug lines are logged under `[FreeBladeIce]` as well.
+- `CustomBladeEqualReach` (CompAdjust, on by default, server only, inert unless another mod lengthens the blade): the game puts a fixed point of the stick, the blade handle, at the end of its 2.5 m reach and never looks at the blade, so a blade made longer by another mod (CurvedStick's `/bladelength`) reaches further by what was added. With this on, such a stick is held back along the length of its blade by how far its toe stands out past the stock blade's toe, so every blade length reaches exactly as far as the stock blade at any aim and any roll, and the added length lies toward the player. Both blades are measured from their colliders (the stock one from the stick prefab), so no length is configured. A stick with the game's own blade, or one whose toe is not further out (a curve alone), is never touched. Applied before the two ice rules, which then work from the held back position. With debug logs on, the measured lengths are logged once per blade shape and the offset every two seconds under `[FreeBladeIce]`.
+- `CurvedStickBladeLengthEnabled` (CompAdjust, off by default): unlocks the blade length section of the CURVE tab of the F4 panel. While it is off that section is greyed out, and SAVE & APPLY and RESET CURVE on the tab leave the blade length as it is. It reaches clients with the feature flags, so a change from the admin editor or `/reload` greys or unlocks the section on an open panel. Only the tab is gated: CurvedStick's own `/bladelength` chat command belongs to that mod and is not affected.
 - Stick spin fatigue: a speed limit on the blade, earned by spinning it.
 - Higher stick (activate angle plus max angle).
-- Slash: a stick hit near its knob cannot be moved by another stick; the effect ramps up linearly to vanilla at the middle of the stick (`SlashDisabled`, `SlashImmovableUntil`, `SlashVanillaFrom`, as fractions of stick length from the knob).
-- Stick-body collision.
-- Anti-slingshot: a stick that was caught on another player's stick or body returns to its target at a bounded speed instead of snapping back and hitting the puck (`EnableStickAntiSlingshot`, `StickAntiSlingshotMaxSpeed` in m/s, `StickAntiSlingshotContactTime` in seconds of contact before it arms). Sticks that were never held are untouched. Off by default.
+- Slash: a stick hit near its knob cannot be moved by another stick; the effect ramps up linearly to vanilla at the middle of the stick (`SlashDisabled`, `SlashImmovableUntil`, `SlashVanillaFrom`, as fractions of stick length from the knob). With `SlashVanillaFromBlade` (on by default) the vanilla part is the blade and nothing else: where each stick's own blade starts is measured from its colliders and used in place of `SlashVanillaFrom`, so the ramp runs down the whole shaft and only the blade blocks another stick as in vanilla. A stick whose blade cannot be found keeps `SlashVanillaFrom`. With `SlashPassThrough` (on by default), two sticks pushed into each other hard enough above the vanilla part go through each other instead of locking: `SlashPassThroughPush` (default `0.5` m) is how far the two players' aims would drive the sticks through each other where they touch. A pass, once started, lasts until the sticks no longer overlap, and a stick touched on its vanilla part never passes. Because scaling the contact does not always hold against a hard hit, a stick touched only by another stick on its immovable part is also put back after the physics step to where its own motion would have had it (`SlashPutBack`, on by default; a step in which the stick also touched the ice, the boards, the puck or a body is left alone).
+- Stick-body collision (`StickBodyCollision`). Whether sticks also collide with a goalie's leg pads is its own switch, `StickPadCollision` (on by default, only read while `StickBodyCollision` is on): the layer rule behind `StickBodyCollision` reaches the pads or not depending on `ThinSkaterBodies`, so the pads are set directly and `false` lets a stick pass through them. A stick can be stopped from pushing or turning what it hits on another player, with one switch each (all off by default): `StickImmovableSkaters` for a skater's body, `StickImmovableGoalies` for a goalie's body without the pads, `StickImmovableGoaliePads` for a goalie's leg pads. The goalie blocker and glove count as leg pads for both `StickPadCollision` and `StickImmovableGoaliePads` when they are on.
+- Stick unstuck (`StickUnstuck`, its own switch, independent of `StickBodyCollision`; a config from before the switch existed inherits its `StickBodyCollision` value): a stick dragged further than `StickStuckDistance` (2.66 m by default) from its own player's body passes through everything until it is back within `StickUnstuckDistance` (2.52 m by default). The distance is from the stick's origin, near the blade end, to the body's origin. Either set to `0` is worked out by the server: it measures how far that kind of stick is held from the body at any aim (2.64 m for a skater's stick) and puts the stuck distance 0.05 m past that and the unstuck one 0.20 m under it (2.69 and 2.44). One `[StickUnstuck]` line per kind of stick in the server log gives the measured range and the distances worked out from it. See `src/StickUnstuckRange.cs`.
+- Stuck needs contact (`StickUnstuckNeedsContact`, on by default, `StickUnstuckContactTime` 0.1 s, server only): a stick nothing touches goes past its normal range on its own (it trails a moving player by 0.04 m for each m/s, and a fast swing carries it on), so a distance wide enough for that lets a caught stick go a long way first. With this on, a stick or its shaft only counts as stuck while something other than the puck, the ice or its own player is touching it. Past `StickStuckDistance` touching is enough; the shaft and blade-target measures also want the contact to have lasted `StickUnstuckContactTime` without a break. A stick 0.95 m past the stuck distance counts as stuck whatever touches it. Off, distance alone decides, and a distance left at `0` is worked out with about a metre of margin. See `src/StickUnstuckContact.cs`.
+- Stick unstuck by the blade's target (`StickBladeUnstuck`, off by default, only while `StickUnstuck` and `StickUnstuckNeedsContact` are on, server only): an optional second measure for the whole-stick rule. Distance to the body only says a stick is caught once it is further out than a stick ever is. With this on the whole stick is also let go once the blade handle is `StickBladeStuckDistance` (1 m by default) further from its player's body than the point the game is pulling it to, while something that is not another stick has been holding the stick. A stick pressed against something is not further out than it is being pulled to and does not count; one being carried off, or hooked round something and pulled in, does.
+- Coming back on (`StickBladeUnstuckDistance`, 0.5 m by default, whenever `StickUnstuck` is on, server only): a stick that was let go gets its collisions back once it is inside `StickUnstuckDistance` and its blade handle is within this distance of where the game is holding it. Without the second part a stick came back on a tick after it was let go, still at whatever had caught it, and was caught again at once. A stick that is back at its target and no further from its player than it is being held comes back on even outside `StickUnstuckDistance`. Either way the collisions also wait until no part of the stick is still inside something it would collide with, for 1.5 s at most; the shaft rule waits the same way.
+- Stick unstuck for the shaft (`StickShaftUnstuck`, on by default, only while `StickUnstuck` is on, server only): the rule above only sees the blade end. With this on, once the shaft handle (where the hands hold the stick) is further than `StickShaftStuckDistance` (1 m by default) from where the game is holding it, while something is holding the shaft, the shaft alone passes through everything until the handle is back within `StickShaftUnstuckDistance` (0.5 m by default) of that point. The blade keeps colliding throughout. These two are measured from the shaft's target, not from the body: the knob is normally up to 2.8 m from the body when the stick is pulled in. Keep the unstuck one above 0.35 m, which is how far a stick trails at a sprint. With debug logs on, the server log says when a shaft is released and restored. See `src/StickShaftUnstuck.cs`.
+- Anti-slingshot: a stick that was caught on another player's stick or body returns to its target at a bounded speed instead of snapping back and hitting the puck. The return starts fast and eases off as the stick arrives: `StickAntiSlingshotMaxSpeed` (m/s) while it is `StickAntiSlingshotSlowdownDistance` (m) or more from its target, down to `StickAntiSlingshotMinSpeed` (m/s) at the target. Enabled with `EnableStickAntiSlingshot`; `StickAntiSlingshotContactTime` is the seconds of contact before it arms. Sticks that were never held are untouched. Off by default.
+- Stick flip fix (`StickFlipFix`, CompAdjust, on by default, server only): in the unmodded game a stick swung down hard can turn end for end for a moment, knob out in front and blade at the skates. The stick aim overshoots past straight down, the point the blade is sent to crosses to the other side of the aim pivot, and the pose the stick is pulled into turns round with it. With this on, that point is never let closer than `StickFlipFixMinDistance` (default `0.2` m, held between 0.05 and 0.4) in front of the pivot. At the steepest aim the game allows it is 0.43 m in front, so nothing changes until the aim has overshot by about five degrees. With debug logs on, the server log says when it acted and how far the aim had gone. See `src/StickFlipFix.cs`.
 - Mid-stick collider, disable shaft/stick collision, alter stick positioner output, stick speed decay.
 - Client-side blade spin clamp (Free Blade Spin Lock) with configurable min/max.
+- `StickFollowsBodyTeleport` (CompTweaks, on by default, server only): a stick is moved with a body that teleports. B1231's `PlayerBody.Server_Teleport` moved the stick too, zeroed its velocity and reset its PID controllers. The beta has no teleport, so a body that is moved directly (another mod placing players on a faceoff dot after the respawn, for instance) leaves its stick behind, and the stick's controller drags it back across the rink at extreme speed. When a body moves more than 1.5 m or turns more than 60 degrees in one physics tick, its stick is moved by the same motion; a stick more than 5 m from its body is put back where the game spawns one. Both zero the stick's velocity and reset its controllers. With `Dashfall.EnableDebugLogs` on, each one is logged as `[StickTeleportFollow]`.
 
 ### Puck
 - Puck scale, server driven, applied to all live pucks.
-- Drag tuning: speed-dependent drag, height-dependent drag.
+- Drag tuning: speed-dependent drag, height-dependent drag. `PuckHeightLimit` is a height above the ice of the rink the puck is on, so it holds on a MaxPractice practice sheet (see [MaxPractice practice sheets](#maxpractice-practice-sheets)).
 - Ball mode, banana mode.
 - Random puck drop, puck through bodies, puck through groin.
 
@@ -73,7 +93,8 @@ The enable flag rides a spare bit of `ConfigSyncPackage.BoolFlags` rather than o
 - Forwards, backwards, and sprint acceleration curves with scaling factors.
 - Post-slide turn curve.
 - Solver iterations, fixed delta time.
-- Soft boards, board bounce tweak.
+- Soft boards (`EnableSoftBoards`).
+- Board bounce tweak (`EnableJohnBoardBounceTweak`, off by default). A stick pressed against the boards pushes its player away from them and turns them; with this on, `JohnBoardBounceLinearReduction` (default `0.15`) of the push is cancelled and the turn is left as it is. The flag used not to be read at all and the reduction was always applied, so a server that wants to keep that behaviour has to set the flag to `true`. It only acts on the boards: the reduction used to be applied on every surface the stick ray landed on, which on the ice was a push straight down on the body that grew as the blade came in close (lower stance, slow stand-up and scraping the ice in a crouch while handling the puck near the feet).
 
 ### Skating (CompetitiveSkating)
 
@@ -83,14 +104,24 @@ A port of the standalone CompetitiveSkating plugin, off by default (`EnableCompe
 - **Carve.** Hold C on the ice to drop into a carve: sideways speed is shed and partly turned into forward speed, and turning is boosted, at a stamina cost.
 - The forward and backward acceleration shaping, speed caps, softened body hits, rear bumps, first-mover burst and pressure escape that the original shipped alongside them. Each has its own values in the section.
 
-The server runs the model ([CompetitiveSkating.Movement.cs](src/CompetitiveSkating.Movement.cs)); the client only maps the three keys onto the game's own lateral and slide inputs ([CompetitiveSkating.Input.cs](src/CompetitiveSkating.Input.cs)), and only while the server reports the section on. The keys are stored with the other client keybinds, in `config/ModHub/DashFall/PonceKeybinds.Skater.json` as `lateralleftkey`, `lateralrightkey` and `carvekey` (defaults `Q`, `E`, `C`; same chord format as the other entries). A file watcher re-reads the file about half a second after it changes on disk, so an outside settings UI only has to rewrite it. Not carried over from the original: the ESC-menu rebind page, the crossover rhythm boost, and the tackle threshold overrides (CompTweaks owns `Tackle*`).
+The server runs the model ([CompetitiveSkating.Movement.cs](src/CompetitiveSkating.Movement.cs)); the client only maps the three keys onto the game's own lateral and slide inputs ([CompetitiveSkating.Input.cs](src/CompetitiveSkating.Input.cs)), and only while the server reports the section on. The carve key is sent whenever it is held: whether the body is on the ice is the server's call alone, because a client cannot tell on a MaxPractice practice sheet (see below). The keys are stored with the other client keybinds, in `config/ModHub/DashFall/PonceKeybinds.Skater.json` as `lateralleftkey`, `lateralrightkey` and `carvekey` (defaults `Q`, `E`, `C`; same chord format as the other entries). A file watcher re-reads the file about half a second after it changes on disk, so an outside settings UI only has to rewrite it. Not carried over from the original: the ESC-menu rebind page, the crossover rhythm boost, and the tackle threshold overrides (CompTweaks owns `Tackle*`).
 
 If the standalone plugin is still installed alongside, the section stands down and logs a warning, so skating is never applied twice.
+
+### MaxPractice practice sheets
+
+MaxPractice can build extra copies of the arena's rink during warmup (`/rink new`). Its default layout stacks them 40 m below and above the arena, and the two ends get different copies: the server builds a sheet's colliders and nothing else, every client draws it and gets no colliders at all. Two things in this mod did not hold up on a sheet:
+
+- **Anything the client asked of the ice.** `PlayerBody.IsGrounded` is a raycast onto the ice from wherever the body is, so on a client it is false for as long as the player skates on a sheet. The carve key was only sent while it was true, so carving never worked there; it is now sent whenever the key is held and the server, which has the sheet's ice, decides ([CompetitiveSkating.Input.cs](src/CompetitiveSkating.Input.cs), [CompetitiveSkating.Movement.cs](src/CompetitiveSkating.Movement.cs)). Held in the air the chord does nothing until the body lands with it still down. The sprint shoulder trail had the same test; it now goes by the replicated sprint state alone, which the server already ends the moment a body leaves the ice ([SprintShoulderTrail.cs](src/SprintShoulderTrail.cs)).
+- **Heights read straight off world Y.** `PuckHeightLimit` was compared with the puck's world Y, so on the upper sheet a puck lying on the ice was 38 m over it and on the lower one never reached it. It is now measured from the floor of the sheet under the puck, as MaxPractice reports it through `RinkSheets.SheetFloorAt` ([PracticeSheets.cs](src/PracticeSheets.cs)). That is exactly 0 on the arena's rink, so nothing changes there. It is looked up by reflection: without MaxPractice the floor is 0 everywhere, as before. The log says `PracticeSheets: MaxPractice found` once it is in use.
+
+Read through for the same two problems and left as they are, since the code already holds on a sheet (none of this has been tried in game yet): dives, dashes, stances and the skating model test the ice on the server, which has the sheet's colliders; a sheet copies the arena's colliders with their tags and their soft-board material; `StickFollowsBodyTeleport` leaves alone a stick that MaxPractice moves together with its body; and the wire range keeps vanilla's +/-50 m on Y, which is what the stacked layout is sized for.
 
 ### Network
 - **Chunked position sync** ([src/Net/](src/Net/)). Replaces the vanilla 16-bit position quantisation with a per-object chunk offset table. Vanilla precision (1.5 mm grid) is preserved while range extends to +/-4 km. Hysteresis-driven chunk handoffs with deferred apply by tickId. A client-side reject filter guards against the rare cross-channel race.
 - Reliable bulk snapshot on late join, plus a client-initiated request once the client's CMM handler is registered.
 - Inert on vanilla servers, gated on `_hasSyncedTweaks`.
+- `SyncClockCatchUp` (CompTweaks, on by default, server only): the time stamped on object updates keeps up with real time after the server stalls ([SyncClockGuard.cs](src/SyncClockGuard.cs)). That time is simulated time, and a stall the server cannot make up is skipped, so after one long frame (the one that respawns every player for a faceoff, for instance) the stamps are behind for good. A dedicated server runs one physics step per frame and the game's frame pacer catches up a limited backlog and drops the rest; a listen host loses whatever part of a frame is over Unity's per-frame cap. Clients run their playback on real time and correct by at most 4%, so until they have eased back they draw every moving object coasting past its newest update, sticks most visibly: "sticks go ultra fast for a second or two after a faceoff". The skipped time is put back on the stamp on the next tick, read from the frame pacer on a dedicated server and from the frame cap on a host; a server that falls behind some other way for more than 0.3 s is corrected the same way, except where the frame pacer is read, since it makes a backlog up by itself. The simulation itself is untouched. Silent by default; with `Dashfall.EnableDebugLogs` on, every correction and every server frame over 50 ms is logged as `[SyncClock]` (at most one line per 5 s), and one line reports the simulation mode, step rate, frame cap and whether the frame pacer could be read.
 
 ## Repository layout
 
@@ -100,25 +131,30 @@ src/                            all source
   GoalNetTweaks.cs              goal net rescaling, synced-tweaks state machine, refresh runner
   StaminaPatch.cs               skater / goalie stamina drain and regen
   StickAnglePatch.cs            free blade, spin lock, high sticking
+  FreeBladeIceClearance.cs      a free blade past the vanilla range, or a longer custom blade, is kept out of the ice
   Slash.cs                      how far a stick can be moved by another, by where it is hit
   StickSpinFatigue.cs           blade speed limit earned by spinning, client and server halves
   StickOnBodyCollisions.cs      stick-body collision rules
-  StickAntiSlingshot.cs         bounded return speed for a stick that was caught on another stick or body
+  StickOnBodyImmovable.cs       a stick cannot push or turn another player's body or pads
   StickPositionerPatch.cs       stick positioner output alteration
   MovementPatch.cs              turn / accel / max-speed
   DashMod.cs / DiveMod.cs       dash and dive
   TwistMod.cs / SlideInfluenceMod.cs   twist while sliding, slide influence
   CompetitiveSkating.{Config,Input,Movement,BodyContacts,Separation}.cs   lateral skating and carve
   GoalieDashExtend.cs / Stances.cs     goalie dash extend, stances
+  GoalieGloveBlocker.cs         goalie blocker and glove, hung on the stick positioner
+  GoalieEquipmentGrunt.cs       no grunt for a puck on goalie pads, blocker or glove
   BallModePatch.cs              puck physics flavour switch
   BoardColliderPatch.cs         soft boards / bounce
   Tweaks.PlayerBodyPatch.cs     custom torso mesh, clip brushes
   Tweaks.PuckPatch.cs           puck-side patches
   Tweaks.StickPatch.cs          stick-side patches
   SprintShoulderTrail.cs        sprint shoulder trail visual
+  PracticeSheets.cs             floor of the MaxPractice practice sheet under a point, by reflection
   ModMenuHub.cs                 shared Ponce mod-menu hub, no longer used by this mod (see below)
   ServerConfig.cs               nested JSON config (Dashfall / CompAdjust / CompTweaks / CompetitiveSkating)
-  DashFall.Theme.cs             shared design system: palette, geometry, widget factories
+  DashFall.Theme.cs             the look of the client UI: colours, sizes, widget factories
+  DashFall.Glass.cs             the game's glass, window fade and darkened rink, for the client UI
   DashFall.{Config,UI,HUD,Input,ClientRunner,RoleSuppression,ServerBridge,Parsing}.cs   DashFall-side runtime
   Companion.PluginCore.cs       companion (client-only) plugin
   Tweaks.PluginCore.cs          comp-tweaks plugin core
@@ -147,7 +183,7 @@ Targets `netstandard2.1`. The output DLL is auto-copied to the configured deploy
 References (resolved from `libs/`):
 
 - `0Harmony.dll`
-- `Puck.dll`, `Assembly-CSharp-firstpass.dll`
+- `Puck.dll`, `Puck.Core.dll`, `Puck.UI.dll`, `Assembly-CSharp-firstpass.dll`
 - Unity engine modules: `Core`, `Physics`, `Cloth`, `Audio`, `JSONSerialize`, `UIElements`, `UI`, `TextRendering`, `AssetBundle`
 - `Unity.Netcode.Runtime`, `Unity.Collections`, `Unity.InputSystem`, `Unity.TextMeshPro`
 - `DOTween`, `AYellowpaper.SerializedCollections`, `System.Memory`, `System.Text.Json`
@@ -155,6 +191,44 @@ References (resolved from `libs/`):
 ### Asset bundles
 
 `assets/compassets` and `assets/groin` are Unity-built AssetBundles consumed at plugin load. The `CompAssets/` directory contains the Unity project that produces them. Rebuild via *Assets > Build CompAssets Bundle* in Unity. The build target then copies the result to the deploy folder.
+
+## Game beta branch
+
+This branch (`oomtm-dev-claude-beta`) targets the Steam **beta** branch of Puck. `libs/` holds the beta's `Managed` assemblies and the project additionally references `Puck.Core.dll` and `Puck.UI.dll`, which the beta split out of `Puck.dll`. It does not build against B897/B1231 any more; the pre-beta mod stays on `oomtm-dev-claude`.
+
+The beta is a restructuring of the game code more than a behaviour change, so the port is a mapping:
+
+| Up to B1231 | Beta | Where the mod handles it |
+| --- | --- | --- |
+| `Manager.Instance` singletons | private static `instance` on `MonoBehaviourSingleton<T>` / `NetworkBehaviourSingleton<T>` | `MonoSingleton<T>.Instance`, `NetSingleton<T>.Instance` in [GameAccess.cs](src/GameAccess.cs) |
+| `PlayerManager.GetPlayers()`, `PuckManager.GetPucks()` | static `PlayerRegistry`, `PuckRegistry` | called directly; `GameAccess.GetSpawnedPlayers()` |
+| `EventManager.AddEventListener("Event_...", dict)` | `EventManager.Subscribe<T>(Action<T>)` with typed messages (`LevelSpawned`, `PlayerBodySpawned`, `PlayerGameStateChanged`, `ClientConnectedToServer`, ...) | each subscriber |
+| `body.Stamina.Value`, `body.IsSliding.Value` (public network variables) | get-only properties over private variables | reads use the property, writes use `SetStamina` / `SetSpeed` / `SetIsExtendedLeft` / `SetIsExtendedRight` |
+| `DashLeft()` / `DashRight()`, `TwistLeft()` / `TwistRight()`, `OnSlip`, `OnFall`, `OnStandUp`, `HandleInputs` | private `Dash(float)`, `Twist(float)` (-1 left, +1 right), `Slip`, `Fall`, `StandUp`, `ApplyInputs` | patches retargeted; calls go through `GameAccess` |
+| `Server_OnCollisionDeferred` | `Server_OnImpactReported` | [StickOnBodyCollisions.cs](src/StickOnBodyCollisions.cs) |
+| `GetInstanceID()` (int) | `GetEntityId()` (`EntityId`) | every id table in the mod |
+| `GoalController.Awake`, `PuckManager.Server_SpawnPucksForPhase`, `PuckManager.AddPuck` | `Goal.Awake`, `PuckManager.OnPucksForPhaseSpawnRequested`, `PuckRegistry.Add` (from `Puck.OnNetworkPostSpawn`) | [SmallPatches.cs](src/SmallPatches.cs) |
+| `BaseGameMode.OnGameStateChanged(old, new)`, `StandardGameMode.OnGoalScored` | `HandleGameStateChanged`, `HandleGoalScored` | [GoalNetTweaks.cs](src/GoalNetTweaks.cs), [GoalScoredSpeedPatch.cs](src/GoalScoredSpeedPatch.cs) |
+| `ReplayPlayer`, string replay event names | `ReplayPlayback`, `ReplayEventType` enum | [ReplayLegPads.cs](src/ReplayLegPads.cs) |
+| `UIManager.UIDocument`, `.Chat`, `.MainMenu`, `.PauseMenu` | `UIManager.RootVisualElement`; views are components on the UIManager object | `GetView<T>()` in `GameAccess` |
+| writing `UIState.IsMouseRequired` | `UIState` is rebuilt by UIManager every frame | `UiInputHold` (a prefix on the `GlobalStateManager.UIState` setter) |
+| `UIManager.OnAllChatActionPerformed` / `OnTeamChatActionPerformed` | `UINavigator.RequestChatInput` | [DashFall.ChatSuppress.cs](src/DashFall.ChatSuppress.cs) |
+| `NetworkingUtils` | `NetworkUtils` | `src/Net/` |
+| `AdminManager.IsSteamIdAdmin(steamId)` | `IsServerAdmin(clientId, steamId)` | [AdminConfigEditor.cs](src/AdminConfigEditor.cs) |
+| `Stick.Server_Teleport` | removed, nothing teleports | patch removed |
+| stamina rounded to its replicated byte on every change | stamina kept exact on the server | `StaminaRounding` in `GameAccess`, [StaminaPatch.cs](src/StaminaPatch.cs) |
+
+**Events for other mods.** The beta has no string-keyed events, so named events shared between mods (`Event_OnDive`, `oomtm450_ruleset`, `Event_CompetitiveAdjustments_OnArenaSync`) travel as `KeyValuePair<string, Dictionary<string, object>>`: the key is the old event name, the value the old payload. `ModEvents` in [GameAccess.cs](src/GameAccess.cs) wraps this with `TriggerEvent`, `AddEventListener` and `RemoveEventListener`, and is the same helper on the same channel as `Codebase.ModEvents` in the `beta` branch of the Ruleset mods, whose Ruleset and Stats mods listen for `oomtm450_ruleset` (`dive` + `duration`) and `Event_CompetitiveAdjustments_OnArenaSync` (`ArenaScaleWorldX/Y/Z`, `ArenaOffsetX/Y/Z`) through it.
+
+**What has been checked.** The mod compiles against the beta assemblies, every Harmony patch in the built DLL resolves against them (target method declared on the patched type, parameter names and types, `___field` injections), and every name looked up by reflection exists. Each patched game method was compared with its B1231 body. None of it has been run in the game, so prefab-level assumptions (child object names such as `Goal Post Collider`, the UI root's layout, the asset bundles built with the older Unity) still need an in-game pass.
+
+**Crouch trace.** `DebugCrouchTrace` (CompTweaks, off by default) is a diagnostic for a crouch that is slow to stand back up. It changes nothing in play. When on, the server logs lines tagged `[COMPADJUST][CrouchTrace]` for each player: every slide input change with how long it was held, how long the body then took to reach standing height again (`standing again`, or `STILL LOW` if it has not after 0.6 s), a `STOPPED RISING` line when the body stops short of standing, listing every collider around it, whose it is and whether physics lets the two touch, a `rise profile` line after every slide release, with the height, vertical speed, flat speed, drag, the vertical acceleration the game's hover and gravity do not account for (`extra`), held keys, body state, the puck and anything the body touches every 0.05 s for 1.2 s or until the next slide input, every tilt past the upright threshold, every slip with the call chain that asked for it, and how long balance took to recover ([CrouchTrace.cs](src/CrouchTrace.cs)).
+
+**Stamina trace.** `DebugStaminaTrace` (CompTweaks, off by default) is a diagnostic for a stamina regeneration rate that seems to have no effect. It changes nothing in play. When on, the server logs lines tagged `[COMPADJUST][StaminaTrace]`: `rates written` each time the stamina values go onto a body (at spawn, and on `/reload` or an admin edit), with which prefab the body is, the rate asked for, the rate the body then really holds, and whether the CompTweaks section is on; and `recovered` for every stretch of a second or more in which a player is not sprinting and the bar is not full, with how far the bar moved, in how much game time and real time, what the body's rate should have added, what was added, and what drains took off in the same stretch ([StaminaTrace.cs](src/StaminaTrace.cs)).
+
+**Speed trace.** `DebugSpeedTrace` (CompTweaks, off by default) is a diagnostic for a skater that loses too much speed after letting go of sprint. It changes nothing in play. When on, the server logs lines tagged `[COMPADJUST][SpeedTrace]`: `sprint OFF` the tick a player stops sprinting, with the speed, the inputs the server holds and every value the game's movement runs on for that body (caps, acceleration, drags, rigidbody damping); then one line every half second for four seconds with the speed, its change, how much of the change the game's own drag and acceleration account for, and how much they do not ([SpeedTrace.cs](src/SpeedTrace.cs)).
+
+**Slash trace.** `DebugSlashTrace` (CompTweaks, off by default) is a diagnostic for a stick that can still be slashed where it should not move. It changes nothing in play and only logs while `SlashDisabled` is on. The server logs lines tagged `[COMPADJUST][SlashTrace]`: once per stick, how it was measured (length from knob to blade tip, where the immovable part ends, its colliders, its rigidbody's collision detection mode); then, at most every five seconds for a stick that was struck on its immovable part, in how many physics steps it was not moved, in how many it was moved anyway and by how much, how many of those were put back, and how many were left alone because the stick also touched something that may move it (ice or boards, puck, a body, the movable part of a stick) or because the prediction the put-back relies on is not trusted ([Slash.cs](src/Slash.cs)).
 
 ## Configuration
 
@@ -169,11 +243,70 @@ Path: `Puck/Plugins/CompetitiveAdjustments/CompetitiveAdjustments.json`. Single 
 
 JSON line comments (`// ...`) are stripped on load.
 
+#### End-zone glass ramp
+
+`ArenaScaleY` makes the whole rink taller: boards, glass, goals and ceiling together, by one factor everywhere. The glass ramp is the other thing a real rink does, which is taller glass behind the nets only. Three `CompAdjust` fields, all needing `EnableArenaTweaks`:
+
+- `EndGlassExtraHeight`. How much taller the glass is at the end boards, in world units, applied on top of `ArenaScaleY`. `0` (the default) is the off switch, and the only one: at `0` the feature does not run at all, whatever the two positions below are set to. The glass, its dividers and the barrier collider are left exactly as they are, and the sync message to clients is the same bytes as before the feature existed. The rink is not built to real-world scale, so pick the value against the glass height the log reports rather than converting 2 ft.
+- `EndGlassRampStartZ`. Distance from centre ice, along the length of a vanilla rink, where the glass starts to rise. Defaults to `29.1`, measured on the stock rink. `0` means work it out instead: 69% of the way to the end boards, which is where the end-zone faceoff dots are on an NHL sheet.
+- `EndGlassRampEndZ`. Distance from centre ice where the full height is reached. Defaults to `30.4`. `0` means the end boards.
+
+Both positions are vanilla-rink numbers and follow `ArenaScaleZ` on their own. The rise is linear in distance along the rink, so it carries round the corners and is at full height along the whole end wall. The boards do not move: the glass is stretched from its bottom edge.
+
+The dividers between panes grow with the glass. They are not named after it, so they are recognised by shape instead: anything inside the rink that reaches into the ramped part and whose top edge sits at the top of the glass is treated as a fitting and stretched the same way. The log names what was picked up.
+
+Clients see it because the glass is redrawn from a deformed copy of its mesh ([ArenaEndGlass.cs](src/ArenaEndGlass.cs)). Servers enforce it with a wedge collider parented on top of the game's `Barrier Collider`, so it follows that object when the Ruleset mod lowers it; while the barrier is still at full height the wedge is up at the ceiling and changes nothing. The values travel as an optional tail on `PPKB/GoalTweaks`, so a client that predates the feature keeps its arena resize and simply draws normal glass.
+
+Look for the `End glass:` lines in `Logs\Puck.log`. They state which renderers were treated as glass, the glass height and ramp positions that were used, and whether the collider was built. If no glass is found the log lists what is under the level root instead. The last word on each client is one of two lines: `End glass: raised on this client`, with the number of vertices the ramp really moved and by how much, or a warning that starts `End glass: EndGlassExtraHeight is ... but the glass is NOT raised on this client:` followed by the reason. Both sides also log `Arena sync sent to clients` (server) and `Arena sync received from the server` (client) once per change, with the arena and end glass values that travelled, so a height that is in the config but not on screen can be traced to the side that dropped it. With the ramp on, `ArenaVisualMode` `batchroot` draws the arena through the `drawmesh` path, because a batch root can move vertices but not reshape them.
+
+#### Goalie blocker and glove
+
+Two separate `CompTweaks` features in one file ([GoalieGloveBlocker.cs](src/GoalieGloveBlocker.cs)). Each has its own switch and its own fields, and either can be on without the other. With both off nothing is built and the game is vanilla.
+
+Blocker, an upright board on the stick hand, in front of the stick. It is fixed to the stick: its face looks out square to the stick's line over the ice, which is forward with the stick where it starts, and it stays on that same side of the stick wherever the stick goes. Swing the stick round to the other side and the board comes round with it, to behind the stick. Sizes and offsets are metres in the board's own axes:
+
+- `EnableGoalieBlocker`. Off by default.
+- `GoalieBlockerSizeX/Y/Z`. Default `0.28, 0.52, 0.12`. X is the width, Y the height, Z the thickness. Keep Z at 0.1 or more: a thinner board lets a fast puck through between two physics steps.
+- `GoalieBlockerOffsetX/Y/Z`. From the shaft target, default `-0.10, -0.08, 0.10`. X is along the stick's line over the ice: positive toward the knob, negative toward the blade. Y is up, so a negative Y lowers the blocker. Z is out of the board's face, and is what puts it in front of the stick rather than on it.
+- `GoalieBlockerTilt`. Degrees, `-90..90`, default `15`. Leans the board about its own face. Positive carries its top toward the blade's side, which is to the left for a goalie whose blade rests on the left; negative leans it the other way; `0` is dead upright.
+
+Glove, a mitt on the other hand, held out to that side of the goalie like a hand. Sizes and offsets are metres in the goalie's own axes:
+
+- `EnableGoalieGlove`. Off by default.
+- `GoalieGloveSizeX/Y/Z`. Default `0.28, 0.50, 0.14`. X is the width, Y the height, Z the thickness front to back.
+- `GoalieGloveOffsetX/Y/Z`. Default `0.65, -0.05, 0.30`: where the glove sits with the stick at its starting aim. X is outward from the goalie's centre line, toward the glove's own side. Y is up from the height of the stick positioner's aim pivot. Z is forward from the centre line. A negative X puts the glove on the blocker's side.
+- `GoalieGloveReachUp`, `GoalieGloveReachDown`. `0..1.5` metres, default `0.45` and `0.70`. How far the glove rises with the stick lifted as far as it goes, and how far it drops with the stick pulled all the way down. In between it moves in proportion to how far the aim has gone toward that limit.
+- `GoalieGloveReachOut`. `0..1.5` metres, default `0.35`. How far the glove moves straight out to its own side with the stick aimed as far out to that side as it goes. The stick starts only about 12 degrees short of that limit, so it is a short push of the aim.
+- `GoalieGloveSwing`. `0..1`, default `0.5`. The fraction of the stick's sweep toward the other side that the glove's arm turns by. The glove itself does not turn with it: its face always points the way the goalie faces. Capped at 30 degrees whatever this is set to, so the glove stays on its own side with the stick all the way across. With this and all three reaches at `0` the glove stays at its offset whatever the stick does.
+
+Which hand is which. A stick whose aim rests to the left has its blade out to the left and its top hand on the right, so the blocker is on the right and the glove on the left. The other handedness is the mirror image. The side is read from the starting aim the game itself uses.
+
+Default sizes. The blocker is the NHL's largest legal one, 8 by 15 inches (0.20 by 0.38 m), times 1.4, because the game's goalie is built larger than life and a true-size board looked small on it. The glove is an NHL catching glove, 18 inches from heel to tip and about 9.5 across (0.46 by 0.24 m), times 1.1. Both were settled by eye from screenshots, not measured, and so were the three reaches: to change the overall size, scale all three numbers of a size together.
+
+Sizes are clamped to `0.02..1` and offsets to `-1.5..1.5`. Every field applies to goalies already on the ice on `/reload` or an admin editor save. These numbers changed meaning several times up to config version 39, so a file written by versions 33 to 38 has its blocker and glove sizes, offsets and `GoalieGloveSwing` reset to the defaults on load, with a log line saying so. The two switches are kept.
+
+How they are linked to the stick. The game's `StickPositioner` rotates an aim pivot by the stick aim input and from it places a blade target and a shaft target, which the stick's two handles are then pulled toward. It does this on every peer, not only the server. The blade target is also turned to the rotation the stick is pulled into. Each tick the blocker is placed on the shaft target, upright, facing along that rotation's level sideways direction, and the glove is moved by how far the aim pivot has turned from the starting aim: up or down for its pitch, straight out for yaw toward its own side, and its arm round by a fraction of yaw toward the other side. Both therefore move on every peer with no networking of their own, the same way leg pads do. The stick lags its targets, so the blocker is where the stick is being aimed, not exactly where the stick is at that instant.
+
+How they collide. Each is a box collider that joins the goalie's own rigidbody, and copies its layer, tag, physics material and contact flags from one of that goalie's leg pad colliders, so the puck and other players' sticks treat it as a pad. The goalie's own stick passes through both. The mitt is drawn as an ellipsoid inside its box; the puck hits the box. A swinging glove or blocker deflects the puck but adds no swing of its own to it, as with pads. Neither is ever placed into the ice: one that would dip below the surface is lifted until it clears, so a low glove cannot jack the goalie up.
+
+How they look. Code-built shapes in the team colour, using the leg pads' own material. If first person hides the pads it hides these too. The goalie wearing them sees their own pair at 50% opacity, so the play shows through; everyone else sees them solid. Switching the pad material to blended drew fully solid in game, so that copy uses the shader the game itself fades players with, the one a goalie sees opponents in the crease through. If that material cannot be reached it falls back to a flat unlit shader, and the client's `Logs\Puck.log` has one `Goalie glove/blocker: ... your own glove and blocker are drawn ...` line saying which was used.
+
+Limits:
+
+- Replays record where each stick was, not where it was aimed. In a replay the blocker is therefore placed from the replayed stick itself, and the glove from the aim worked back out of where that stick's blade is. The glove's replayed position is close to the live one, not identical: the stick trails its aim and gets knocked about, and the glove follows the stick there.
+- When the game fades a player's model (its `MeshGhoster`), these do not fade with it: that fade only covers what is drawn under the player mesh, and these hang on the stick positioner.
+- The extra colliders shift the goalie's centre of mass and inertia slightly. The server logs the before and after values once.
+- A client older than mod build 7 has no handler for the sync message and draws neither, so a server with either switch on asks such a client to update.
+
+The first time either is built, the server logs one `Goalie glove/blocker built from a leg pad on layer ...` line in `Logs\Puck.log`, naming the layer the pads are on and what it collides with. A warning follows it if the stick's aim ray cast can see that layer, which would make the stick aim at the goalie's own hands.
+
 ### Client config
 
 Per-user file owned by `DashFallMod.Client.DashFallConfigLoader`. The toggle UI writes back on every change.
 
 **Press F4 to open it.** The key is hardcoded and toggles the panel; ESC closes it. There are no on-screen buttons: the panel used to be reached through the shared Ponce mod-menu hub, and that entry point was removed, so [ModMenuHub.cs](src/ModMenuHub.cs) is still in the tree only because the other Ponce mods ship the same file. This mod no longer registers with it, which means its copy can never become the hub's primary runner. F4 was chosen because the rest of the family already had its own key: OWP is F1, MOTD is F2, MaxPractice is F3.
+
+**CURVE tab.** Shown between GOALIE and SERVER, for the Curved Stick mod: sliders for the heel, middle, toe and tip curve of the skater stick, the three goalie curves, and the blade length, over a live top-down drawing of the blade. The values are Curved Stick's own (`ClientConfig`, read and written through [CurvedStickBridge.cs](src/CurvedStickBridge.cs) by reflection, so this mod builds and runs without it and the tab then only says so), and nothing is sent until SAVE & APPLY. Typing `/curveui` in chat opens the panel straight on this tab; the command is handled on the client and is not sent to the server. There is no separate window or hotkey for it.
 
 Notable client-side options:
 
@@ -189,11 +322,11 @@ Notable client-side options:
 
 The minimap is always rescaled to match the arena and has no toggle: the map normalises dots against `UIMinimap.Bounds`, which follows the arena scale, so a vanilla minimap on a resized rink simply puts the dots in the wrong place. It is a no-op on a vanilla rink and on a vanilla server.
 
-Puck scale and the goalie leg pad offset are server state. They live in the client config as sync slots only, are not persisted, and have no settings rows.
+Puck scale, the goalie leg pad offset and the goalie leg pad scale are server state. They live in the client config as sync slots only, are not persisted, and have no settings rows. The goalie blocker and glove are server state too: a client holds what the server last sent in memory only, and has neither until the server sends it.
 
 ### Server to client sync
 
-When a client connects, `DashFall.ServerBridge` sends `PPKB/GoalTweaks` (arena and goal config) and `Tweaks.PluginCore` sends `CPT_sync_config` (physics plus companion-visible flags) via Netcode `CustomMessagingManager`. Receipt of `PPKB/GoalTweaks` flips `_hasSyncedTweaks=true` on the client. This is the single gate that authorises the client to apply server-side state. Clients without this gate stay fully vanilla.
+When a client connects, `DashFall.ServerBridge` sends `PPKB/GoalTweaks` (arena and goal config) and `Tweaks.PluginCore` sends `CPT_sync_padscale` (goalie leg pad scale, three floats) and `CPT_sync_gloveblocker` (goalie blocker and glove: two switches and seventeen floats) followed by `CPT_sync_config` (physics plus companion-visible flags) via Netcode `CustomMessagingManager`. Receipt of `PPKB/GoalTweaks` flips `_hasSyncedTweaks=true` on the client. This is the single gate that authorises the client to apply server-side state. Clients without this gate stay fully vanilla.
 
 ## Vanilla server safety
 

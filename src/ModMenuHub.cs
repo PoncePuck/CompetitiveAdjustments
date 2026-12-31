@@ -476,7 +476,7 @@ namespace PonceMods.Shared
     public class ModMenuHubRunner : MonoBehaviour
     {
         // UI state
-        private UITK.UIDocument _doc;
+        private UIManager _ui;   // owner of the UI root; the beta's UIManager exposes the root itself (no UIDocument)
         private UITK.VisualElement _lastRoot;
         private UITK.Button _mainMenuBtn;
         private UITK.Button _pauseMenuBtn;
@@ -520,7 +520,6 @@ namespace PonceMods.Shared
         private bool _savedCursorState = false;
         private CursorLockMode _prevLockState = CursorLockMode.None;
         private bool _prevCursorVisible = false;
-        private bool _prevMouseActive = false;
         
         // Throttling for expensive lookups
         private float _lastMenuHookTime = 0f;
@@ -603,8 +602,8 @@ namespace PonceMods.Shared
                 if (_cachedUIManager == null)
                     _cachedUIManager = FindFirstObjectByType<UIManager>(FindObjectsInactive.Include);
                 
-                _doc = _cachedUIManager != null ? _cachedUIManager.UIDocument : FindFirstObjectByType<UITK.UIDocument>(FindObjectsInactive.Include);
-                var root = _doc?.rootVisualElement;
+                _ui = _cachedUIManager;
+                var root = _ui?.RootVisualElement;
                 if (root == null) return;
                 
                 if (_lastRoot != root)
@@ -632,8 +631,8 @@ namespace PonceMods.Shared
         {
             if (root == null || _buttonsWired) return;
             
-            var main = MonoBehaviourSingleton<UIManager>.Instance?.MainMenu;
-            var pause = MonoBehaviourSingleton<UIManager>.Instance?.PauseMenu;
+            var main = MonoSingleton<UIManager>.Instance.GetView<UIMainMenu>();
+            var pause = MonoSingleton<UIManager>.Instance.GetView<UIPauseMenu>();
             
             // MAIN menu button
             if (main != null && _fiMainSettings != null && _mainMenuBtn == null)
@@ -740,7 +739,7 @@ namespace PonceMods.Shared
             if (_panelBuilt || _modPanel != null) return;
             if (root == null) return;
             
-            var attachRoot = _doc?.rootVisualElement ?? root;
+            var attachRoot = _ui?.RootVisualElement ?? root;
             
             // Remove any existing elements
             attachRoot.Q<UITK.VisualElement>("ModMenuHub_Backdrop")?.RemoveFromHierarchy();
@@ -959,14 +958,7 @@ namespace PonceMods.Shared
             if (_modPanel == null) return;
             
             // Save cursor state
-            var ui = MonoBehaviourSingleton<UIManager>.Instance;
-            if (ui != null)
-            {
-                _prevMouseActive = GlobalStateManager.UIState.IsMouseRequired;
-                var uiState = GlobalStateManager.UIState;
-                uiState.IsMouseRequired = true;
-                GlobalStateManager.UIState = uiState;
-            }
+            UiInputHold.Acquire(this);
             _prevLockState = UnityEngine.Cursor.lockState;
             _prevCursorVisible = UnityEngine.Cursor.visible;
             _savedCursorState = true;
@@ -979,8 +971,8 @@ namespace PonceMods.Shared
             
             // Also explicitly hide MOD HUB buttons by querying for them directly
             // (instance variables may not be set if another mod instance created the button)
-            var main = MonoBehaviourSingleton<UIManager>.Instance?.MainMenu;
-            var pause = MonoBehaviourSingleton<UIManager>.Instance?.PauseMenu;
+            var main = MonoSingleton<UIManager>.Instance.GetView<UIMainMenu>();
+            var pause = MonoSingleton<UIManager>.Instance.GetView<UIPauseMenu>();
             if (main != null && _fiMainSettings != null)
             {
                 var refBtn = _fiMainSettings.GetValue(main) as UITK.Button;
@@ -995,7 +987,7 @@ namespace PonceMods.Shared
             }
             
             // Bring to front
-            var root = _doc?.rootVisualElement ?? _lastRoot;
+            var root = _ui?.RootVisualElement ?? _lastRoot;
             if (root != null)
             {
                 _modBackdrop?.RemoveFromHierarchy();
@@ -1028,11 +1020,13 @@ namespace PonceMods.Shared
             // Restore cursor state
             if (_savedCursorState)
             {
-                var uiState = GlobalStateManager.UIState;
-                uiState.IsMouseRequired = _prevMouseActive;
-                GlobalStateManager.UIState = uiState;
-                UnityEngine.Cursor.lockState = _prevLockState;
-                UnityEngine.Cursor.visible = _prevCursorVisible;
+                // When the game recomputes its UI state it also drives the cursor from it, so
+                // the snapshot is only replayed when that did not happen.
+                if (!UiInputHold.Release(this))
+                {
+                    UnityEngine.Cursor.lockState = _prevLockState;
+                    UnityEngine.Cursor.visible = _prevCursorVisible;
+                }
                 _savedCursorState = false;
             }
             
@@ -1071,9 +1065,6 @@ namespace PonceMods.Shared
                 // On ice: lock cursor and hide it (game state)
                 UnityEngine.Cursor.lockState = CursorLockMode.Locked;
                 UnityEngine.Cursor.visible = false;
-                var uiState = GlobalStateManager.UIState;
-                uiState.IsMouseRequired = false;
-                GlobalStateManager.UIState = uiState;
             }
             else if (isConnectedToServer)
             {
@@ -1125,7 +1116,7 @@ namespace PonceMods.Shared
             int count = 0;
             
             // Main menu buttons only
-            var main = MonoBehaviourSingleton<UIManager>.Instance?.MainMenu;
+            var main = MonoSingleton<UIManager>.Instance.GetView<UIMainMenu>();
             if (main != null && _fiMainSettings != null)
             {
                 var refBtn = _fiMainSettings.GetValue(main) as UITK.Button;
@@ -1144,7 +1135,7 @@ namespace PonceMods.Shared
             }
             
             // Pause menu buttons only
-            var pause = MonoBehaviourSingleton<UIManager>.Instance?.PauseMenu;
+            var pause = MonoSingleton<UIManager>.Instance.GetView<UIPauseMenu>();
             if (pause != null && _fiPauseSettings != null)
             {
                 var refBtn = _fiPauseSettings.GetValue(pause) as UITK.Button;

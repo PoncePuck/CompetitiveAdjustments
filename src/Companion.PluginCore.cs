@@ -65,8 +65,7 @@ namespace CompetitiveCompanion
                 HarmonyPatchHelper.PatchNamespaces(CCHarmony, "CompetitiveCompanion");
                 Debug.Log($"[{CompetitiveAdjustments.SharedConstants.MOD_NAME}] Harmony patching complete.");
 
-                EventManager.AddEventListener("Event_Client_OnClientStarted", LoadSyncHandler);
-                EventManager.AddEventListener("Event_OnClientStarted", LoadSyncHandler);
+                EventManager.Subscribe<ClientStarted>(OnClientStarted);
                 EventListenersPresent = true;
 
                 // Try immediately in case the startup event already fired before this plugin enabled.
@@ -99,8 +98,7 @@ namespace CompetitiveCompanion
 
                 if (EventListenersPresent)
                 {
-                    EventManager.RemoveEventListener("Event_Client_OnClientStarted", LoadSyncHandler);
-                    EventManager.RemoveEventListener("Event_OnClientStarted", LoadSyncHandler);
+                    EventManager.Unsubscribe<ClientStarted>(OnClientStarted);
                 }
                 UnloadSyncHandler();
 
@@ -113,7 +111,9 @@ namespace CompetitiveCompanion
             }
         }
 
-        public static void LoadSyncHandler(Dictionary<string, object> message = null)
+        private static void OnClientStarted(ClientStarted _) => LoadSyncHandler();
+
+        public static void LoadSyncHandler()
         {
             try
             {
@@ -123,6 +123,11 @@ namespace CompetitiveCompanion
                     return;
                 }
                 
+                // Before the main handler: the server sends the pad scale first, and both
+                // must be listening by the time the request below is answered.
+                DashFallMod.GoaliePadScale.ClientRegister(NetworkManager.Singleton.CustomMessagingManager);
+                DashFallMod.GoaliePadOffset.ClientRegister(NetworkManager.Singleton.CustomMessagingManager);
+                DashFallMod.GoalieGloveBlocker.ClientRegister(NetworkManager.Singleton.CustomMessagingManager);
                 NetworkManager.Singleton.CustomMessagingManager.RegisterNamedMessageHandler(CMM_SYNC_CONFIG, ReceiveMessage);
                 Debug.Log($"[{CompetitiveAdjustments.SharedConstants.MOD_NAME}] Registered config sync message handler");
                 RequestConfigSyncFromServer("LoadSyncHandler");
@@ -165,6 +170,9 @@ namespace CompetitiveCompanion
             var cmm = NetworkManager.Singleton?.CustomMessagingManager;
             if (cmm != null)
             {
+                DashFallMod.GoaliePadScale.ClientUnregister(cmm);
+                DashFallMod.GoaliePadOffset.ClientUnregister(cmm);
+                DashFallMod.GoalieGloveBlocker.ClientUnregister(cmm);
                 try { cmm.UnregisterNamedMessageHandler(CMM_SYNC_CONFIG); }
                 catch (Exception e) { Debug.LogWarning($"[{CompetitiveAdjustments.SharedConstants.MOD_NAME}] UnloadSyncHandler unregister failed: {e.Message}"); }
             }
@@ -173,6 +181,9 @@ namespace CompetitiveCompanion
             // act on one, and the retry loop is what makes sure it asks for it.
             HasReceivedConfigSync = false;
             ResetPuckScale();
+            DashFallMod.GoaliePadScale.ResetSynced();
+            DashFallMod.GoaliePadOffset.ResetSynced();
+            DashFallMod.GoalieGloveBlocker.ResetSynced();
         }
 
         public static void ResetPuckScale()
@@ -200,8 +211,35 @@ namespace CompetitiveCompanion
                 "defaults here rather than be set from misread values. Update the mod on BOTH the server and the client.");
         }
 
+        /// <summary>
+        /// Puts a CLIENT's CompTweaks section back to its defaults when the session ends.
+        /// </summary>
+        /// <remarks>
+        /// On a client that section is a mirror of what the server sent: the pad offset and
+        /// the flags UnpackBools writes. Nothing cleared it between sessions, and unlike
+        /// CompAdjustEffective, CompTweaksEffective is not gated on a sync having arrived,
+        /// so a vanilla server joined after a modded one was drawn with the previous
+        /// server's pad offset and body flags. Never call this on a server, where the
+        /// section is the operator's real config.
+        /// </remarks>
+        public static void ResetCompTweaksMirror()
+        {
+            var mirror = CompetitiveAdjustments.ConfigManager.Config?.CompTweaks;
+            if (mirror == null) return;
+
+            var defaults = new CompetitiveAdjustments.CompTweaksConfig();
+            mirror.ButterflyPadOffset = defaults.ButterflyPadOffset;
+            CompetitivePuckTweaks.src.ConfigSyncPackage.UnpackBools(
+                CompetitivePuckTweaks.src.ConfigSyncPackage.PackBools(defaults), mirror);
+        }
+
         private static void ReceiveMessage(ulong senderId, FastBufferReader messagePayload)
         {
+            // Server to client only. Every other handler of that kind checks who sent it;
+            // this one did not, and it is registered on a listen host too, so any client
+            // could send the host a package and have it written into the live server config.
+            if (!PoncePuck.Keybinds.ServerBridge.FromServer(senderId, CMM_SYNC_CONFIG)) return;
+
             if (config == null)
             {
                 config = DashFallConfigLoader.ClientConfig ?? new DashFallClientConfig();
@@ -234,24 +272,53 @@ namespace CompetitiveCompanion
                 // player's own preferences and deliberately does NOT persist the server's
                 // puck shape. Writing that to disk meant the next launch started with the
                 // last server's puck before any sync had happened.
-                DashFallConfigLoader.SaveClientConfig(config);
+                //
+                // And for that same reason there is normally nothing to write: nothing this
+                // message carries is persisted. The save used to run on every sync, which is
+                // every puck spawn, as a synchronous file write on the main thread. It is
+                // kept only for the one case where it did something, a config object the
+                // loader does not hold yet.
+                if (!ReferenceEquals(config, DashFallConfigLoader.ClientConfig))
+                    DashFallConfigLoader.SaveClientConfig(config);
 
-                // Mirror into CompTweaks as well: that is the field the leg pad
-                // patch reads on both roles, and it is what keeps the client's pad
-                // collider on the same marker position the server is using.
-                var ctMirror = CompetitiveAdjustments.ConfigManager.Config?.CompTweaks;
-                if (ctMirror != null) ctMirror.ButterflyPadOffset = receivedPackage.LegPadOffset;
+                // A listen host receives its own broadcast, through NGO's loopback. On a
+                // CLIENT the config sections below are a display mirror of what the server
+                // said, so overwriting them is the point. On a server they ARE the config,
+                // and the package is built from the Effective sections, which collapse to
+                // defaults when EnableCompTweaks / EnableCompAdjust is off. Writing that back
+                // replaced the operator's saved flags with defaults in the live config, and
+                // the next admin-editor save put the loss on disk. GoalNetTweaks
+                // .SetSyncedTweaks has the same guard for the same reason.
+                var nmRole = NetworkManager.Singleton;
+                bool isServer = nmRole != null && nmRole.IsServer;
+
+                if (!isServer)
+                {
+                    // Mirror into CompTweaks as well: that is the field the leg pad
+                    // patch reads on both roles, and it is what keeps the client's pad
+                    // collider on the same marker position the server is using.
+                    var ctMirror = CompetitiveAdjustments.ConfigManager.Config?.CompTweaks;
+                    if (ctMirror != null) ctMirror.ButterflyPadOffset = receivedPackage.LegPadOffset;
+                }
                 // Pads that already ran Awake were positioned before this arrived.
                 DashFallMod.PlayerLegPadPatch.ReapplyAll();
 
-                // Unpack CompTweaks bool flags into the central config so the UI can display them
-                CompetitivePuckTweaks.src.ConfigSyncPackage.UnpackBools(
-                    receivedPackage.BoolFlags,
-                    CompetitiveAdjustments.ConfigManager.Config.CompTweaks);
+                if (!isServer)
+                {
+                    // Unpack CompTweaks bool flags into the central config so the UI can display them
+                    CompetitivePuckTweaks.src.ConfigSyncPackage.UnpackBools(
+                        receivedPackage.BoolFlags,
+                        CompetitiveAdjustments.ConfigManager.Config.CompTweaks);
 
-                // Unpack CompAdjust config so client visuals match the server
-                var df = CompetitiveAdjustments.ConfigManager.Config?.CompAdjust;
-                CompetitivePuckTweaks.src.ConfigSyncPackage.UnpackDashfall(receivedPackage, df);
+                    // Unpack CompAdjust config so client visuals match the server
+                    var df = CompetitiveAdjustments.ConfigManager.Config?.CompAdjust;
+                    CompetitivePuckTweaks.src.ConfigSyncPackage.UnpackDashfall(receivedPackage, df);
+                }
+                else
+                {
+                    // The one part of the unpack that is replicated state, not config.
+                    CompetitivePuckTweaks.src.ConfigSyncPackage.ApplyWrapStatus(receivedPackage);
+                }
 
                 // Re-derive the wire range NOW. The unpack above may have just changed
                 // WrapSync.ServerIsWrapping, and that decides whether this client's decode
@@ -280,19 +347,13 @@ namespace CompetitiveCompanion
                 Debug.Log($"[{CompetitiveAdjustments.SharedConstants.MOD_NAME}] Synced server config (PuckScale={receivedPackage.PuckScale}, LegPadOffset={receivedPackage.LegPadOffset}, flags=0x{receivedPackage.BoolFlags:X4})");
                 
                 // Apply the puck scale to any existing pucks immediately
-                if (PuckManager.Instance != null)
+                IReadOnlyList<Puck> pucks = PuckRegistry.GetPucks();
+                UnityEngine.Vector3 puckScale = CompetitivePuckTweaks.src.PuckPatch.GetSyncedPuckScaleVector();
+                Debug.Log($"[{CompetitiveAdjustments.SharedConstants.MOD_NAME}] Applying puck scale {puckScale} to {pucks.Count} existing pucks");
+                foreach (Puck puck in pucks)
                 {
-                    List<Puck> pucks = PuckManager.Instance.GetPucks();
-                    if (pucks != null)
-                    {
-                        UnityEngine.Vector3 puckScale = CompetitivePuckTweaks.src.PuckPatch.GetSyncedPuckScaleVector();
-                        Debug.Log($"[{CompetitiveAdjustments.SharedConstants.MOD_NAME}] Applying puck scale {puckScale} to {pucks.Count} existing pucks");
-                        foreach (Puck puck in pucks)
-                        {
-                            if (puck == null) continue;
-                            puck.transform.localScale = puckScale;
-                        }
-                    }
+                    if (puck == null) continue;
+                    puck.transform.localScale = puckScale;
                 }
             }
             catch (Exception e)

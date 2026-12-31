@@ -74,11 +74,11 @@ namespace CompetitivePuckTweaks.src {
         // ice Y — works the same regardless of rink level or arena rescale
         // (CA's own ArenaTweaks feature), since it is built from wherever
         // THIS puck actually was the last time it was genuinely grounded.
-        private static readonly LockDictionary<int, float> _lastGroundedY = new LockDictionary<int, float>();
+        private static readonly LockDictionary<EntityId, float> _lastGroundedY = new LockDictionary<EntityId, float>();
 
         internal static void ForgetPuck(Puck puck) {
             if (puck == null) return;
-            _lastGroundedY.Remove(puck.GetInstanceID());
+            _lastGroundedY.Remove(puck.GetEntityId());
         }
 
         [HarmonyPostfix]
@@ -97,7 +97,7 @@ namespace CompetitivePuckTweaks.src {
             var rb = puck.Rigidbody;
             if (rb == null) return;
 
-            int id = puck.GetInstanceID();
+            EntityId id = puck.GetEntityId();
             if (puck.IsGrounded) _lastGroundedY[id] = puck.transform.position.y;
 
             float multiplier = PluginCore.config.PuckGravityMultiplier;
@@ -254,13 +254,25 @@ namespace CompetitivePuckTweaks.src {
             if (_puck != null && _puck.IsGrounded) {
                 _velocityAtLastGrounded = _velocityBeforeStep;
                 float maxVertical = PluginCore.config.PuckMaxLaunchVerticalSpeed;
-                _effectiveMaxVerticalThisFlight = maxVertical * UnityEngine.Random.Range(0.7f, 1.0f);
+                // No roll while the cap is off (0, the default): the product is 0 either way.
+                _effectiveMaxVerticalThisFlight = maxVertical > 0f
+                    ? maxVertical * UnityEngine.Random.Range(0.7f, 1.0f)
+                    : 0f;
             }
         }
+
+        // True when at least one of the two contact mechanics below is switched on. With
+        // both at their no-op defaults the handlers used to run anyway, for every stick
+        // contact on every tick: a component lookup, and then a write of the puck's
+        // velocity that was meant to be the value it already had, but is computed as
+        // before + (now - before) and so can differ from it in the last bit.
+        private bool AnyContactMechanicOn() =>
+            PluginCore.config.PuckMinDeliberateContactSpeed > 0f || _effectiveMaxVerticalThisFlight > 0f;
 
         private void OnCollisionEnter(Collision collision) {
             if (NetworkManager.Singleton == null || !NetworkManager.Singleton.IsServer) return;
             if (_rb == null) return;
+            if (!AnyContactMechanicOn()) return;
             Stick stick;
             if (!collision.gameObject.TryGetComponent<Stick>(out stick)) return;
 
@@ -277,6 +289,7 @@ namespace CompetitivePuckTweaks.src {
         private void OnCollisionStay(Collision collision) {
             if (NetworkManager.Singleton == null || !NetworkManager.Singleton.IsServer) return;
             if (_rb == null) return;
+            if (!AnyContactMechanicOn()) return;
             Stick stick;
             if (!collision.gameObject.TryGetComponent<Stick>(out stick)) return;
 

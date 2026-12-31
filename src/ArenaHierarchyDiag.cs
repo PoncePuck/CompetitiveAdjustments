@@ -45,12 +45,12 @@ namespace CompetitiveAdjustments
             // Top-level scene roots = transforms with no parent. Summarise each so the arena
             // and hangar roots are easy to spot.
             Log("--- SCENE ROOT OBJECTS ---");
-            var seenRoots = new HashSet<int>();
+            var seenRoots = new HashSet<EntityId>();
             foreach (var tr in Object.FindObjectsByType<Transform>(FindObjectsSortMode.None))
             {
                 if (tr == null) continue;
                 var root = tr.root;
-                if (root == null || !seenRoots.Add(root.GetInstanceID())) continue;
+                if (root == null || !seenRoots.Add(root.GetEntityId())) continue;
                 int rends = root.GetComponentsInChildren<Renderer>(true).Length;
                 int cols = root.GetComponentsInChildren<Collider>(true).Length;
                 Log($"  ROOT '{root.name}' active={root.gameObject.activeInHierarchy} children={root.childCount} descRenderers={rends} descColliders={cols} localScale={V(root.localScale)} worldPos={V(root.position)}");

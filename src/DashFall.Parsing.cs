@@ -38,13 +38,28 @@ namespace DashFallMod.Client
 
         public override string ToString()
         {
-            var sb = new StringBuilder();
-            if (Ctrl) sb.Append("Ctrl+");
-            if (Shift) sb.Append("Shift+");
-            if (Alt) sb.Append("Alt+");
+            var parts = new List<string>();
+            if (Ctrl) parts.Add("Ctrl");
+            if (Shift) parts.Add("Shift");
+            if (Alt) parts.Add("Alt");
             if (Keys != null)
-                sb.Append(string.Join("+", Keys.Select(k => GetFriendlyKeyName(k)).ToArray()));
-            return sb.ToString();
+                for (int i = 0; i < Keys.Length; i++) parts.Add(GetFriendlyKeyName(Keys[i]));
+            return string.Join("+", parts.ToArray());
+        }
+
+        /// <summary>
+        /// True when this chord is <paramref name="smaller"/> plus at least one more key or
+        /// modifier: Ctrl+C contains C, and Ctrl+Shift+C contains Ctrl+C.
+        /// </summary>
+        public bool Contains(KeyChord smaller)
+        {
+            if ((smaller.Ctrl && !Ctrl) || (smaller.Shift && !Shift) || (smaller.Alt && !Alt)) return false;
+
+            int mine = Keys?.Length ?? 0, theirs = smaller.Keys?.Length ?? 0;
+            for (int i = 0; i < theirs; i++)
+                if (mine == 0 || Array.IndexOf(Keys, smaller.Keys[i]) < 0) return false;
+
+            return mine > theirs || (Ctrl && !smaller.Ctrl) || (Shift && !smaller.Shift) || (Alt && !smaller.Alt);
         }
         
         private static string GetFriendlyKeyName(KeyCode k)
@@ -78,6 +93,7 @@ namespace DashFallMod.Client
             switch (k)
             {
                 case KeyCode.Space: case KeyCode.Tab: case KeyCode.Escape:
+                case KeyCode.CapsLock:
                 case KeyCode.LeftShift: case KeyCode.RightShift:
                 case KeyCode.LeftControl: case KeyCode.RightControl:
                 case KeyCode.LeftAlt: case KeyCode.RightAlt:
@@ -166,6 +182,8 @@ namespace DashFallMod.Client
             if (string.Equals(s, "Mouse4", StringComparison.OrdinalIgnoreCase)) { key = KeyCode.Mouse3; return true; }
             if (string.Equals(s, "Mouse5", StringComparison.OrdinalIgnoreCase)) { key = KeyCode.Mouse4; return true; }
 
+            if (s.Equals("CAPS", StringComparison.OrdinalIgnoreCase)) { key = KeyCode.CapsLock; return true; }
+
             if (s.Equals("LCTRL", StringComparison.OrdinalIgnoreCase)) { key = KeyCode.LeftControl; return true; }
             if (s.Equals("RCTRL", StringComparison.OrdinalIgnoreCase)) { key = KeyCode.RightControl; return true; }
             if (s.Equals("LSHIFT", StringComparison.OrdinalIgnoreCase)) { key = KeyCode.LeftShift; return true; }
@@ -252,6 +270,7 @@ namespace DashFallMod.Client
                 case KeyCode.Space: path = "<Keyboard>/space"; return true;
                 case KeyCode.Tab: path = "<Keyboard>/tab"; return true;
                 case KeyCode.Escape: path = "<Keyboard>/escape"; return true;
+                case KeyCode.CapsLock: path = "<Keyboard>/capsLock"; return true;
                 case KeyCode.LeftShift: path = "<Keyboard>/leftShift"; return true;
                 case KeyCode.RightShift: path = "<Keyboard>/rightShift"; return true;
                 case KeyCode.LeftControl: path = "<Keyboard>/leftCtrl"; return true;

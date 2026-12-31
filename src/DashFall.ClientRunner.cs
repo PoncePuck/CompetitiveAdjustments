@@ -4,6 +4,7 @@ using System;
 using System.Collections;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using UnityEngine;
 using UITK = UnityEngine.UIElements;
 
@@ -22,11 +23,25 @@ namespace DashFallMod.Client
         public static bool IsPanelOpenStatic =>
             _instance != null && _instance.IsDashFallPanelOpen;
 
+        /// <summary>
+        /// True while one of this mod's windows is up, the panel or the version popup, which is
+        /// when the rink behind it is darkened (WindowDimView).
+        /// </summary>
+        internal static bool IsWindowUpStatic =>
+            _instance != null && (_instance._panelVisible || _instance._versionBackdrop != null);
+
+        /// <summary>
+        /// True once the game does that darkening for us. Until then a window's own backdrop does.
+        /// Kept here and not on WindowDimView, so that asking is safe even when an update has
+        /// broken that class.
+        /// </summary>
+        internal static bool GameDimsRink;
+
         // UI elements. There are no on-screen entry points any more: the panel is opened
         // and closed with F4 only (see TickPanelHotkeys), so nothing here has to survive
         // a menu rebuild except the UIDocument root the panel is parented to.
         private UITK.VisualElement _lastRoot;
-        private UITK.UIDocument _doc;
+        private UIManager _ui;   // owner of the UI root; the beta's UIManager exposes the root itself (no UIDocument)
         private UIManager _cachedUIManager; // Cache to avoid expensive lookups
 
         private float _nextUIProbeAt = 0f;
@@ -92,13 +107,19 @@ namespace DashFallMod.Client
             PoncePuck.Keybinds.ServerBridge.OnFullConfigReceived += OnFullConfigReceived;
             PoncePuck.Keybinds.ServerBridge.OnAdminAuthResult += OnAdminAuthResult;
 
-            EventManager.AddEventListener("Event_Everyone_OnLevelSpawned", OnLevelSpawnedForMinimap);
+            EventManager.Subscribe<LevelSpawned>(OnLevelSpawnedForMinimap);
             // OnClientStopped is bound lazily in Update (TryBindClientStopped): the runner is
             // created at mod-enable, when NetworkManager.Singleton may not exist yet, so a
             // one-shot null-gated subscribe here would silently skip disconnect cleanup.
             DashFallMod.GoalNetTweaks.OnTweaksSynced += OnTweaksSynced;
 
+            try { AddDimView(); }
+            catch (Exception e) { ConfigManager.Dbg("The game does not darken the rink for this mod: " + e.Message); }
         }
+
+        // In a method of its own, so that a class the game no longer supports fails in the try above.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private void AddDimView() => gameObject.AddComponent<WindowDimView>();
 
         private void OnServerFeaturesReceived()
         {
@@ -110,11 +131,9 @@ namespace DashFallMod.Client
                 Stances.Enabled = features.GoalieStancesEnabled;
             }
             
-            // Refresh the UI to show enabled/disabled states. Gated on the logical open flag rather
-            // than the panel's display, which disagree while a rebind overlay has the panel hidden.
-            // The extra _isCapturing check is not redundant with it: rebuilding the rows mid-capture
-            // would detach the very BIND button _captureButton still points at, so the refresh is
-            // deferred to the end of the capture instead.
+            // Refresh the UI to show enabled/disabled states. The _isCapturing check is not
+            // redundant with the open one: rebuilding the rows mid-capture would detach the very
+            // BIND button _captureButton still points at.
             if (IsDashFallPanelOpen && !_isCapturing)
             {
                 RefreshActionsUI();
@@ -124,7 +143,7 @@ namespace DashFallMod.Client
             OnJoinedModdedServer();
         }
 
-        private void OnLevelSpawnedForMinimap(System.Collections.Generic.Dictionary<string, object> _)
+        private void OnLevelSpawnedForMinimap(LevelSpawned _)
         {
             // One-shot scene-hierarchy dump for planning the base-game arena+hangar resize.
             CompetitiveAdjustments.ArenaHierarchyDiag.ResetOneShot();
@@ -156,9 +175,11 @@ namespace DashFallMod.Client
 
         private void OnClientStopped(bool isHost)
         {
-            // Unsubscribe immediately so any in-flight OnTweaksSynced calls
-            // (fired before Object.Destroy runs OnDestroy) can't re-apply patches.
-            DashFallMod.GoalNetTweaks.OnTweaksSynced -= OnTweaksSynced;
+            // OnTweaksSynced stays subscribed. It used to be dropped here, on the idea that
+            // this runner was about to be destroyed, but the runner is DontDestroyOnLoad
+            // and outlives the session, and the only subscribe is in Awake. From the second
+            // connection on, an arena sync that arrived before the minimap existed never
+            // got its retry. OnDestroy is where the handler comes off.
             ResetMinimapScale();
             GoalNetTweaks.RemoveNetworkBoundsPatches();
             // The session is over, so per-connection chunk state is finally safe to drop.
@@ -175,6 +196,28 @@ namespace DashFallMod.Client
             // settings, and without this the retry loop would consider the job already done
             // and the client would carry the last server's FreeBlade/ball mode/wrap status.
             CompetitiveCompanion.PluginCore.ResetConfigSyncState();
+            // What the last server said, for the same reason. The features, the mirrored
+            // full config and the editor unlock were only ever cleared when the mod was
+            // disabled, so the next server (vanilla or not) was shown with the previous
+            // one's feature flags, its config in the SERVER tab and the editor unlocked.
+            PoncePuck.Keybinds.ServerBridge.ResetClientFeatures();
+            // The rest is for a client that was NOT the host. A host's own next session
+            // starts from the same config, and its server half reads these same values
+            // when it spawns pucks, before the first sync of that session has come round.
+            if (!isHost)
+            {
+                // The puck the last server asked for, which every puck spawn applies.
+                CompetitiveCompanion.PluginCore.ResetPuckScale();
+                // On a client the CompTweaks section is only a mirror of the server's, and
+                // the pad offset and body flags in it are drawn from.
+                CompetitiveCompanion.PluginCore.ResetCompTweaksMirror();
+            }
+            // The next server may be vanilla or predate the pad scale message, and either
+            // way sends nothing to undo this one's pads.
+            try { GoaliePadScale.ResetSynced(); } catch (Exception e) { ConfigManager.Dbg("GoaliePadScale.ResetSynced failed: " + e.Message); }
+            try { GoaliePadOffset.ResetSynced(); } catch (Exception e) { ConfigManager.Dbg("GoaliePadOffset.ResetSynced failed: " + e.Message); }
+            // Same for its glove and blocker: nothing the next server sends takes them off.
+            try { GoalieGloveBlocker.ResetSynced(); } catch (Exception e) { ConfigManager.Dbg("GoalieGloveBlocker.ResetSynced failed: " + e.Message); }
             // Drop per-body InstanceID-keyed state. PlayerBodyV2.OnNetworkDespawn
             // normally clears these per-player on disconnect, but a hard session
             // teardown skips OnNetworkDespawn and these IDs are never reused
@@ -232,9 +275,9 @@ namespace DashFallMod.Client
 
         private static void WarnMinimapReflectionOnce(string detail)
         {
-            CompetitiveAdjustments.ConfigManager.Log("Minimap rescaling unavailable: " + detail);
             if (_warnedMinimapReflectionFailed) return;
             _warnedMinimapReflectionFailed = true;
+            CompetitiveAdjustments.ConfigManager.Log("Minimap rescaling unavailable: " + detail);
             Debug.LogWarning($"[COMPADJUST] Minimap rescaling disabled ({detail}) -- a game update likely changed UIMinimap. Using the vanilla minimap.");
         }
 
@@ -252,8 +295,18 @@ namespace DashFallMod.Client
             // turned off mid-session, or joined a vanilla server after a modded one).
             var level = UnityEngine.Object.FindObjectsByType<Level>(FindObjectsSortMode.None).FirstOrDefault();
             if (level != null) uiMinimap.Bounds = level.Bounds;
-            CompetitiveAdjustments.ConfigManager.Log("Minimap scale reset to default.");
+            if (_lastMinimapLogKey != MinimapLogKeyReset)
+            {
+                _lastMinimapLogKey = MinimapLogKeyReset;
+                CompetitiveAdjustments.ConfigManager.Log("Minimap scale reset to default.");
+            }
         }
+
+        // What the minimap was last logged as being set to. Both minimap messages are
+        // written when this changes rather than on every apply: the apply runs on every
+        // arena re-apply, which a body spawn is enough to trigger.
+        private const int MinimapLogKeyReset = 1;
+        private int _lastMinimapLogKey;
 
         // Synchronous: applies or resets minimap scale right now, no yield.
         // Used by RefreshMinimap, which GoalNetTweaks calls after an arena resize, so the
@@ -313,7 +366,20 @@ namespace DashFallMod.Client
                 uiMinimap.Bounds = new UnityEngine.Bounds(
                     new UnityEngine.Vector3(vb.center.x * scaleX, vb.center.y, vb.center.z * scaleZ),
                     new UnityEngine.Vector3(vb.size.x * scaleX, vb.size.y, vb.size.z * scaleZ));
-                Debug.Log($"[COMPADJUST] Minimap bounds scaled to size {uiMinimap.Bounds.size} (arena {scaleX:F2}x{scaleZ:F2}); map element stays at user size {baseScale:F2}.");
+                int logKey;
+                unchecked
+                {
+                    logKey = uiMinimap.Bounds.size.GetHashCode();
+                    logKey = logKey * 397 ^ scaleX.GetHashCode();
+                    logKey = logKey * 397 ^ scaleZ.GetHashCode();
+                    logKey = logKey * 397 ^ baseScale.GetHashCode();
+                    if (logKey == 0 || logKey == MinimapLogKeyReset) logKey = 2;
+                }
+                if (logKey != _lastMinimapLogKey)
+                {
+                    _lastMinimapLogKey = logKey;
+                    Debug.Log($"[COMPADJUST] Minimap bounds scaled to size {uiMinimap.Bounds.size} (arena {scaleX:F2}x{scaleZ:F2}); map element stays at user size {baseScale:F2}.");
+                }
             }
             return true;
         }
@@ -360,17 +426,26 @@ namespace DashFallMod.Client
                 }
             }
             catch (Exception e) { ConfigManager.Dbg("OnDisable failed: " + e.Message); }
+
+            // Update stops with the component, and it is what writes a deferred save.
+            DashFallConfigLoader.FlushClientConfig(force: true);
+        }
+
+        void OnApplicationQuit()
+        {
+            DashFallConfigLoader.FlushClientConfig(force: true);
         }
 
         void OnDestroy()
         {
+            DashFallConfigLoader.FlushClientConfig(force: true);
             StopKeybindWatcher();
             try
             {
                 PoncePuck.Keybinds.ServerBridge.OnFeaturesReceived -= OnServerFeaturesReceived;
                 PoncePuck.Keybinds.ServerBridge.OnFullConfigReceived -= OnFullConfigReceived;
                 PoncePuck.Keybinds.ServerBridge.OnAdminAuthResult -= OnAdminAuthResult;
-                EventManager.RemoveEventListener("Event_Everyone_OnLevelSpawned", OnLevelSpawnedForMinimap);
+                EventManager.Unsubscribe<LevelSpawned>(OnLevelSpawnedForMinimap);
                 if (_clientStoppedSubscribedNm != null)
                     _clientStoppedSubscribedNm.OnClientStopped -= OnClientStopped;
                 _clientStoppedSubscribedNm = null;
@@ -389,6 +464,7 @@ namespace DashFallMod.Client
                 _captureOverlay?.RemoveFromHierarchy();
 
                 _dfPanel = null;
+                _dfFade = null;
                 _dfBackdrop = null;
                 _captureOverlay = null;
             }
@@ -415,6 +491,9 @@ namespace DashFallMod.Client
                 TryBindClientStopped(nm);
 
                 ApplyWatchedKeybindWrite();
+
+                // Writes a settings change once the panel has stopped changing it.
+                DashFallConfigLoader.FlushClientConfig();
 
                 // Re-apply the minimap if the vanilla minimap-size slider changed while arena
                 // tweaks are active. No vanilla settings-changed event exists to hook, so we
@@ -490,6 +569,9 @@ namespace DashFallMod.Client
                 // F4 opens and closes the config panel; ESC closes it.
                 TickPanelHotkeys();
 
+                // /curveui typed in chat: open the panel on the CURVE tab.
+                TickCurveTabRequest();
+
                 // Probe UI periodically
                 if (Time.unscaledTime >= _nextUIProbeAt)
                 {
@@ -533,9 +615,8 @@ namespace DashFallMod.Client
             // other key, and the capture routine handles its own ESC-to-cancel.
             if (_isCapturing) return;
 
-            // Ask the panel whether it is open instead of reading its display. The two disagree
-            // in both directions: a rebind overlay hides the panel while it is still logically
-            // open, and a UIDocument root swap nulls the element out from under us.
+            // Ask the panel whether it is open instead of reading its display, which stays on
+            // while a closed panel fades out.
             bool panelOpen = IsDashFallPanelOpen;
 
             // Only act on our own key, and only when the game is not eating keystrokes. Chat
@@ -550,7 +631,7 @@ namespace DashFallMod.Client
                 // The panel is built against the UIDocument root that the 0.5s probe resolves,
                 // so a press in the window right after a root swap would be a silent no-op.
                 // Probe now instead of losing the press.
-                if (!panelOpen && _doc == null) TryWireButtonIfNeeded();
+                if (!panelOpen && _ui == null) TryWireButtonIfNeeded();
 
                 ToggleDashFallPanel();
                 ConfigManager.Dbg(panelOpen ? "F4 - closing the config panel" : "F4 - opening the config panel");
@@ -567,13 +648,10 @@ namespace DashFallMod.Client
                 return;
             }
 
-            // Hold the mouse-required flag rather than re-asserting the cursor. The cursor was
-            // never re-locking itself: ApplicationManager.SetMouseVisibility is the only writer of
-            // Cursor.lockState in the game and it only ever reacts to this flag changing. What was
-            // actually happening is that UIManager recomputed the flag off whenever one of its own
-            // views opened or closed, and the cursor followed. Fixing the flag fixes the cursor,
-            // and it also stops the skater receiving the keystrokes meant for the panel.
-            HoldPlayerInputSuppressed();
+            // The cursor is not re-asserted here. ApplicationManager.SetMouseVisibility is the
+            // only writer of Cursor.lockState in the game and it only reacts to the UI state
+            // changing, and the panel holds that state through UiInputHold for as long as it is
+            // open, which also stops the skater receiving the keystrokes meant for the panel.
         }
 
         // Writes the keybind edits made in the panel and rebuilds the dispatch tables from
@@ -668,7 +746,7 @@ namespace DashFallMod.Client
 
             // One save is several events, and the first arrives before the writer is done.
             // Wait until they have stopped for half a second: a half-written file fails to
-            // parse, and the loader replaces a file it cannot parse with defaults.
+            // parse, and the binds would drop to the defaults until the next write.
             if (System.Diagnostics.Stopwatch.GetTimestamp() - writeAt < KeybindSettleTicks) return;
 
             // The panel holds unsaved edits and writes both files when it closes.
@@ -717,8 +795,8 @@ namespace DashFallMod.Client
                 // Cache UIManager lookup
                 if (_cachedUIManager == null)
                     _cachedUIManager = UnityEngine.Object.FindFirstObjectByType<UIManager>(UnityEngine.FindObjectsInactive.Include);
-                _doc = _cachedUIManager != null ? _cachedUIManager.UIDocument : UnityEngine.Object.FindFirstObjectByType<UITK.UIDocument>(UnityEngine.FindObjectsInactive.Include);
-                var root = _doc != null ? _doc.rootVisualElement : null;
+                _ui = _cachedUIManager;
+                var root = _ui != null ? _ui.RootVisualElement : null;
                 if (root == null) return;
 
                 if (_lastRoot != root)
@@ -739,6 +817,7 @@ namespace DashFallMod.Client
                     _hudRoot?.RemoveFromHierarchy();
                     _dfBackdrop = null;
                     _dfPanel = null;
+                    _dfFade = null;
                     _captureOverlay = null;
                     _hudRoot = null;
                     

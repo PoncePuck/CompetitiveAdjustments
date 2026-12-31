@@ -68,25 +68,9 @@ namespace CompetitiveAdjustments {
         public float GoalSizeScaleY = 1f;
         public float GoalSizeScaleZ = 1f;
         public float GoalBackOffset = 0f;
-        // Custom goal-frame alignment. The bundled frame prefab's mesh orientation
-        // does not match the b1117 goal, so expose live-tunable local rotation (Euler
-        // degrees), position offset, and uniform scale to line the frame up with the
-        // net. Applied on every goal refresh (host path), so /reload updates it live.
-        // RotY defaults to 180: the b1117 goal frame faces opposite the prefab mesh
-        // (confirmed in-game). Scale defaults to the historical 100x Blender-unit
-        // correction; the b1117 goal is slightly larger, so bump it if the frame reads
-        // small against the net.
-        public float GoalFrameRotX = 0f;
-        public float GoalFrameRotY = 180f;
-        public float GoalFrameRotZ = 0f;
-        public float GoalFrameOffsetX = 0f;
-        public float GoalFrameOffsetY = 0f;
-        public float GoalFrameOffsetZ = 0f;
-        public float GoalFrameScale = 100f;
-        // Inset applied to faceoff/spawn positions when the arena is scaled. 1.0 keeps
-        // spawns at the exact proportional spot (correct now that ArenaScale 1.0 == the
-        // base rink); <1 pulls them toward centre ice.
-        public float SpawnFitInset = 1.0f;
+        // GoalFrameRot/Offset/Scale (aligned the removed bundled frame prefab) and
+        // SpawnFitInset (retired with the bundled arena prefab) were dropped in
+        // ConfigVersion 23. JsonUtility ignores those keys in older files.
         public bool EnableArenaTweaks = false;
         // Arena scale axes are WORLD axes, and have been since ConfigVersion 16.
         // Before that Y and Z were swapped: ArenaScaleY drove world Z and ArenaScaleZ
@@ -105,8 +89,75 @@ namespace CompetitiveAdjustments {
         public float ArenaOffsetY = 0.0108f;
         public float ArenaOffsetZ = 0f;
 
+        // --- End-zone glass ramp ---
+        // Taller glass behind the nets, as in an NHL rink. Stretches the glass ONLY:
+        // the boards, goals and ceiling stay where ArenaScaleY put them. The glass keeps
+        // its normal height from centre ice out to the ramp start, rises in a straight
+        // line from there, and is EndGlassExtraHeight taller at the ramp end. Both ends
+        // of the rink get it. Needs EnableArenaTweaks. See src/ArenaEndGlass.cs.
+        //
+        // How much taller the glass is at the end boards, in world units (the same units
+        // as ArenaOffsetY, applied after ArenaScaleY). The rink is not built to
+        // real-world scale, so 2 ft is not simply 0.61: judge it against the glass
+        // height the log prints ("End glass: ... glass y a..b").
+        //
+        // 0 IS THE OFF SWITCH, and the only one. At 0 the feature does not run at all:
+        // the glass, its dividers and the barrier collider are left exactly as they
+        // are, and nothing extra is sent to clients. The two positions below do nothing
+        // while this is 0, whatever they are set to.
+        public float EndGlassExtraHeight = 0f;
+        // Where the rise begins and where it is complete, as distances from centre ice
+        // along the length of a VANILLA rink. They scale with ArenaScaleZ on their own,
+        // so use the same numbers you would for an unscaled rink (the Ruleset mod's
+        // faceoff dot Z, for instance). The defaults are measured on the stock rink.
+        // 0 means work it out instead: the end is the end boards, and the start is 69%
+        // of the way there, which is where the end-zone faceoff dots sit on an NHL sheet.
+        public float EndGlassRampStartZ = 29.1f;
+        public float EndGlassRampEndZ = 30.4f;
+
         // --- Free Blade ---
         public bool FreeBladeEnabled = false;
+        // Stops a blade that has been turned past the vanilla range from sinking into the
+        // ice: the stick is raised just far enough that the lowest point of the blade
+        // rests on the surface (toe down, heel up).  A blade inside the vanilla range is
+        // never touched, so stock stick handling is unchanged; the correction comes in
+        // over the first two steps past that range.  Server only, and inert unless
+        // FreeBlade is on.  See src/FreeBladeIceClearance.cs.
+        public bool FreeBladeKeepAboveIce = false;
+        // Extra gap kept between the blade and the ice, in world units (-0.1 to 0.1).  The
+        // lift is worked out from the blade's collision shape; raise this by a
+        // centimetre or so (0.01) if the drawn blade still shows a sliver in the ice.
+        public float FreeBladeIceClearance = -0.08f;
+
+        // --- Custom blades (CurvedStick's longer, curved blade) ---
+        // A blade another mod has made longer or reshaped dips further into the ice than
+        // the game's own when it is turned, inside the vanilla range too.  With this on,
+        // such a blade is never deeper in the ice than the stock blade of the same stick
+        // would be in the same pose: the stick is raised by the difference.  A stick that
+        // still has the game's own blade is never touched, so this is inert without such
+        // a mod.  Server only, and independent of FreeBlade.  See
+        // src/FreeBladeIceClearance.cs.
+        public bool CustomBladeKeepAboveIce = true;
+        // Extra height for a custom blade, in world units (-0.1 to 0.1).  0 holds it as
+        // deep as the stock blade would be; raise it by a centimetre or so (0.01) if the
+        // drawn blade still shows in the ice, lower it to let the blade sink further.
+        public float CustomBladeIceClearance = 0;
+        // The game puts a fixed point of the stick at the end of its reach and never
+        // looks at the blade, so a blade another mod has made longer reaches further by
+        // what was added.  With this on, such a stick is held back along its blade by how
+        // far its toe stands out past the stock blade's toe: every blade length reaches
+        // exactly as far as the stock blade, and the added length lies toward the player.
+        // Measured from the colliders, so there is no length to set.  A stick that still
+        // has the game's own blade is never touched.  Server only.  See
+        // src/FreeBladeIceClearance.cs.
+        public bool CustomBladeEqualReach = true;
+        // Lets players change the length of their blade from the CURVE tab of the F4
+        // panel (CurvedStick's blade length, 0 to 15 percent longer).  Off, the blade
+        // length section of that tab is greyed out and cannot be changed there, and
+        // SAVE & APPLY and RESET CURVE leave the length as it is.  Only the tab is gated:
+        // CurvedStick's own /bladelength command is not this mod's to switch off.  Sent
+        // to clients with the feature flags.
+        public bool CurvedStickBladeLengthEnabled = false;
 
         // --- Stick Spin Fatigue ---
         // A speed limit on the blade that a player earns by spinning it, aimed at the
@@ -163,8 +214,38 @@ namespace CompetitiveAdjustments {
         // cannot be knocked about by its upper half, per the two fractions below. False
         // is vanilla, where a stick can be slashed anywhere along its length.
         public bool SlashDisabled = false;
-        public float SlashImmovableUntil = 0.35f;
-        public float SlashVanillaFrom = 0.7f;
+        public float SlashImmovableUntil = 0.25f;
+        public float SlashVanillaFrom = 0.62f;
+        // True: the vanilla part of a stick is its blade and nothing else.  Where each
+        // stick's own blade starts is measured from its colliders and used in place of
+        // SlashVanillaFrom, so the whole shaft down to the blade gives way to a stick
+        // pushed hard enough against it, less and less easily toward the blade, and
+        // only the blade blocks another stick the way it does in vanilla.  It follows
+        // the stick: a goalie stick, or a blade another mod has made longer, each get
+        // their own.  A stick whose blade cannot be found uses SlashVanillaFrom.
+        // False: SlashVanillaFrom is used for every stick, as before.  Only read while
+        // SlashDisabled is true.  DebugSlashTrace logs where each stick's blade starts.
+        public bool SlashVanillaFromBlade = true;
+        // True: above the vanilla part, two sticks pushed into each other hard enough go
+        // through each other.  How hard is SlashPassThroughPush, in metres: how far the
+        // two players' aims would drive the sticks through each other at the place they
+        // touch.  A stick held 0.5 m short of where its player aims it by a stick that
+        // is where ITS player aims it is pushed 0.5 m.  Once two sticks start to pass
+        // they keep passing until they no longer overlap.  A stick touched on its
+        // vanilla part (its blade, with SlashVanillaFromBlade) never passes.  Raise
+        // the distance to make sticks hold harder, lower it to let them through
+        // sooner; 0.05 is the least.  False: sticks never pass, and two sticks that
+        // meet at the same height lock as they do in vanilla.  Only read while
+        // SlashDisabled is true.
+        public bool SlashPassThrough = true;
+        public float SlashPassThroughPush = 1.3f;
+        // Second line of defence for the immovable part. Scaling the contact does not
+        // always hold (a hard hit can still move the stick), so after each physics step
+        // a stick that was touched only by another stick on its immovable part is put
+        // back where its own motion would have had it. A step in which it also touched
+        // the ice, the boards, the puck or a body is left alone. False leaves the
+        // contact rule on its own, as before. Only read while SlashDisabled is true.
+        public bool SlashPutBack = true;
 
         // --- Stick Body Collision ---
         public bool StickBodyCollision = false;
@@ -174,6 +255,131 @@ namespace CompetitiveAdjustments {
         // skater sticks still collide with the goalie's body.  Server-side physics only,
         // so it is not part of the client sync package.
         public bool DisableGoalieStickBodyCollision = true;
+        // Only meaningful while StickBodyCollision is on.  Whether sticks collide with a
+        // goalie's leg pads.  True: they do, like the rest of the body.  False: a stick
+        // passes through the pads and only meets the goalie's body.
+        //
+        // The pads need a switch of their own because StickBodyCollision opens the stick
+        // layer against ONE body layer (which one depends on ThinSkaterBodies), so
+        // whether the pads were hit came down to the layer they happen to be on.  This
+        // is set on the pad colliders themselves and does not depend on that.  A
+        // goalie's own stick never collides with their own pads, and
+        // DisableGoalieStickBodyCollision still keeps a goalie's stick off the other
+        // goalie's pads.  Server-side physics only, not synced.
+        public bool StickPadCollision = false;
+
+        // --- Stick Unstuck ---
+        // The stuck-stick release described at StickStuckDistance above.  Its own
+        // toggle, independent of StickBodyCollision: either can be on without the
+        // other.  A config file from before this field existed inherits its
+        // StickBodyCollision value, which is what the feature was gated on until then
+        // (see ParseConfig).
+        public bool StickUnstuck = false;
+        // Only meaningful while StickUnstuck (above) is on.  A stick held back by a body,
+        // a net or the boards can be dragged away from its own player.  Once it is
+        // further than StickStuckDistance (m) from its player's body it counts as stuck
+        // and passes through everything, until it is back within StickUnstuckDistance
+        // (m), where its normal collisions are restored.  Keep the unstuck distance
+        // below the stuck one, or a stick at the edge flips between the two every tick;
+        // a larger unstuck distance is read as equal to the stuck one.
+        //
+        // The distance is from the stick's origin, which is near the blade end, to the
+        // body's origin.  0 for either means "work it out": the server measures how far
+        // this kind of stick is held from the body at any aim (2.64 m for a skater's
+        // stick) and puts the stuck distance 0.05 m past that and the unstuck one
+        // 0.20 m under it (2.69 and 2.44).  The result, and the measured range to pick numbers of your
+        // own from, is one [StickUnstuck] line in the server log per kind of stick.
+        // See StickUnstuckRange.cs, and StickBladeUnstuckDistance below for the other
+        // half of coming back on.
+        public float StickStuckDistance = 2.68f;
+        public float StickUnstuckDistance = 2.45f;
+        // Only meaningful while StickUnstuck is on.  A stick nothing is touching goes
+        // past its normal range on its own: it trails a moving player, and a fast swing
+        // carries it on.  With this on, a stick (or its shaft, below) only counts as
+        // stuck while something other than the puck, the ice or its own player is
+        // touching it, so normal movement cannot register and the distances can sit
+        // close to the stick's range.  Past StickStuckDistance touching is enough.  The
+        // two measures below, which act much closer in, also want the contact to have
+        // lasted StickUnstuckContactTime seconds without a break, so a swing that clips
+        // something on its way does not count.  A stick 0.95 m past the stuck distance
+        // counts as stuck whatever touches it.  Off: distance alone decides, and a
+        // distance left at 0 is then worked out with about a metre of margin instead.
+        // Server-side, not synced.  See StickUnstuckContact.cs.
+        public bool StickUnstuckNeedsContact = true;
+        public float StickUnstuckContactTime = 0.1f;
+        // Only meaningful while StickUnstuck and StickUnstuckNeedsContact are on.  Off
+        // by default: an optional second measure for the rule above.  Distance to the
+        // body only says a stick is caught once it is further out than a stick ever is,
+        // so a blade taken from close in had a long way to go.  With this on the whole
+        // stick is also let go once the blade handle (the point the game holds the blade
+        // by) is StickBladeStuckDistance (m) further from its player's body than the
+        // point the game is pulling it to, while something that is not another stick
+        // has been holding the stick as described above.  A stick pressed against
+        // something, outward or sideways, is not further out than it is being pulled
+        // to and does not count; one being carried off, or hooked round something and
+        // pulled in, does.  Another stick on the blade is a stick check and does not
+        // count.  0 for the distance is the default shown.  Server-side, not synced.
+        public bool StickBladeUnstuck = false;
+        public float StickBladeStuckDistance = 1f;
+        // Used whenever StickUnstuck is on, whichever way the stick was let go.  A stick
+        // that has been let go gets its collisions back once it is inside
+        // StickUnstuckDistance AND its blade handle is within this distance (m) of where
+        // the game is holding it.  Without the second part a stick was switched back on
+        // a tick after it was let go, still at whatever had caught it, and was caught
+        // again at once.  A stick that is back at its target and no further from its
+        // player than it is being held comes back on even outside StickUnstuckDistance,
+        // so an unstuck distance under the stick's range no longer keeps a stick held
+        // at full reach switched off.  Either way the collisions also wait until no
+        // part of the stick is still inside something it would collide with, for
+        // 1.5 s at most.  Keep it above 0.35, which is how far a stick trails its
+        // target at a sprint, or the stick stays off while its player skates.  0 is the
+        // default shown.  Server-side, not synced.
+        public float StickBladeUnstuckDistance = 0.5f;
+        // Only meaningful while StickUnstuck is on.  The same for the other end of the
+        // stick.  The rule above only sees the blade end, so a stick whose shaft is
+        // carried off by a body, a net or another stick while its blade stays in range
+        // never trips it.  With this on, once the shaft handle (where the hands hold the
+        // stick) is further than StickShaftStuckDistance (m) from where the game is
+        // holding it, and something is holding the shaft as described above, the shaft
+        // alone passes through everything until the handle is back within
+        // StickShaftUnstuckDistance (m) of that point.  The blade keeps colliding
+        // throughout, so it still plays the puck.
+        //
+        // These two are measured from the shaft's target and not from the body: the
+        // knob is normally up to 2.8 m from the body when the stick is pulled in, so
+        // distance to the body says little here.  Lower the stuck distance to let a
+        // caught shaft go sooner.  Keep the unstuck one above 0.35, which is how far a
+        // stick trails its target at a sprint, or the shaft stays off while its player
+        // skates.  0 for either is the default shown.  Server-side physics only, not
+        // synced.  See StickShaftUnstuck.cs.
+        public bool StickShaftUnstuck = true;
+        public float StickShaftStuckDistance = 1f;
+        public float StickShaftUnstuckDistance = 0.5f;
+
+        // --- Stick flip fix ---
+        // In the unmodded game a stick swung down hard can turn end for end for a
+        // moment, knob out in front and blade at the skates.  The aim overshoots past
+        // straight down, the point the blade is sent to crosses to the other side of
+        // the aim pivot, and the pose the stick is pulled into turns round with it.
+        // With this on, that point is never let closer than StickFlipFixMinDistance
+        // (m) in front of the pivot, so it cannot cross.  At the steepest aim the game
+        // allows it is 0.43 m in front, so the default 0.2 changes nothing until the
+        // aim has overshot by about five degrees.  The distance is held between 0.05
+        // and 0.4.  Server only.  False is vanilla.  See src/StickFlipFix.cs.
+        public bool StickFlipFix = false;
+        public float StickFlipFixMinDistance = 0.2f;
+
+        // What a stick cannot push or turn: to the stick, that part of another player is
+        // a wall. See src/StickOnBodyImmovable.cs. One switch each for a skater's body,
+        // a goalie's body (leg pads excluded) and a goalie's leg pads. They do not
+        // overlap, so turn on both goalie switches for the whole goalie. False is
+        // vanilla, where a stick moves whatever it touches by their mass ratio.
+        //
+        // Sticks only touch bodies at all while StickBodyCollision is on, so these do
+        // nothing without it.  Server-side physics only, not synced.
+        public bool StickImmovableSkaters = false;
+        public bool StickImmovableGoalies = false;
+        public bool StickImmovableGoaliePads = false;
 
         // --- Ball Mode ---
         public bool BallMode = false;
@@ -243,6 +449,65 @@ namespace CompetitiveAdjustments {
         public float GoalieJumpStaminaDrain = 0.125f;
         public float GoalieTwistStaminaDrain = 0.125f;
         public float GoalieDashStaminaDrain = 0.25f;
+        // Up to B1231 the game rounded stamina down to the 1/255 step it replicates as
+        // whenever that step changed, so every drain cost a whole number of steps, rounded
+        // up. The beta keeps full precision, which makes sprint last about 10% longer at
+        // the stock rate and small continuous drains far longer. True puts the B1231
+        // arithmetic back, which is what every stamina value in this file was tuned on;
+        // false is the beta's own. Read whether or not EnableCompTweaks is on.
+        public bool LegacyStaminaRounding = false;
+        // Only read while LegacyStaminaRounding is true. The B1231 rounding also slowed
+        // recovery: a gain that crosses a step loses what it had above it, 2% at the stock
+        // rate and a quarter or more at some StaminaRegenerationRate / FixedDeltaTime
+        // pairs. True keeps that (B1231 exactly). False rounds drains only, so recovery
+        // runs at the exact configured rate.
+        public bool LegacyStaminaRecoveryRounding = false;
+
+        // Diagnostic only, changes nothing in play. True makes the server log, per player,
+        // every slide (crouch) input change, every tilt past the upright threshold, every
+        // slip with what called it, and how long balance took to recover. For chasing a
+        // crouch that is slow to stand back up. See CrouchTrace.cs.
+        public bool DebugCrouchTrace = false;
+        // Diagnostic only, changes nothing in play. True makes the server log the
+        // regeneration rate each body is given (and the one it then really holds), and for
+        // every stretch of recovery of a second or more how much stamina came back, in how
+        // long, against what the rate should have added. For chasing a
+        // StaminaRegenerationRate that seems to do nothing. See StaminaTrace.cs.
+        public bool DebugStaminaTrace = false;
+        // Diagnostic only, changes nothing in play. True makes the server log, each time a
+        // player stops sprinting, the values the game moves that body on and then every
+        // half second for four seconds the speed, and how much of its change the game's
+        // own drag and acceleration account for. For chasing a skater that loses too much
+        // speed after a sprint. See SpeedTrace.cs.
+        public bool DebugSpeedTrace = false;
+        // Diagnostic only, changes nothing in play. True makes the server log, while
+        // SlashDisabled is on, how each stick was measured (once), and every five
+        // seconds for a stick that was struck on its immovable part: in how many physics
+        // steps it held, in how many it was moved anyway and by how much, and what the
+        // put-back did about it. For chasing a stick that can still be slashed where it
+        // should not move. See Slash.cs.
+        public bool DebugSlashTrace = false;
+
+        // B1231's PlayerBody.Server_Teleport took the stick along with the body (same
+        // place, velocity zeroed, PID controllers reset). The beta has no teleport, so a
+        // body that is moved directly (another mod placing players on a faceoff dot after
+        // the respawn, for one) leaves its stick behind, and the stick's controller then
+        // drags it across the rink at hundreds of metres per second. True: a stick is
+        // moved with a body that teleports. Server only. See src/StickTeleportFollow.cs.
+        public bool StickFollowsBodyTeleport = true;
+
+        // When the server stalls for too long (the frame that respawns everyone for a
+        // faceoff, for one), the simulated time it cannot make up is skipped: by the
+        // game's frame pacer on a dedicated server, which runs one physics step per frame
+        // and only catches up a limited backlog, and by Unity's per-frame cap on a listen
+        // host. The time stamped on object updates falls that far behind real time for good.
+        // Clients then run ahead of their newest data and draw every moving object, the
+        // sticks above all, coasting past where it is, for 25 times as long as the time
+        // skipped. True: the skipped time is put back on the stamp, so clients are in
+        // step again on the first update after the stall. Nothing in the simulation
+        // changes. Silent unless Dashfall.EnableDebugLogs is on, which logs each
+        // correction as [SyncClock]. Server only. See src/SyncClockGuard.cs.
+        public bool SyncClockCatchUp = true;
 
         // --- Player Body ---
         public float SlideTurnMultiplier = 2f;
@@ -252,8 +517,17 @@ namespace CompetitiveAdjustments {
         public bool EnableGoalieMicrodash = false;
         public float MicrodashStamCostFraction = 0.75f;
         public bool EnableSmallerModels = false;
+        // Body collider size, as a multiplier on the game's own radius (1 is vanilla).
+        // "Torso" is the main capsule of the body and "Head" the sphere on the body's
+        // root, not the torso and head meshes. These two are for SKATERS ONLY since
+        // ConfigVersion 53; before that they resized the goalie's body as well.
         public float TorsoColliderRadiusFactor = 1f;
         public float HeadColliderRadiusFactor = 1f;
+        // The same two multipliers for GOALIES ONLY. 1 is vanilla. A file from before
+        // ConfigVersion 53 gets 1 here whatever the skater values were, so a goalie
+        // that was resized by them goes back to the vanilla size until these are set.
+        public float GoalieTorsoColliderRadiusFactor = 1f;
+        public float GoalieHeadColliderRadiusFactor = 1f;
         public float PlayerColliderBounciness = 0.2f;
         public float SlideDrag = 0.1f;
         public float CenterSpawnOffset = 0f;
@@ -263,6 +537,102 @@ namespace CompetitiveAdjustments {
         public bool ThinSkaterBodies = false;
         public float SkaterThinningFactor = 1f;
         public float ButterflyPadOffset = 0f;
+        // Goalie leg pad size. Final scale = GoaliePadScale * (GoaliePadScaleX,
+        // GoaliePadScaleY, GoaliePadScaleZ), multiplied onto the pad's own prefab
+        // scale, so the axes are the pad model's local axes and all four at 1 is
+        // vanilla. Each final axis is clamped to 0.1..4. The pad's underside is
+        // held at its vanilla height above the ice, so a bigger pad grows up and
+        // out rather than into the ice. See GoaliePadScale.cs.
+        public float GoaliePadScale = 1f;
+        public float GoaliePadScaleX = 1f;
+        public float GoaliePadScaleY = 1f;
+        public float GoaliePadScaleZ = 1f;
+        // Goalie leg pad position, in metres, added to the pad in every pose
+        // (standing, butterfly, extended). X is outward from the goalie's centre
+        // line and mirrored per pad, so positive spreads the pads apart. Y is up
+        // from the ice, Z is forward. Each is clamped to -1.5..1.5 and all three
+        // at 0 is vanilla. Separate from ButterflyPadOffset, which only widens
+        // the dropped poses; the two add up. See GoaliePadOffset.cs.
+        public float GoaliePadOffsetX = 0f;
+        public float GoaliePadOffsetY = 0f;
+        public float GoaliePadOffsetZ = 0f;
+
+        // Goalie blocker: a solid board on the stick hand, in front of the stick.
+        // It stands upright and is fixed to the stick: its centre follows the stick
+        // positioner's shaft target, the point the top of the stick is pulled
+        // toward, and its face looks out square to the stick, forward with the
+        // stick where it starts. Swing the stick round to the other side and the
+        // board turns with it and ends up behind the stick, as a board strapped to
+        // that hand would. Its collider is set up from the goalie's own leg pads
+        // (layer, tag, physics material), so the puck and other sticks treat it as
+        // a pad.
+        // Sizes and offsets are metres in the BOARD's own axes. Size: X width, Y
+        // height, Z thickness (keep this 0.1 or more, a thinner board lets a fast
+        // puck through between two physics steps). Offset from the shaft target:
+        // X along the stick's line over the ice, positive toward the knob and
+        // negative toward the blade; Y up, negative lowers it; Z out of the face,
+        // which is what puts the board in front of the stick.
+        // GoalieBlockerTilt leans the board, in degrees, about its own face: a
+        // positive number carries its top toward the blade's side (to the left,
+        // for a goalie whose blade rests on the left), a negative one toward the
+        // knob's. -90..90, 0 is dead upright.
+        // Sizes are clamped to 0.02..1, offsets to -1.5..1.5. See
+        // GoalieGloveBlocker.cs. The default is the NHL's largest legal blocker,
+        // 8 by 15 inches (0.20 by 0.38 m), times 1.4: the game's goalie is built
+        // larger than life and true size read as too small on it.
+        public bool EnableGoalieBlocker = false;
+        public float GoalieBlockerSizeX = 0.32f;
+        public float GoalieBlockerSizeY = 0.52f;
+        public float GoalieBlockerSizeZ = 0.12f;
+        public float GoalieBlockerOffsetX = -0.4f;
+        public float GoalieBlockerOffsetY = -0.18f;
+        public float GoalieBlockerOffsetZ = 0.1f;
+        public float GoalieBlockerTilt = 30f;
+
+        // Goalie glove: a solid mitt on the other hand, which is the side the
+        // stick's blade rests on. Independent of the blocker: either can be on
+        // without the other. It is held out to that side of the goalie like a
+        // hand, and stays on that side wherever the stick goes.
+        // Sizes and offsets are metres in the GOALIE's axes. Size: X width, Y
+        // height, Z thickness front to back. Offset: where the glove sits with
+        // the stick at its starting aim. X outward from the goalie's centre line,
+        // toward the glove's own side; Y up from the height of the stick
+        // positioner's aim pivot; Z forward from the centre line.
+        // From there the glove follows the stick's aim. Up and down: raising the
+        // stick raises the glove, by GoalieGloveReachUp metres with the stick
+        // lifted as far as it goes, and lowering the stick lowers it, by
+        // GoalieGloveReachDown metres with the stick pulled all the way down.
+        // Sideways, outward: aiming the stick further out to the glove's own side
+        // than where it starts moves the glove straight out, by
+        // GoalieGloveReachOut metres with the stick as far out as it goes. The
+        // stick starts close to that limit, so this is a short push of the aim.
+        // All three reaches are 0..1.5. Sideways, across: GoalieGloveSwing (0..1)
+        // is the fraction of the stick's sweep toward the other side that the
+        // glove's arm turns by, capped at 30 degrees whatever this is set to,
+        // which is what keeps the glove on its side with the stick all the way
+        // across. All four at 0 leave the glove at its offset whatever the stick
+        // does.
+        // The default size is an NHL catching glove, 18 inches from heel to tip
+        // and about 9.5 across (0.46 by 0.24 m), times 1.1.
+        public bool EnableGoalieGlove = false;
+        public float GoalieGloveSizeX = 0.3f;
+        public float GoalieGloveSizeY = 0.5f;
+        public float GoalieGloveSizeZ = 0.14f;
+        public float GoalieGloveOffsetX = 0.68f;
+        public float GoalieGloveOffsetY = -0.05f;
+        public float GoalieGloveOffsetZ = 0.30f;
+        public float GoalieGloveSwing = 0.6f;
+        public float GoalieGloveReachUp = 0.525f;
+        public float GoalieGloveReachDown = 0.725f;
+        public float GoalieGloveReachOut = 0.4f;
+
+        // A puck off a goalie's leg pads, blocker or glove does not make the goalie
+        // grunt. Vanilla grunts on every puck that hits any part of a player, pads
+        // included, so a goalie grunts on every save. With this on, only a puck on
+        // the goalie's body itself (torso, groin, head) grunts; body checks and
+        // sticks are untouched. False is vanilla. Server-side only, not synced: the
+        // server is what plays the grunt. See GoalieEquipmentGrunt.cs.
+        public bool MuteGoalieEquipmentGrunt = false;
 
         // --- Puck ---
         public float PuckMaxSpeed = 30f;
@@ -418,14 +788,14 @@ namespace CompetitiveAdjustments {
 
         // --- Shot on body fatigue ---
         public bool EnableShotOnBodyFatigue = false;
-        public float ShotOnBodyFatigueMinPuckSpeed = 12f;
+        public float ShotOnBodyFatigueMinPuckSpeed = 20f;
         public float ShotOnBodyFatigueMaxPuckSpeed = 40f;
-        public float ShotOnBodyFatigueStaminaAtMinSpeed = 0.1f;
+        public float ShotOnBodyFatigueStaminaAtMinSpeed = 0.08f;
         public float ShotOnBodyFatigueStaminaAtMaxSpeed = 0.4f;
         public bool ShotOnBodyFatigueAffectGoalies = false;
         public bool ShotOnBodyFatigueDropsPlayerOnLowStam = false;
         public float ShotOnBodyFatigueLowStamThreshold = 0.2f;
-        public float ShotOnBodyFatigueLowStamMinShotSpeedThreshold = 25f;
+        public float ShotOnBodyFatigueLowStamMinShotSpeedThreshold = 35f;
 
         // --- Stick ---
         public bool DisableStickCollision = false;
@@ -443,15 +813,20 @@ namespace CompetitiveAdjustments {
         public float StickSpeedDecayRate = 6f;
         public float StickSpeedDecayMin = 500;
         // Anti-slingshot: a stick that was held by another player's stick or body
-        // returns to its target at no more than StickAntiSlingshotMaxSpeed (m/s) instead
-        // of snapping back. It arms after StickAntiSlingshotContactTime seconds of
-        // contact, so a passing clip during a shot does not trigger it, and a stick that
-        // was never held is untouched. Lower MaxSpeed for a gentler return; note it also
-        // bounds how hard a stick pushes while it is still caught. Server only.
-        // See StickAntiSlingshot.cs.
+        // returns to its target at a bounded speed instead of snapping back. The bound
+        // is StickAntiSlingshotMaxSpeed (m/s) while the stick is
+        // StickAntiSlingshotSlowdownDistance (m) or more from its target, and eases
+        // linearly down to StickAntiSlingshotMinSpeed (m/s) as it arrives, so it comes
+        // back quickly but lands gently near the player. It arms after
+        // StickAntiSlingshotContactTime seconds of contact, so a passing clip during a
+        // shot does not trigger it, and a stick that was never held is untouched. Note
+        // MaxSpeed also bounds how hard a stick pushes while it is still caught.
+        // Server only. See StickAntiSlingshot.cs.
         public bool EnableStickAntiSlingshot = false;
-        public float StickAntiSlingshotMaxSpeed = 6f;
-        public float StickAntiSlingshotContactTime = 0.1f;
+        public float StickAntiSlingshotMaxSpeed = 20f;
+        public float StickAntiSlingshotMinSpeed = 6f;
+        public float StickAntiSlingshotSlowdownDistance = 0.6f;
+        public float StickAntiSlingshotContactTime = 0.2f;
         public float SoftCollisionForce = 20f;
         public float BladeTargetFocusPointOffsetY = 0f;
 
@@ -460,7 +835,6 @@ namespace CompetitiveAdjustments {
         public bool EnableSoftBoards = false;
         public float BoardBounciness = 0.19f;
         public float BoardFriction = 0.1f;
-        public float BoardSoftness = 0.5f;
 
         // --- Physics ---
         public float FixedDeltaTime = 0.01f;
@@ -500,7 +874,7 @@ namespace CompetitiveAdjustments {
         // Single source of truth for the config schema version.  Bump this
         // whenever fields are added or removed so existing files are migrated
         // (merged onto the current defaults) on the next load.
-        public const int CURRENT_VERSION = 22;
+        public const int CURRENT_VERSION = 53;
         public int ConfigVersion = CURRENT_VERSION;
         // Top-level section enables.  Each gates a whole feature category so
         // a user who only wants one category can disable the others without
@@ -582,6 +956,11 @@ namespace CompetitiveAdjustments {
             HighStickingEnabled = false,
             SlashDisabled = false,
             StickBodyCollision = false,
+            StickImmovableSkaters = false,
+            StickImmovableGoalies = false,
+            StickImmovableGoaliePads = false,
+            StickUnstuck = false,
+            StickFlipFix = false,
             BallMode = false,
         };
 
@@ -1014,11 +1393,27 @@ namespace CompetitiveAdjustments {
             if (!string.IsNullOrEmpty(compTweaksJson))
                 JsonUtility.FromJsonOverwrite(compTweaksJson, cfg.CompTweaks);
 
+            // v43: StickUnstuck became its own toggle.  Until then it was simply on
+            // whenever StickBodyCollision was, so a file without the field keeps that
+            // behaviour instead of silently losing (or gaining) the feature.
+            if (!clean.Contains("\"StickUnstuck\""))
+                cfg.CompAdjust.StickUnstuck = cfg.CompAdjust.StickBodyCollision;
+
+            // v52 changed what the two shaft distances are measured from (the shaft's
+            // target instead of the body).  Version 51 was the only one with the old
+            // meaning, so numbers from such a file are not carried over.
+            if (ParseConfigVersion(clean) == 51) {
+                var shaftDefaults = new CompAdjustConfig();
+                cfg.CompAdjust.StickShaftStuckDistance = shaftDefaults.StickShaftStuckDistance;
+                cfg.CompAdjust.StickShaftUnstuckDistance = shaftDefaults.StickShaftUnstuckDistance;
+            }
+
             string skatingJson = ExtractSection(clean, "CompetitiveSkating");
             if (!string.IsNullOrEmpty(skatingJson))
                 JsonUtility.FromJsonOverwrite(skatingJson, cfg.CompetitiveSkating);
 
             MigrateArenaScaleAxes(cfg, ParseConfigVersion(clean));
+            MigrateGoalieGloveBlocker(cfg, ParseConfigVersion(clean), clean);
 
             // Admin credentials live in the on-disk file only.  ParseConfig is
             // the disk path, so it is the one place we DO read the Admin block.
@@ -1052,6 +1447,50 @@ namespace CompetitiveAdjustments {
             Log($"Config v{storedVersion} -> v{ServerConfig.CURRENT_VERSION}: arena scale axes are now world axes, " +
                 $"so ArenaScaleY/ArenaScaleZ were swapped ({oldLength}/{oldHeight} -> {oldHeight}/{oldLength}) " +
                 "to keep the rink the same shape.");
+        }
+
+        /// <summary>
+        /// The goalie blocker and glove numbers changed meaning four times between
+        /// ConfigVersion 33 and 39: the axes sizes and offsets are measured along, what
+        /// the offsets are measured from, the default sizes, and what GoalieGloveSwing
+        /// covers. A config file writes every field out, so a file from any of those
+        /// versions holds numbers that would now be read as something else (a blocker
+        /// offset "0.10 down the stick" as "0.10 below the hand", a swing that used to
+        /// lift the glove as one that only sweeps it). None of them can be converted,
+        /// the old axes moved with the stick. They are put back to the defaults, and
+        /// the two switches, which have always meant the same, are left alone.
+        /// The three GoalieGloveReach fields are new in 39, so an older file has none
+        /// of them and gets the defaults without help.
+        ///
+        /// 39 itself was written out by test builds before it was finished, with the
+        /// glove's default size still changing. Those files lack GoalieGloveReachOut,
+        /// the last field 39 gained, and are treated as one more old version.
+        /// </summary>
+        private static void MigrateGoalieGloveBlocker(ServerConfig cfg, int storedVersion, string clean) {
+            CompTweaksConfig c = cfg?.CompTweaks;
+            if (c == null) return;
+            // Before 33 the fields did not exist, so the file has none to put back.
+            if (storedVersion < 33 || storedVersion > 39) return;
+            if (storedVersion == 39 && clean != null && clean.Contains("\"GoalieGloveReachOut\"")) return;
+
+            var d = new CompTweaksConfig();
+            bool changed =
+                c.GoalieBlockerSizeX != d.GoalieBlockerSizeX || c.GoalieBlockerSizeY != d.GoalieBlockerSizeY || c.GoalieBlockerSizeZ != d.GoalieBlockerSizeZ ||
+                c.GoalieBlockerOffsetX != d.GoalieBlockerOffsetX || c.GoalieBlockerOffsetY != d.GoalieBlockerOffsetY || c.GoalieBlockerOffsetZ != d.GoalieBlockerOffsetZ ||
+                c.GoalieGloveSizeX != d.GoalieGloveSizeX || c.GoalieGloveSizeY != d.GoalieGloveSizeY || c.GoalieGloveSizeZ != d.GoalieGloveSizeZ ||
+                c.GoalieGloveOffsetX != d.GoalieGloveOffsetX || c.GoalieGloveOffsetY != d.GoalieGloveOffsetY || c.GoalieGloveOffsetZ != d.GoalieGloveOffsetZ ||
+                c.GoalieGloveSwing != d.GoalieGloveSwing;
+            if (!changed) return;
+
+            c.GoalieBlockerSizeX = d.GoalieBlockerSizeX; c.GoalieBlockerSizeY = d.GoalieBlockerSizeY; c.GoalieBlockerSizeZ = d.GoalieBlockerSizeZ;
+            c.GoalieBlockerOffsetX = d.GoalieBlockerOffsetX; c.GoalieBlockerOffsetY = d.GoalieBlockerOffsetY; c.GoalieBlockerOffsetZ = d.GoalieBlockerOffsetZ;
+            c.GoalieGloveSizeX = d.GoalieGloveSizeX; c.GoalieGloveSizeY = d.GoalieGloveSizeY; c.GoalieGloveSizeZ = d.GoalieGloveSizeZ;
+            c.GoalieGloveOffsetX = d.GoalieGloveOffsetX; c.GoalieGloveOffsetY = d.GoalieGloveOffsetY; c.GoalieGloveOffsetZ = d.GoalieGloveOffsetZ;
+            c.GoalieGloveSwing = d.GoalieGloveSwing;
+
+            Log($"Config v{storedVersion} -> v{ServerConfig.CURRENT_VERSION}: the goalie blocker and glove sizes, offsets and " +
+                "GoalieGloveSwing changed meaning, so they were reset to the new defaults. " +
+                "EnableGoalieBlocker and EnableGoalieGlove were kept.");
         }
 
         // Overwrite ONLY the three sections and the three section enables from a
@@ -1126,14 +1565,90 @@ namespace CompetitiveAdjustments {
                 // v18: PuckModifier integration fields — one representative
                 // field is enough to detect a pre-v18 file, same pattern as
                 // every check above.
-                || !clean.Contains("\"PuckCatchGenerosity\"")
+                //
+                // It has to be a field that EXISTS. This named PuckCatchGenerosity,
+                // which no config class declares, so the writer never emits it and
+                // this method returned true for every file ever loaded: a hand-edited
+                // config was backed up and rewritten, its comments stripped, on every
+                // launch and every /reload, and an untouched one logged the "upgrade
+                // wanted but the result is byte-identical" warning instead.
+                || !clean.Contains("\"PuckGravityMultiplier\"")
                 // v20: the CompetitiveSkating section and its master flag.
                 || !clean.Contains("\"EnableCompetitiveSkating\"")
                 || !clean.Contains("\"CompetitiveSkating\"")
                 // v21: Slash.
                 || !clean.Contains("\"SlashDisabled\"")
-                // v22: stick anti-slingshot.
-                || !clean.Contains("\"EnableStickAntiSlingshot\"");
+                // v22: end-zone glass ramp.
+                || !clean.Contains("\"EndGlassExtraHeight\"")
+                // v25: sticks cannot move bodies.
+                || !clean.Contains("\"StickImmovableGoaliePads\"")
+                // v26: legacy stamina rounding (B1551).
+                || !clean.Contains("\"LegacyStaminaRounding\"")
+                // v27: recovery half of the legacy stamina rounding, crouch trace.
+                || !clean.Contains("\"LegacyStaminaRecoveryRounding\"")
+                || !clean.Contains("\"DebugCrouchTrace\"")
+                // v28: a stick follows a teleported body.
+                || !clean.Contains("\"StickFollowsBodyTeleport\"")
+                // v29: the object sync clock catches up after a server stall.
+                || !clean.Contains("\"SyncClockCatchUp\"")
+                // v30: stamina trace.
+                || !clean.Contains("\"DebugStaminaTrace\"")
+                // v31: speed trace.
+                || !clean.Contains("\"DebugSpeedTrace\"")
+                // v32: slash put-back and its trace.
+                || !clean.Contains("\"SlashPutBack\"")
+                || !clean.Contains("\"DebugSlashTrace\"")
+                // v33: a free blade turned past the vanilla range is kept out of the ice.
+                || !clean.Contains("\"FreeBladeKeepAboveIce\"")
+                || !clean.Contains("\"FreeBladeIceClearance\"")
+                // v34: stick on goalie leg pads has its own switch.
+                || !clean.Contains("\"StickPadCollision\"")
+                // v35: goalie blocker and goalie glove, one switch each. v36 to v38
+                // changed what their numbers mean and added no field, so those are
+                // caught by the version alone. See MigrateGoalieGloveBlocker.
+                || !clean.Contains("\"EnableGoalieBlocker\"")
+                || !clean.Contains("\"EnableGoalieGlove\"")
+                // v39, added after its first test builds had written files out.
+                || !clean.Contains("\"GoalieGloveReachOut\"")
+                || !clean.Contains("\"GoalieBlockerTilt\"")
+                // v40: stick anti-slingshot.
+                || !clean.Contains("\"EnableStickAntiSlingshot\"")
+                // v41: anti-slingshot return eases from MaxSpeed to MinSpeed.
+                || !clean.Contains("\"StickAntiSlingshotMinSpeed\"")
+                // v42: stuck stick distances.
+                || !clean.Contains("\"StickStuckDistance\"")
+                // v43: stick unstuck as its own toggle.
+                || !clean.Contains("\"StickUnstuck\"")
+                // v44: goalie leg pad position offset.
+                || !clean.Contains("\"GoaliePadOffsetX\"")
+                // v45: no grunt for a puck on goalie equipment.
+                || !clean.Contains("\"MuteGoalieEquipmentGrunt\"")
+                // v46: a custom (longer, curved) blade is kept as high as the stock one.
+                || !clean.Contains("\"CustomBladeKeepAboveIce\"")
+                || !clean.Contains("\"CustomBladeIceClearance\"")
+                // v47: every blade length reaches as far as the stock blade.
+                || !clean.Contains("\"CustomBladeEqualReach\"")
+                // v48: blade length on the CURVE tab is a server switch.
+                || !clean.Contains("\"CurvedStickBladeLengthEnabled\"")
+                // v49: a stick slammed down hard no longer turns end for end.
+                || !clean.Contains("\"StickFlipFix\"")
+                || !clean.Contains("\"StickFlipFixMinDistance\"")
+                // v50: with slash disabled, only the blade stays vanilla, and sticks pushed
+                // hard enough above it pass through each other.
+                || !clean.Contains("\"SlashVanillaFromBlade\"")
+                || !clean.Contains("\"SlashPassThrough\"")
+                || !clean.Contains("\"SlashPassThroughPush\"")
+                // v51: stick unstuck for the shaft alone.
+                || !clean.Contains("\"StickShaftUnstuck\"")
+                || !clean.Contains("\"StickShaftStuckDistance\"")
+                // v52: a stick has to be held by something to count as stuck.
+                || !clean.Contains("\"StickUnstuckNeedsContact\"")
+                || !clean.Contains("\"StickUnstuckContactTime\"")
+                || !clean.Contains("\"StickBladeUnstuck\"")
+                || !clean.Contains("\"StickBladeStuckDistance\"")
+                // v53: the body collider radius factors are skater only, goalies have their own.
+                || !clean.Contains("\"GoalieTorsoColliderRadiusFactor\"")
+                || !clean.Contains("\"GoalieHeadColliderRadiusFactor\"");
         }
 
         // Read the integer ConfigVersion, or -1 if absent/unparseable.  Parsing

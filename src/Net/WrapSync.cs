@@ -595,8 +595,8 @@ namespace DashFallMod.Net
                         return $"axis {ax.Name}: wrapped {local} escapes the vanilla window "
                                + $"[{ax.Min},{ax.Max}] at world={world}";
 
-                    short wire = NetworkingUtils.CompressFloatToShort(local, ax.Min, ax.Max);
-                    float back = NetworkingUtils.DecompressShortToFloat(wire, ax.Min, ax.Max);
+                    short wire = NetworkUtils.CompressFloatToShort(local, ax.Min, ax.Max);
+                    float back = NetworkUtils.DecompressShortToFloat(wire, ax.Min, ax.Max);
 
                     // Predictor deliberately offset, but inside the margin.
                     float predicted = world + 0.3f * ax.Period;

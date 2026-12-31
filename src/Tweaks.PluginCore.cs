@@ -24,8 +24,10 @@ namespace CompetitivePuckTweaks.src {
         // Raw config for the few UI / sync paths that need the user's saved
         // intent regardless of the master flag.
         public static CompetitiveAdjustments.CompTweaksConfig configRaw => CompetitiveAdjustments.ConfigManager.Config.CompTweaks;
-        public static Dictionary<int, Stick> StickMeshes = new Dictionary<int, Stick>();
-        public static List<int> PuckIDs = new List<int>();
+        public static Dictionary<EntityId, Stick> StickMeshes = new Dictionary<EntityId, Stick>();
+        // A set, not a list: the contact callback asks "is this collider a puck" twice for
+        // every contact pair of every physics step.
+        public static HashSet<EntityId> PuckIDs = new HashSet<EntityId>();
         public static UtilObj utilObj = new UtilObj();
         private bool EventListenersPresent = false;
         private bool _enabled;
@@ -85,7 +87,7 @@ namespace CompetitivePuckTweaks.src {
                     // Capture the tick rate too, not just the step. Restoring via
                     // PhysicsManager is what re-syncs the advertised object-sync interval;
                     // restoring Time.fixedDeltaTime alone would leave them diverged.
-                    var pm = MonoBehaviourSingleton<PhysicsManager>.Instance;
+                    var pm = MonoSingleton<PhysicsManager>.Instance;
                     _vanillaTickRate = pm != null ? pm.TickRate : 0;
                     _vanillaIgnore_6_6 = Physics.GetIgnoreLayerCollision(StickOnBodyCollisions.STICK_LAYER, StickOnBodyCollisions.STICK_LAYER);
                     _vanillaIgnore_6_9 = Physics.GetIgnoreLayerCollision(StickOnBodyCollisions.STICK_LAYER, 9);
@@ -103,12 +105,12 @@ namespace CompetitivePuckTweaks.src {
                 ApplySimulationStep(config.FixedDeltaTime);
                 Physics.defaultSolverIterations = config.SolverIterations;
 
-                // 310 migration changed several event names; listen to both for compatibility.
-                EventManager.AddEventListener("Event_OnClientConnected", SendSyncMessage);
-                EventManager.AddEventListener("Event_Everyone_OnClientConnected", SendSyncMessage);
+                // Server side only: the beta raises ClientConnectedToServer on the server
+                // for each client that connects, carrying its id.
+                EventManager.Subscribe<ClientConnectedToServer>(SendSyncMessage);
                 // A role change (skater <-> goalie) moves a stick in or out of the
                 // DisableGoalieStickBodyCollision rule.
-                EventManager.AddEventListener("Event_Everyone_OnPlayerGameStateChanged", StickOnBodyCollisions.OnPlayerGameStateChanged);
+                EventManager.Subscribe<PlayerGameStateChanged>(StickOnBodyCollisions.OnPlayerGameStateChanged);
                 EventListenersPresent = true;
                 Log("Sync message listener added.");
 
@@ -141,14 +143,19 @@ namespace CompetitivePuckTweaks.src {
             try {
                 _harmony.UnpatchSelf();
                 Slash.Unsubscribe();
+                StickOnBodyImmovable.Unsubscribe();
+                StickOnBodyCollisions.RestoreStickPadRule();
+                StickOnBodyCollisions.StopWatchingSticks();
+                StickShaftUnstuck.RestoreAll();
+                StickUnstuckRange.Reset();
+                StickUnstuckContact.Reset();
                 if (_physicsListenersLoaded) {
                     utilObj.UnloadListeners();
                     _physicsListenersLoaded = false;
                 }
                 if (EventListenersPresent) {
-                    EventManager.RemoveEventListener("Event_OnClientConnected", SendSyncMessage);
-                    EventManager.RemoveEventListener("Event_Everyone_OnClientConnected", SendSyncMessage);
-                    EventManager.RemoveEventListener("Event_Everyone_OnPlayerGameStateChanged", StickOnBodyCollisions.OnPlayerGameStateChanged);
+                    EventManager.Unsubscribe<ClientConnectedToServer>(SendSyncMessage);
+                    EventManager.Unsubscribe<PlayerGameStateChanged>(StickOnBodyCollisions.OnPlayerGameStateChanged);
                 }
                 UnregisterSyncRequestHandler();
                 EventListenersPresent = false;
@@ -159,7 +166,7 @@ namespace CompetitivePuckTweaks.src {
                 // mid-session toggle doesn't leave the game on the modded
                 // simulation step / layer mask.
                 if (_vanillaPhysicsCaptured) {
-                    var pm = MonoBehaviourSingleton<PhysicsManager>.Instance;
+                    var pm = MonoSingleton<PhysicsManager>.Instance;
                     if (pm != null && _vanillaTickRate > 0)
                         pm.TickRate = _vanillaTickRate;
                     else
@@ -202,7 +209,7 @@ namespace CompetitivePuckTweaks.src {
         private static bool ApplySimulationStep(float fixedDeltaTime) {
             if (fixedDeltaTime <= 0f) return false;
 
-            var physicsManager = MonoBehaviourSingleton<PhysicsManager>.Instance;
+            var physicsManager = MonoSingleton<PhysicsManager>.Instance;
             if (physicsManager != null) {
                 int tickRate = Mathf.Max(1, Mathf.RoundToInt(1f / fixedDeltaTime));
                 physicsManager.TickRate = tickRate;
@@ -236,15 +243,19 @@ namespace CompetitivePuckTweaks.src {
         }
 
         /// <summary>
+        /// Whether Dbg writes anything. A caller that builds its message from object names
+        /// or numbers asks this first: an interpolated string is put together before Dbg
+        /// is called, whether or not it is then thrown away.
+        /// </summary>
+        public static bool DebugLogs =>
+            CompetitiveAdjustments.ConfigManager.Config?.Dashfall?.EnableDebugLogs == true;
+
+        /// <summary>
         /// Sends named custom message for syncing client config with server
         /// </summary>
-        /// <param name="message">Input dictionary with connection information</param>
-        public void SendSyncMessage(Dictionary<string, object> message) {
-            if (!TryGetClientId(message, out ulong targetId)) {
-                Log("Config sync skipped: clientId missing from event payload.");
-                return;
-            }
-            ManualSync(targetId);
+        /// <param name="message">The client that has just connected to this server</param>
+        public void SendSyncMessage(ClientConnectedToServer message) {
+            ManualSync(message.ClientId);
         }
 
         public static void ManualSync(ulong targetId) {
@@ -255,6 +266,13 @@ namespace CompetitivePuckTweaks.src {
                 Log("Config sync skipped: CustomMessagingManager is null.");
                 return;
             }
+
+            // Ahead of the main package, on the same reliable ordered channel: the client
+            // stops re-requesting once CPT_sync_config lands, so anything that should be
+            // in place by then has to be sent first.
+            DashFallMod.GoaliePadScale.ServerSend(customMessagingManager, targetId);
+            DashFallMod.GoaliePadOffset.ServerSend(customMessagingManager, targetId);
+            DashFallMod.GoalieGloveBlocker.ServerSend(customMessagingManager, targetId);
 
             ConfigSyncPackage messageContent = new ConfigSyncPackage(config, CompetitiveAdjustments.ConfigManager.CompAdjustEffective);
             using (var writer = new FastBufferWriter(1024, Unity.Collections.Allocator.Temp)) {
@@ -331,20 +349,6 @@ namespace CompetitivePuckTweaks.src {
             ManualSync(senderId);
         }
 
-        private static bool TryGetClientId(Dictionary<string, object> message, out ulong clientId) {
-            clientId = 0;
-            if (message == null) return false;
-            if (!message.TryGetValue("clientId", out object raw) || raw == null) return false;
-
-            try {
-                clientId = Convert.ToUInt64(raw);
-                return true;
-            }
-            catch {
-                return false;
-            }
-        }
-
         public void ApplyLiveConfigInstance() {
             if (NetworkManager.Singleton == null || !NetworkManager.Singleton.IsServer)
                 return;
@@ -386,10 +390,22 @@ namespace CompetitivePuckTweaks.src {
             // Keep runtime pucks aligned with current config (e.g. /reload or config edits).
             RescaleAllExistingPucks();
             CompetitiveAdjustments.BallModeHelper.RefreshAllPucks();
+            // The pad offset used to be applied to live pads on clients only (from the
+            // sync), so an edit here moved every client's pads and left the server's own
+            // colliders where they were until each goalie respawned.
+            DashFallMod.PlayerLegPadPatch.ReapplyAll();
+            DashFallMod.GoaliePadScale.ReapplyAll();
+            DashFallMod.GoaliePadOffset.ReapplyAll();
+            DashFallMod.GoalieGloveBlocker.ReapplyAll();
             DashFallMod.ThinSkaterBodiesPatch.RefreshAllPlayers();
 
-            // Pick up DisableGoalieStickBodyCollision (or StickBodyCollision) edits on /reload.
+            // Pick up DisableGoalieStickBodyCollision, StickPadCollision (or StickBodyCollision)
+            // edits on /reload.
             StickOnBodyCollisions.RefreshStickBodyIgnores();
+
+            // Stamina rates and costs live on each body and were only written at spawn,
+            // so an edit did nothing until every player had respawned.
+            StaminaPatch.ApplyToAllBodies();
 
             // Re-apply free blade / high sticking to existing players on /reload.
             StickAngleRefs.RefreshFreeBladeForAllPlayers();
@@ -397,9 +413,7 @@ namespace CompetitivePuckTweaks.src {
 
         private static void RescaleAllExistingPucks() {
             try {
-                if (PuckManager.Instance == null) return;
-
-                List<Puck> pucks = PuckManager.Instance.GetPucks();
+                IReadOnlyList<Puck> pucks = PuckRegistry.GetPucks();
                 if (pucks == null || pucks.Count == 0) return;
 
                 Vector3 targetScale = CompetitivePuckTweaks.src.PuckPatch.GetSyncedPuckScaleVector();

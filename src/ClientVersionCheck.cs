@@ -98,7 +98,7 @@ namespace CompetitiveAdjustments
         ///
         /// A current client answers within a frame or two of IsConnectedClient, so five
         /// seconds is many times the honest worst case, and with PollSeconds below the notice
-        /// lands about five seconds after the player appears rather than twenty.
+        /// lands six to eight seconds after the player appears rather than twenty.
         /// </summary>
         private const float GraceSeconds = 5f;
 
@@ -112,10 +112,17 @@ namespace CompetitiveAdjustments
         /// <summary>
         /// Sweep cadence. Also the slop on both ends of GraceSeconds, since the clock cannot
         /// start until a sweep sees the player and the verdict cannot land until the next one
-        /// after it expires. Half a second keeps that slop small enough not to matter now
-        /// that the grace itself is short.
+        /// after it expires.
+        ///
+        /// This was half a second, which was more often than anything here needs: the
+        /// sweep walks every connected client and looks each one up in the player registry,
+        /// and the only thing it buys is how soon a warning lands. At two seconds a client
+        /// that never reports is told six to eight seconds after joining instead of about
+        /// five, and one that reports too low a build two to four seconds after joining.
+        /// Nobody can act on the notice faster than that. It also bounds how long a feature
+        /// switched on mid-session takes to reach the players already connected.
         /// </summary>
-        private const float PollSeconds = 0.5f;
+        private const float PollSeconds = 2f;
 
         /// <summary>
         /// Whisper (false) or post publicly with the player's name (true), the way Ruleset
@@ -143,8 +150,8 @@ namespace CompetitiveAdjustments
         // Doubles, because these are absolute times on a machine that stays up for weeks.
         // Time.unscaledTime is a float, and past about 97 days of uptime `now + PollSeconds`
         // stops being distinguishable from `now`, at which point _nextPoll never advances and
-        // the sweep below degrades from twice a second to every frame. Halving PollSeconds
-        // brought that day forward, which is what made it worth fixing rather than noting.
+        // the sweep below degrades from its normal cadence to every frame. A short PollSeconds
+        // brings that day forward, which is what made it worth fixing rather than noting.
         private static readonly Dictionary<ulong, double> _firstSeen = new Dictionary<ulong, double>();
         private static readonly Dictionary<ulong, int> _reportedBuild = new Dictionary<ulong, int>();
         private static readonly Dictionary<ulong, double> _lastNotified = new Dictionary<ulong, double>();
@@ -236,6 +243,29 @@ namespace CompetitiveAdjustments
 
         // ---------- server side ----------
 
+        /// <summary>
+        /// The oldest client build this server accepts right now. The fixed minimum, raised
+        /// by whichever features the operator has switched on that an older client lacks.
+        /// Read on every sweep, so switching a feature on mid-session reaches the players
+        /// already connected.
+        /// </summary>
+        private static int RequiredBuild
+        {
+            get
+            {
+                int required = SharedConstants.MIN_SUPPORTED_CLIENT_BUILD;
+                if (CompetitiveSkatingMod.Skating.ServerActive)
+                    required = Math.Max(required, SharedConstants.COMPETITIVE_SKATING_BUILD);
+                if (DashFallMod.GoaliePadScale.ServerActive)
+                    required = Math.Max(required, SharedConstants.GOALIE_PAD_SCALE_BUILD);
+                if (DashFallMod.GoaliePadOffset.ServerActive)
+                    required = Math.Max(required, SharedConstants.GOALIE_PAD_OFFSET_BUILD);
+                if (DashFallMod.GoalieGloveBlocker.ServerActive)
+                    required = Math.Max(required, SharedConstants.GOALIE_GLOVE_BLOCKER_BUILD);
+                return required;
+            }
+        }
+
         /// <summary>Handler for PPKB/ClientVersion. Registered alongside the other PPKB handlers.</summary>
         internal static void OnClientVersionMsg(ulong senderId, FastBufferReader reader)
         {
@@ -250,9 +280,9 @@ namespace CompetitiveAdjustments
                 reader.ReadValueSafe(out build);
                 _reportedBuild[senderId] = build;
 
-                if (build < SharedConstants.MIN_SUPPORTED_CLIENT_BUILD)
-                    ConfigManager.Log($"Client {senderId} reports build {build}, below the minimum " +
-                                      $"{SharedConstants.MIN_SUPPORTED_CLIENT_BUILD}.");
+                int required = RequiredBuild;
+                if (build < required)
+                    ConfigManager.Log($"Client {senderId} reports build {build}, below the minimum {required}.");
 
                 // Optional capability byte. Absent from clients built before it existed,
                 // so its absence means "no capabilities" rather than a malformed message.
@@ -353,7 +383,8 @@ namespace CompetitiveAdjustments
                 }
 
                 bool reported = _reportedBuild.TryGetValue(id, out int build);
-                if (reported && build >= SharedConstants.MIN_SUPPORTED_CLIENT_BUILD) continue;
+                int required = RequiredBuild;
+                if (reported && build >= required) continue;
 
                 // Silent, but not for long enough to conclude anything yet.
                 if (!reported && now - _firstSeen[id] < GraceSeconds) continue;
@@ -361,26 +392,31 @@ namespace CompetitiveAdjustments
                 if (_lastNotified.TryGetValue(id, out double last) && now - last < RenotifySeconds) continue;
                 _lastNotified[id] = now;
 
-                Notify(nm, id, reported, build);
+                Notify(nm, id, reported, build, required);
 
                 // Only a client that answered can be told anything it will understand.
-                if (reported) SendPopupTrigger(nm, id, build);
+                if (reported) SendPopupTrigger(nm, id, build, required);
             }
         }
 
-        private static void Notify(NetworkManager nm, ulong clientId, bool reported, int build)
+        private static void Notify(NetworkManager nm, ulong clientId, bool reported, int build, int required)
         {
             string reason = reported
-                ? $"reports build {build}, below the minimum {SharedConstants.MIN_SUPPORTED_CLIENT_BUILD}"
+                ? $"reports build {build}, below the minimum {required}"
                 : $"did not report a build within {GraceSeconds:0}s, so it predates the check entirely";
 
             // The operator line matters as much as the player line. Half of diagnosing this
             // has been getting a log off the player's machine; now the SERVER knows, and an
             // admin can answer "why does the rink look wrong for one guy" from their own console.
+            // A client that reported parses everything; what it lacks is a feature this
+            // server has on. Only a silent one is old enough to misread the sync itself.
             ConfigManager.LogWarning(
                 $"Client {clientId} is running an out-of-date {SharedConstants.MOD_NAME}: {reason}. " +
-                "It will not apply this server's arena or goal geometry, and its config sync will " +
-                "fail to parse. Told the player to reinstall.");
+                (reported
+                    ? "It is missing features this server has switched on. "
+                    : "It will not apply this server's arena or goal geometry, and its config sync will " +
+                      "fail to parse. ") +
+                "Told the player to reinstall.");
 
             // Vanilla chat, and it has to be. Every PPKB/* channel is exactly what this client
             // cannot read; that is how we know it is stale. Chat is the only thing that reaches it.
@@ -388,14 +424,17 @@ namespace CompetitiveAdjustments
             // The wording is specific about unsubscribing because Steam reports these installs
             // as up to date, so "update the mod" reads as already done and gets ignored.
             string text =
-                $"Your {SharedConstants.MOD_NAME} mod is OUT OF DATE, so this server's rink and goal " +
-                "settings are not being applied for you. Steam may still show it as up to date. " +
+                $"Your {SharedConstants.MOD_NAME} mod is OUT OF DATE, so " +
+                (reported
+                    ? "some of this server's features are missing for you. "
+                    : "this server's rink and goal settings are not being applied for you. ") +
+                "Steam may still show it as up to date. " +
                 "Unsubscribe from COMPADJUST in the Steam Workshop, fully close the game, resubscribe, " +
                 "then relaunch.";
 
             try
             {
-                var chat = NetworkBehaviourSingleton<ChatManager>.Instance;
+                var chat = NetSingleton<ChatManager>.Instance;
                 if (chat == null) return;
 
                 if (WarnPublicly)
@@ -424,13 +463,10 @@ namespace CompetitiveAdjustments
         {
             try
             {
-                var pm = PlayerManager.Instance;
-                if (pm == null) return false;
-
-                var player = pm.GetPlayerByClientId(clientId);
+                var player = PlayerRegistry.GetPlayerByClientId(clientId);
                 if (player == null) return false;
 
-                var name = player.Username.Value;
+                var name = player.Username;
                 return !string.IsNullOrEmpty(name.ToString());
             }
             catch
@@ -447,11 +483,12 @@ namespace CompetitiveAdjustments
         /// cannot be sent anything it could read, by definition, so chat remains the only
         /// thing that reaches it and this is skipped.
         ///
-        /// Today MIN_SUPPORTED_CLIENT_BUILD equals the first build that reports at all, so
-        /// this path is empty. It becomes the main path the first time the minimum is raised,
-        /// which is exactly when a popup beats a line of chat somebody scrolled past.
+        /// MIN_SUPPORTED_CLIENT_BUILD alone still equals the first build that reports at all,
+        /// so on a server with no newer feature switched on this path is empty. It is the
+        /// main path as soon as RequiredBuild rises above that, which is exactly when a popup
+        /// beats a line of chat somebody scrolled past.
         /// </summary>
-        private static void SendPopupTrigger(NetworkManager nm, ulong clientId, int theirBuild)
+        private static void SendPopupTrigger(NetworkManager nm, ulong clientId, int theirBuild, int required)
         {
             var cmm = nm.CustomMessagingManager;
             if (cmm == null) return;
@@ -461,7 +498,7 @@ namespace CompetitiveAdjustments
                 using (var w = new FastBufferWriter(sizeof(int) * 2, Unity.Collections.Allocator.Temp))
                 {
                     w.WriteValueSafe(theirBuild);
-                    w.WriteValueSafe(SharedConstants.MIN_SUPPORTED_CLIENT_BUILD);
+                    w.WriteValueSafe(required);
                     cmm.SendNamedMessage(RejectMessageName, clientId, w, NetworkDelivery.Reliable);
                 }
             }
@@ -514,6 +551,17 @@ namespace CompetitiveAdjustments
         /// dictionaries grow for the process lifetime on a long-running dedicated server, and
         /// worse, a reconnecting client would inherit its old _lastNotified and stay quiet.
         /// </summary>
+        /// <summary>
+        /// Drops every client's record. For the end of a hosting session, where no
+        /// disconnect callback is guaranteed for the clients that were still connected.
+        /// </summary>
+        internal static void ForgetAll()
+        {
+            _firstSeen.Clear();
+            _reportedBuild.Clear();
+            _lastNotified.Clear();
+        }
+
         internal static void ForgetClient(ulong clientId)
         {
             _firstSeen.Remove(clientId);

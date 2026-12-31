@@ -18,12 +18,24 @@
 //
 //   1. Arm.    The stick touched another player's stick or body for
 //              StickAntiSlingshotContactTime seconds. A passing clip does not arm it.
-//   2. Limit.  While armed, each handle may close on its target at no more than
-//              StickAntiSlingshotMaxSpeed, measured in its own player's frame so it works
-//              the same at a standstill and at full skating speed. A target that is
-//              moving away (the player is swinging) raises the allowance by that speed,
-//              so a deliberate swing still tracks. Everything across that line is vanilla.
-//   3. Disarm. The stick is free and the limiter has had nothing to do for a moment.
+//              Nor does a stick contact in which Slash makes this stick immovable:
+//              the other stick cannot hold it.
+//   2. Limit.  While armed, each handle may close on its target at no more than a
+//              return speed that depends on how far the stick still is from its target:
+//              StickAntiSlingshotMaxSpeed at StickAntiSlingshotSlowdownDistance or more,
+//              easing linearly down to StickAntiSlingshotMinSpeed at the target. So the
+//              stick covers most of the way back quickly and arrives gently where the
+//              player is aiming, which is where the puck usually is. The speed is
+//              measured in the player's own frame so it works the same at a standstill
+//              and at full skating speed. A target that is moving away (the player is
+//              swinging) raises the allowance by that speed, so a deliberate swing still
+//              tracks. Everything across that line is vanilla.
+//   3. Disarm. The stick is free and either has arrived back at its target, or the
+//              limiter has had nothing to do for a moment, or it has simply been free
+//              for long enough to have come back. The last two matter because the
+//              limiter also trims the player's own fast aiming: without them a player
+//              who keeps moving the stick keeps the limiter busy, never disarms, and is
+//              left with a slow stick long after the contact.
 //
 // Side effect: while still caught, the stick also pushes on whatever holds it with a
 // bounded force, because the same pull is what presses it against the obstacle.
@@ -56,11 +68,19 @@ namespace CompetitivePuckTweaks.src
         // Free, and nothing to limit, for this long: stand down.
         private const float DISARM_AFTER_IDLE_SECONDS = 0.2f;
 
+        // Free and this close to the target: the spring is spent, stand down at once.
+        private const float ARRIVED_DISTANCE = 0.1f;
+
+        // Free for this long: stand down whatever the limiter is doing. Long enough for
+        // a stick held at full reach to come back at the default speeds.
+        private const float DISARM_AFTER_FREE_SECONDS = 0.5f;
+
         // Share of the speed error corrected per tick by each handle. Two handles act on
         // one stick, so a half each closes the gap in about a tick without overshooting.
         private const float CORRECTION_PER_TICK = 0.5f;
 
-        private const float MIN_MAX_SPEED = 0.5f;
+        private const float MIN_RETURN_SPEED = 0.5f;
+        private const float MIN_SLOWDOWN_DISTANCE = 0.05f;
         private const float MIN_DISTANCE = 0.01f;
 
         private sealed class State
@@ -70,6 +90,7 @@ namespace CompetitivePuckTweaks.src
             public float ContactTime;
             public bool Armed;
             public float IdleTime;
+            public float FreeTime;
 
             // Where the targets were last tick, in the player's own frame.
             public bool HasTargets;
@@ -77,7 +98,7 @@ namespace CompetitivePuckTweaks.src
             public Vector3 ShaftTargetLocal;
         }
 
-        private static readonly Dictionary<int, State> _states = new Dictionary<int, State>();
+        private static readonly Dictionary<EntityId, State> _states = new Dictionary<EntityId, State>();
 
         private static bool _loggedError;
 
@@ -104,7 +125,7 @@ namespace CompetitivePuckTweaks.src
 
             // No state yet means the limiter has not run for this stick, so there is no
             // tick to stamp. It will exist by the next contact.
-            if (!_states.TryGetValue(stick.GetInstanceID(), out State state)) return;
+            if (!_states.TryGetValue(stick.GetEntityId(), out State state)) return;
 
             Collider other = collision.collider;
             if (other == null) return;
@@ -122,11 +143,21 @@ namespace CompetitivePuckTweaks.src
                 // Ice, boards, goal frame, puck: not what this is about.
                 return;
             }
+            else if (Slash.ImmovableToEveryStickTouchingIt(stick))
+            {
+                // Slash (SlashDisabled) makes this stick immovable to every stick on it,
+                // so nothing is holding it back and there is no spring to bound. Arming
+                // here capped the stick's own speed for as long as it leaned on the other
+                // stick: it could no longer push its knob through, and the two stayed
+                // locked together. The stick on the other side of the contact is touched
+                // where it can be moved, so it still arms.
+                return;
+            }
 
             state.ContactTick = state.Tick;
         }
 
-        private static bool IsOwnBody(Stick stick, Collider other)
+        internal static bool IsOwnBody(Stick stick, Collider other)
         {
             PlayerBody body = stick.PlayerBody;
             if (body == null) return false;
@@ -169,7 +200,7 @@ namespace CompetitivePuckTweaks.src
             Rigidbody bodyRigidbody = body.Rigidbody;
             if (bodyRigidbody == null) return;
 
-            int id = stick.GetInstanceID();
+            EntityId id = stick.GetEntityId();
             if (!_states.TryGetValue(id, out State state))
             {
                 state = new State();
@@ -179,7 +210,12 @@ namespace CompetitivePuckTweaks.src
 
             // Written this way round so a NaN in the config falls back too.
             float maxSpeed = cfg.StickAntiSlingshotMaxSpeed;
-            if (!(maxSpeed >= MIN_MAX_SPEED)) maxSpeed = MIN_MAX_SPEED;
+            if (!(maxSpeed >= MIN_RETURN_SPEED)) maxSpeed = MIN_RETURN_SPEED;
+            float minSpeed = cfg.StickAntiSlingshotMinSpeed;
+            if (!(minSpeed >= MIN_RETURN_SPEED)) minSpeed = MIN_RETURN_SPEED;
+            if (minSpeed > maxSpeed) minSpeed = maxSpeed;
+            float slowdownDistance = cfg.StickAntiSlingshotSlowdownDistance;
+            if (!(slowdownDistance >= MIN_SLOWDOWN_DISTANCE)) slowdownDistance = MIN_SLOWDOWN_DISTANCE;
             float armAfter = cfg.StickAntiSlingshotContactTime;
             if (!(armAfter >= 0f)) armAfter = 0f;
 
@@ -210,21 +246,36 @@ namespace CompetitivePuckTweaks.src
                 if (!touching || state.ContactTime < armAfter) return;
                 state.Armed = true;
                 state.IdleTime = 0f;
+                state.FreeTime = 0f;
             }
 
-            bool limited = LimitHandle(stickRigidbody, bodyRigidbody, stick.ShaftHandlePosition,
-                                       shaftTarget, shaftTargetVelocity, maxSpeed, dt, ref shaftHandleForce);
-            limited |= LimitHandle(stickRigidbody, bodyRigidbody, stick.BladeHandlePosition,
-                                   bladeTarget, bladeTargetVelocity, maxSpeed, dt, ref bladeHandleForce);
+            Vector3 shaftHandle = stick.ShaftHandlePosition;
+            Vector3 bladeHandle = stick.BladeHandlePosition;
 
-            if (touching || limited)
+            // One return speed for the whole stick, from whichever handle has further to
+            // go: fast while far out, easing to minSpeed as the stick arrives. Using each
+            // handle's own distance would brake the near end and swing the far one round.
+            float remaining = Mathf.Max((shaftTarget - shaftHandle).magnitude,
+                                        (bladeTarget - bladeHandle).magnitude);
+            float returnSpeed = Mathf.Lerp(minSpeed, maxSpeed, remaining / slowdownDistance);
+
+            bool limited = LimitHandle(stickRigidbody, bodyRigidbody, shaftHandle,
+                                       shaftTarget, shaftTargetVelocity, returnSpeed, dt, ref shaftHandleForce);
+            limited |= LimitHandle(stickRigidbody, bodyRigidbody, bladeHandle,
+                                   bladeTarget, bladeTargetVelocity, returnSpeed, dt, ref bladeHandleForce);
+
+            if (touching)
             {
                 state.IdleTime = 0f;
+                state.FreeTime = 0f;
                 return;
             }
 
-            state.IdleTime += dt;
-            if (state.IdleTime >= DISARM_AFTER_IDLE_SECONDS)
+            state.FreeTime += dt;
+            state.IdleTime = limited ? 0f : state.IdleTime + dt;
+            if (remaining <= ARRIVED_DISTANCE
+                || state.IdleTime >= DISARM_AFTER_IDLE_SECONDS
+                || state.FreeTime >= DISARM_AFTER_FREE_SECONDS)
             {
                 state.Armed = false;
                 state.ContactTime = 0f;
@@ -269,7 +320,7 @@ namespace CompetitivePuckTweaks.src
 
         internal static void Forget(Stick stick)
         {
-            if (stick != null) _states.Remove(stick.GetInstanceID());
+            if (stick != null) _states.Remove(stick.GetEntityId());
         }
 
         // These run every tick for every stick, so a fault is reported once, not per tick.

@@ -39,6 +39,18 @@
       <Private>false</Private>
     </Reference>
 
+    <!-- The beta splits the game across several assemblies: the singleton and event
+         base types live in Puck.Core, and every UI class in Puck.UI. -->
+    <Reference Include="Puck.Core">
+      <HintPath>$(GameManaged)\Puck.Core.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+
+    <Reference Include="Puck.UI">
+      <HintPath>$(GameManaged)\Puck.UI.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+
     <Reference Include="Assembly-CSharp-firstpass">
       <HintPath>$(GameManaged)\Assembly-CSharp-firstpass.dll</HintPath>
       <Private>false</Private>

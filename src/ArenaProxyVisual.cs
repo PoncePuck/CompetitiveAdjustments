@@ -60,10 +60,18 @@ namespace DashFallMod
         {
             public MeshRenderer Renderer;
             public Matrix4x4 WorldDelta;
+
+            /// <summary>
+            /// Set on rink glass when the end-zone glass ramp is on. The slice is then
+            /// drawn from a deformed copy of its vertices instead of from the combined
+            /// mesh, because the ramp is not something a matrix can express. See
+            /// ArenaEndGlass. Null for everything else.
+            /// </summary>
+            public ArenaEndGlass.Ramp Deform;
         }
 
         /// <summary>Group key for the rink surfaces. Goal groups use their goal root's instance id.</summary>
-        internal const int ArenaGroupKey = 0;
+        internal static readonly EntityId ArenaGroupKey = EntityId.None;
 
         private struct Draw
         {
@@ -81,13 +89,20 @@ namespace DashFallMod
 
         private sealed class Group
         {
-            public int Key;
+            public EntityId Key;
             public Mode Mode;
             public int Signature;
             public int RendererCount;
             public readonly List<Renderer> Hidden = new List<Renderer>();
             public readonly List<Rerooted> Rerooted = new List<Rerooted>();
             public Draw[] Draws = Array.Empty<Draw>();
+            // Deformed glass copies this group created and has to destroy.
+            public readonly List<Mesh> OwnedMeshes = new List<Mesh>();
+            // What the end-zone glass ramp did to this group, for ArenaEndGlass.ReportEffect.
+            public int DeformedSlices;
+            public int DeformFailed;
+            public int DeformRaised;
+            public float DeformMaxRise;
             public int LightmapDraws;
             public GameObject BatchRootObject;
 
@@ -101,12 +116,12 @@ namespace DashFallMod
             }
         }
 
-        private static readonly Dictionary<int, Group> _groups = new Dictionary<int, Group>();
+        private static readonly Dictionary<EntityId, Group> _groups = new Dictionary<EntityId, Group>();
 
         // Which group owns each renderer. A renderer taken over twice would be drawn
         // twice, once per group matrix, which reads in-game as a ghost copy of the
         // geometry at the wrong size.
-        private static readonly Dictionary<int, int> _ownerByRenderer = new Dictionary<int, int>();
+        private static readonly Dictionary<EntityId, EntityId> _ownerByRenderer = new Dictionary<EntityId, EntityId>();
 
         private static Drawer _drawer;
         private static bool _loggedBadMode;
@@ -143,6 +158,23 @@ namespace DashFallMod
                 foreach (var kv in _groups) total += kv.Value.RendererCount;
                 return total;
             }
+        }
+
+        /// <summary>
+        /// What the end-zone glass ramp did to a group when it was last built: slices
+        /// drawn from a deformed copy, slices that wanted one and could not get it, the
+        /// vertices the ramp moved and the furthest any went (vanilla units). All zero
+        /// when the group does not exist or holds no glass.
+        /// </summary>
+        internal static void GetDeformStats(EntityId key, out int slices, out int failed, out int raised, out float maxRise)
+        {
+            slices = 0; failed = 0; raised = 0; maxRise = 0f;
+            if (!_groups.TryGetValue(key, out Group group)) return;
+
+            slices = group.DeformedSlices;
+            failed = group.DeformFailed;
+            raised = group.DeformRaised;
+            maxRise = group.DeformMaxRise;
         }
 
         /// <summary>
@@ -185,7 +217,7 @@ namespace DashFallMod
         /// whatever that group held before. Returns false when nothing could be proxied,
         /// which is the caller's cue to fall back to a bundled prefab.
         /// </summary>
-        internal static bool SyncGroup(int key, Mode mode, List<Target> targets, string label)
+        internal static bool SyncGroup(EntityId key, Mode mode, List<Target> targets, string label)
         {
             if (mode == Mode.Off || targets == null || targets.Count == 0 || IsHeadless())
             {
@@ -228,7 +260,7 @@ namespace DashFallMod
             return true;
         }
 
-        internal static void ClearGroup(int key)
+        internal static void ClearGroup(EntityId key)
         {
             if (!_groups.TryGetValue(key, out Group group)) return;
             _groups.Remove(key);
@@ -237,7 +269,7 @@ namespace DashFallMod
 
         internal static void Clear()
         {
-            var keys = new List<int>(_groups.Keys);
+            var keys = new List<EntityId>(_groups.Keys);
             for (int i = 0; i < keys.Count; i++) ClearGroup(keys[i]);
             _groups.Clear();
             DestroyLightmappedMaterials();
@@ -268,6 +300,10 @@ namespace DashFallMod
             group.Draws = Array.Empty<Draw>();
             group.RendererCount = 0;
 
+            for (int i = 0; i < group.OwnedMeshes.Count; i++)
+                if (group.OwnedMeshes[i] != null) UnityEngine.Object.Destroy(group.OwnedMeshes[i]);
+            group.OwnedMeshes.Clear();
+
             if (group.BatchRootObject != null)
             {
                 UnityEngine.Object.Destroy(group.BatchRootObject);
@@ -283,6 +319,7 @@ namespace DashFallMod
             int skippedRange = 0;
             int identityST = 0;
             int batchedST = 0;
+            int deformedSlices = 0;
             string sampleST = null;
 
             for (int i = 0; i < targets.Count; i++)
@@ -315,6 +352,44 @@ namespace DashFallMod
 
                 Matrix4x4 matrix = ResolveDrawMatrix(mr, targets[i].WorldDelta);
                 Bounds worldBounds = ResolveWorldBounds(mr, matrix);
+
+                // End-zone glass ramp: swap the slice for a deformed copy. The copy holds
+                // only this renderer's sub-meshes, so they start at 0, and it is still in
+                // baked space, so the draw matrix does not change. A null result means
+                // the mesh could not be read, and the glass is drawn as it always was.
+                Mesh drawMesh = mesh;
+                int drawFirst = first;
+                ArenaEndGlass.Ramp ramp = targets[i].Deform;
+                if (ramp != null && ramp.Valid)
+                {
+                    Mesh deformed = ArenaEndGlass.BuildDeformedCopy(
+                        mesh, first, count, BakedToWorld(mr), ramp, out int raised, out float maxRise);
+                    if (deformed == null) group.DeformFailed++;
+                    else
+                    {
+                        group.DeformRaised += raised;
+                        if (maxRise > group.DeformMaxRise) group.DeformMaxRise = maxRise;
+                    }
+
+                    // Nothing to move and nothing to reshape: this is the glass-only case
+                    // on a rink of vanilla size, and taking the renderer over anyway
+                    // would cost it its baked lighting for no change at all.
+                    if (deformed == null && targets[i].WorldDelta.isIdentity) continue;
+
+                    if (deformed != null)
+                    {
+                        group.OwnedMeshes.Add(deformed);
+                        drawMesh = deformed;
+                        drawFirst = 0;
+                        deformedSlices++;
+
+                        // The culling box has to cover the taller glass, or it pops out
+                        // of view while its top edge is still on screen.
+                        Vector3 max = worldBounds.max;
+                        max.y += ramp.Extra * Mathf.Abs(matrix.m11);
+                        worldBounds.Encapsulate(max);
+                    }
+                }
 
                 int added = 0;
                 for (int k = 0; k < count; k++)
@@ -350,8 +425,8 @@ namespace DashFallMod
 
                     draws.Add(new Draw
                     {
-                        Mesh = mesh,
-                        SubMesh = first + k,
+                        Mesh = drawMesh,
+                        SubMesh = drawFirst + k,
                         Matrix = matrix,
                         Params = new RenderParams(drawMaterial)
                         {
@@ -385,6 +460,13 @@ namespace DashFallMod
                 Debug.LogWarning($"[COMPADJUST] Proxy visual skipped {skippedRange} renderer(s) whose " +
                                  "sub-mesh slice fell outside the combined mesh.");
 
+            // The whole-mesh readbacks behind those copies are only worth keeping for the
+            // length of one build.
+            ArenaEndGlass.ReleaseReadCache();
+            group.DeformedSlices = deformedSlices;
+            if (deformedSlices > 0)
+                Debug.Log($"[COMPADJUST] Proxy visual: {deformedSlices} glass slice(s) drawn with the end-zone ramp applied.");
+
             if (renderers == 0 || draws.Count == 0) return false;
 
             int keptLightmap = 0;
@@ -414,6 +496,16 @@ namespace DashFallMod
             return batchRoot == null ? delta : delta * batchRoot.localToWorldMatrix;
         }
 
+        /// <summary>
+        /// Takes a batched renderer's baked vertices to the world position vanilla draws
+        /// them at: identity, unless the build has given the renderer a batch root.
+        /// </summary>
+        internal static Matrix4x4 BakedToWorld(MeshRenderer mr)
+        {
+            Transform batchRoot = GetBatchRoot(mr);
+            return batchRoot == null ? Matrix4x4.identity : batchRoot.localToWorldMatrix;
+        }
+
         // ── Lightmaps ────────────────────────────────────────────────────────────
         // Unity binds a lightmap per RENDERER, from Renderer.lightmapIndex, and manually
         // submitted geometry has no renderer to read it from. That is the real reason
@@ -435,7 +527,7 @@ namespace DashFallMod
         // runtime no longer propagates to our draw. Copies are rebuilt whenever groups are,
         // so an edit lands on the next config change rather than instantly.
 
-        private static readonly Dictionary<long, Material> _lightmappedMaterials = new Dictionary<long, Material>();
+        private static readonly Dictionary<(EntityId, int), Material> _lightmappedMaterials = new Dictionary<(EntityId, int), Material>();
 
         /// <summary>
         /// Client-local escape hatch. Turn it off to fall back to light probes and settle
@@ -472,7 +564,7 @@ namespace DashFallMod
             Texture2D colour = data != null ? data.lightmapColor : null;
             if (colour == null) return false;
 
-            long key = (long)source.GetInstanceID() * 100003L + index;
+            var key = (source.GetEntityId(), index);
             if (!_lightmappedMaterials.TryGetValue(key, out material) || material == null)
             {
                 material = new Material(source);
@@ -569,8 +661,13 @@ namespace DashFallMod
         // ── BatchRoot mode ───────────────────────────────────────────────────────
         private static bool AllTargetsShareMatrix(List<Target> targets)
         {
-            for (int i = 1; i < targets.Count; i++)
+            for (int i = 0; i < targets.Count; i++)
+            {
                 if (targets[i].WorldDelta != targets[0].WorldDelta) return false;
+                // A deformed slice is not the combined mesh under a different matrix, it
+                // is different vertices, which a batch root cannot provide.
+                if (targets[i].Deform != null && targets[i].Deform.Valid) return false;
+            }
             return true;
         }
 
@@ -693,10 +790,10 @@ namespace DashFallMod
         /// disabled them, so filtering on Renderer.enabled would drop the entire existing
         /// group on every rebuild and make the whole thing look like it found nothing.
         /// </summary>
-        internal static bool IsOwnedBy(Renderer renderer, int key)
+        internal static bool IsOwnedBy(Renderer renderer, EntityId key)
         {
             return renderer != null
-                && _ownerByRenderer.TryGetValue(renderer.GetInstanceID(), out int owner)
+                && _ownerByRenderer.TryGetValue(renderer.GetEntityId(), out EntityId owner)
                 && owner == key;
         }
 
@@ -704,24 +801,24 @@ namespace DashFallMod
         internal static string DescribeOwner(Renderer renderer)
         {
             if (renderer == null) return "none";
-            if (!_ownerByRenderer.TryGetValue(renderer.GetInstanceID(), out int owner)) return "none";
+            if (!_ownerByRenderer.TryGetValue(renderer.GetEntityId(), out EntityId owner)) return "none";
             return owner == ArenaGroupKey ? "arena" : "goal:" + owner;
         }
 
-        private static bool IsOwnedByAnother(Renderer renderer, int key)
+        private static bool IsOwnedByAnother(Renderer renderer, EntityId key)
         {
-            return _ownerByRenderer.TryGetValue(renderer.GetInstanceID(), out int owner) && owner != key;
+            return _ownerByRenderer.TryGetValue(renderer.GetEntityId(), out EntityId owner) && owner != key;
         }
 
-        private static void TakeOwnership(Renderer renderer, int key)
+        private static void TakeOwnership(Renderer renderer, EntityId key)
         {
-            _ownerByRenderer[renderer.GetInstanceID()] = key;
+            _ownerByRenderer[renderer.GetEntityId()] = key;
         }
 
-        private static void ReleaseOwnership(Renderer renderer, int key)
+        private static void ReleaseOwnership(Renderer renderer, EntityId key)
         {
-            int id = renderer.GetInstanceID();
-            if (_ownerByRenderer.TryGetValue(id, out int owner) && owner == key)
+            EntityId id = renderer.GetEntityId();
+            if (_ownerByRenderer.TryGetValue(id, out EntityId owner) && owner == key)
                 _ownerByRenderer.Remove(id);
         }
 
@@ -732,10 +829,10 @@ namespace DashFallMod
         // renderer's slice of the combined mesh: that is how a goal frame ends up drawn
         // a second time under the rink's matrix. Clamp every slice to where the next
         // batched renderer on the same mesh begins.
-        private static readonly Dictionary<int, int[]> _batchStarts = new Dictionary<int, int[]>();
+        private static readonly Dictionary<EntityId, int[]> _batchStarts = new Dictionary<EntityId, int[]>();
         private static int _batchStartsFrame = -1;
 
-        private static int ResolveSliceCount(Mesh mesh, int first, int materialCount)
+        internal static int ResolveSliceCount(Mesh mesh, int first, int materialCount)
         {
             int limit = mesh.subMeshCount;
 
@@ -748,18 +845,30 @@ namespace DashFallMod
             return Mathf.Clamp(materialCount, 1, Mathf.Max(1, limit - first));
         }
 
+        private static readonly int[] _noBatchStarts = new int[0];
+
         private static int[] GetBatchStarts(Mesh mesh)
         {
             if (_batchStartsFrame != Time.frameCount)
             {
                 _batchStartsFrame = Time.frameCount;
-                _batchStarts.Clear();
+                RebuildBatchStarts();
             }
 
-            int meshId = mesh.GetInstanceID();
-            if (_batchStarts.TryGetValue(meshId, out int[] cached)) return cached;
+            return _batchStarts.TryGetValue(mesh.GetEntityId(), out int[] cached) ? cached : _noBatchStarts;
+        }
 
-            var starts = new List<int>();
+        /// <summary>
+        /// Where every batched renderer starts in its combined mesh, for all combined
+        /// meshes at once. This was done one mesh at a time, each with its own scan of
+        /// every MeshRenderer in the scene, so a rink baked into several combined meshes
+        /// paid for that many whole-scene scans on every pass that asked.
+        /// </summary>
+        private static void RebuildBatchStarts()
+        {
+            _batchStarts.Clear();
+
+            var byMesh = new Dictionary<EntityId, List<int>>();
             var all = UnityEngine.Object.FindObjectsByType<MeshRenderer>(
                 FindObjectsInactive.Include, FindObjectsSortMode.None);
             for (int i = 0; i < all.Length; i++)
@@ -768,17 +877,26 @@ namespace DashFallMod
                 if (mr == null || !mr.isPartOfStaticBatch) continue;
 
                 var filter = mr.GetComponent<MeshFilter>();
-                if (filter == null || filter.sharedMesh == null) continue;
-                if (filter.sharedMesh.GetInstanceID() != meshId) continue;
+                if (filter == null) continue;
+                Mesh shared = filter.sharedMesh;
+                if (shared == null) continue;
+
+                EntityId meshId = shared.GetEntityId();
+                if (!byMesh.TryGetValue(meshId, out List<int> starts))
+                {
+                    starts = new List<int>();
+                    byMesh[meshId] = starts;
+                }
 
                 int start = mr.subMeshStartIndex;
                 if (!starts.Contains(start)) starts.Add(start);
             }
 
-            starts.Sort();
-            int[] result = starts.ToArray();
-            _batchStarts[meshId] = result;
-            return result;
+            foreach (var kv in byMesh)
+            {
+                kv.Value.Sort();
+                _batchStarts[kv.Key] = kv.Value.ToArray();
+            }
         }
 
         // ── helpers ──────────────────────────────────────────────────────────────
@@ -790,8 +908,11 @@ namespace DashFallMod
                 for (int i = 0; i < targets.Count; i++)
                 {
                     MeshRenderer mr = targets[i].Renderer;
-                    hash = hash * 397 ^ (mr != null ? mr.GetInstanceID() : 0);
+                    hash = hash * 397 ^ (mr != null ? mr.GetEntityId().GetHashCode() : 0);
                     hash = hash * 397 ^ targets[i].WorldDelta.GetHashCode();
+                    // The ramp is part of what gets drawn, so a change to it has to
+                    // rebuild the group even though no renderer or matrix moved.
+                    if (targets[i].Deform != null) hash = hash * 397 ^ targets[i].Deform.Hash();
                 }
                 return hash;
             }

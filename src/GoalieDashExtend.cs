@@ -41,45 +41,47 @@ namespace DashFallMod
         // ========================================
         
         // Track current extension amount per leg pad (0-1)
-        private static Dictionary<int, float> _currentExtension = new Dictionary<int, float>();
+        private static Dictionary<EntityId, float> _currentExtension = new Dictionary<EntityId, float>();
         
         // Track target extension per leg pad (0-1)
-        private static Dictionary<int, float> _targetExtension = new Dictionary<int, float>();
+        private static Dictionary<EntityId, float> _targetExtension = new Dictionary<EntityId, float>();
         
         // Cache leg pad positions for interpolation (idle, butterfly, extended)
-        private static Dictionary<int, (Vector3 idle, Vector3 butterfly, Vector3 extended)> _legPositions = 
-            new Dictionary<int, (Vector3, Vector3, Vector3)>();
+        private static Dictionary<EntityId, (Vector3 idle, Vector3 butterfly, Vector3 extended)> _legPositions = 
+            new Dictionary<EntityId, (Vector3, Vector3, Vector3)>();
         
         // Track body -> leg pads mapping
-        private static Dictionary<int, List<(PlayerLegPad pad, bool isLeft)>> _bodyLegPads = 
-            new Dictionary<int, List<(PlayerLegPad, bool)>>();
+        private static Dictionary<EntityId, List<(PlayerLegPad pad, bool isLeft)>> _bodyLegPads = 
+            new Dictionary<EntityId, List<(PlayerLegPad, bool)>>();
         
         // Track which legs we're actively controlling
-        private static HashSet<int> _controlledLegs = new HashSet<int>();
+        private static HashSet<EntityId> _controlledLegs = new HashSet<EntityId>();
         
         // Track drop animation progress per leg (0-1, for idle->butterfly transition)
-        private static Dictionary<int, float> _dropAnimProgress = new Dictionary<int, float>();
+        private static Dictionary<EntityId, float> _dropAnimProgress = new Dictionary<EntityId, float>();
         
         // Track if a leg is in drop animation
-        private static HashSet<int> _inDropAnimation = new HashSet<int>();
+        private static HashSet<EntityId> _inDropAnimation = new HashSet<EntityId>();
         
         // Track start position for drop animation (actual position when drop begins)
-        private static Dictionary<int, Vector3> _dropStartPosition = new Dictionary<int, Vector3>();
+        private static Dictionary<EntityId, Vector3> _dropStartPosition = new Dictionary<EntityId, Vector3>();
         
         // Track legs that are in a game-native extend (player pressed Q/E) - yield control
-        private static HashSet<int> _gameNativeExtend = new HashSet<int>();
+        private static HashSet<EntityId> _gameNativeExtend = new HashSet<EntityId>();
         
         // Track legs that need the game tween killed on next update frame
         // (because game creates the tween AFTER our postfix runs in OnStateChanged)
-        private static HashSet<int> _pendingTweenKill = new HashSet<int>();
+        private static HashSet<EntityId> _pendingTweenKill = new HashSet<EntityId>();
         
         // Cache the last position we set for each controlled pad
         // Used by the Update prefix to re-apply after DOTween overwrites
-        private static Dictionary<int, Vector3> _lastSetPosition = new Dictionary<int, Vector3>();
+        private static Dictionary<EntityId, Vector3> _lastSetPosition = new Dictionary<EntityId, Vector3>();
         
         // Reflection to access private fields
-        private static FieldInfo _localPositionField;
-        private static FieldInfo _localPositionTweenField;
+        // Typed ref accessors rather than FieldInfo: see LegPadField. _positionsField is
+        // only read when a pad's marker positions are cached, so it stays as it was.
+        private static LegPadField<Vector3> _localPositionField;
+        private static LegPadField<Tween> _localPositionTweenField;
         private static FieldInfo _positionsField;
         
         // Flag set during DashLeft/DashRight execution to distinguish dash extend from Q/E extend
@@ -122,10 +124,8 @@ namespace DashFallMod
         static GoalieDashExtend()
         {
             // Cache reflection fields
-            _localPositionField = typeof(PlayerLegPad).GetField("localPosition", 
-                BindingFlags.NonPublic | BindingFlags.Instance);
-            _localPositionTweenField = typeof(PlayerLegPad).GetField("localPositionTween",
-                BindingFlags.NonPublic | BindingFlags.Instance);
+            _localPositionField = LegPadField<Vector3>.Find("localPosition");
+            _localPositionTweenField = LegPadField<Tween>.Find("localPositionTween");
             _positionsField = typeof(PlayerLegPad).GetField("positions",
                 BindingFlags.NonPublic | BindingFlags.Instance);
         }
@@ -270,7 +270,7 @@ namespace DashFallMod
             foreach (var (pad, isLeft) in GetLegPads(body))
             {
                 if (pad == null) continue;
-                int padId = pad.GetInstanceID();
+                EntityId padId = pad.GetEntityId();
                 // Same reason as the live broadcast: a stance-owned leg can still hold a
                 // stale non-zero _currentExtension from a prior slide, and recording it
                 // would flare the idle leg on playback.
@@ -308,9 +308,9 @@ namespace DashFallMod
         /// <summary>
         /// Get or cache the leg pads for a body
         /// </summary>
-        private static List<(PlayerLegPad pad, bool isLeft)> GetLegPads(PlayerBodyV2 body)
+        internal static List<(PlayerLegPad pad, bool isLeft)> GetLegPads(PlayerBodyV2 body)
         {
-            int bodyId = body.GetInstanceID();
+            EntityId bodyId = body.GetEntityId();
             
             if (_bodyLegPads.TryGetValue(bodyId, out var cached))
             {
@@ -379,12 +379,14 @@ namespace DashFallMod
             if (!_enabled || body == null) return;
             if (body.Player == null) return;
             if (body.Player.Role != PlayerRole.Goalie) return;
-            if (!body.IsSliding.Value) 
+            if (!body.IsSliding) 
             {
                 // Server-side: explicitly clear client extension targets on stand-up.
                 if (NetworkManager.Singleton != null && NetworkManager.Singleton.IsServer)
                 {
-                    var netObj = body.GetComponent<NetworkObject>();
+                    // The NetworkObject Netcode already holds for this body, not a
+                    // component lookup: this runs every tick for every standing goalie.
+                    var netObj = body.NetworkObject;
                     if (netObj != null)
                         NotifyClientsExtension(netObj.NetworkObjectId, 0f, 0f);
                 }
@@ -446,7 +448,7 @@ namespace DashFallMod
             // NOT raw targets, so clients get the server's already-smoothed values
             if (NetworkManager.Singleton != null && NetworkManager.Singleton.IsServer)
             {
-                var netObj = body.GetComponent<NetworkObject>();
+                var netObj = body.NetworkObject;
                 if (netObj != null)
                 {
                     var legPads = GetLegPads(body);
@@ -454,7 +456,7 @@ namespace DashFallMod
                     foreach (var (pad, isLeft) in legPads)
                     {
                         if (pad == null) continue;
-                        int padId = pad.GetInstanceID();
+                        EntityId padId = pad.GetEntityId();
                         // Never broadcast an extension for a leg the stance system owns
                         // (the half-butterfly idle leg). Its _currentExtension can be a
                         // stale non-zero value left over from a prior slide, which would
@@ -484,7 +486,7 @@ namespace DashFallMod
             {
                 if (pad == null) continue;
                 
-                int padId = pad.GetInstanceID();
+                EntityId padId = pad.GetEntityId();
                 _controlledLegs.Remove(padId);
                 _targetExtension.Remove(padId);
                 _currentExtension.Remove(padId);
@@ -507,7 +509,7 @@ namespace DashFallMod
             {
                 if (pad == null) continue;
                 
-                int padId = pad.GetInstanceID();
+                EntityId padId = pad.GetEntityId();
                 float targetExt = isLeft ? leftExtension : rightExtension;
                 
                 _targetExtension[padId] = targetExt;
@@ -544,7 +546,7 @@ namespace DashFallMod
         /// <summary>
         /// Cache all three positions: idle, butterfly, extended
         /// </summary>
-        private static void CacheLegPositions(PlayerLegPad pad, int padId)
+        private static void CacheLegPositions(PlayerLegPad pad, EntityId padId)
         {
             if (_legPositions.ContainsKey(padId)) return;
             if (_positionsField == null) return;
@@ -585,7 +587,7 @@ namespace DashFallMod
             {
                 if (pad == null) continue;
                 
-                int padId = pad.GetInstanceID();
+                EntityId padId = pad.GetEntityId();
                 
                 if (!_targetExtension.TryGetValue(padId, out float target))
                     target = 0f;
@@ -617,7 +619,18 @@ namespace DashFallMod
                         // Animation complete
                         progress = 1f;
                         _inDropAnimation.Remove(padId);
+                        _dropAnimProgress.Remove(padId);
                         _dropStartPosition.Remove(padId);
+                    }
+                    else
+                    {
+                        // Carried to the next tick. It never was: the only writes to this
+                        // table set it to 0, so every tick started from 0, advanced by one
+                        // step and stopped there. The animation could not finish, and the
+                        // SERVER's pad (and its collider) sat one step into the move until
+                        // the slide ended, while clients, which do not run this branch,
+                        // drew the pad at its target.
+                        _dropAnimProgress[padId] = progress;
                     }
                     if (!_legPositions.TryGetValue(padId, out var dropPositions))
                         continue;
@@ -662,8 +675,9 @@ namespace DashFallMod
                 
                 // Kill game's DOTween every frame while we have control
                 // The game's tween continuously writes to localPosition and fights our values
-                if (_pendingTweenKill.Remove(padId))
-                    KillGameTween(pad);
+                // (Once. A pending kill used to be honoured and then the unconditional one
+                // ran straight after it, on a tween the first call had just cleared.)
+                _pendingTweenKill.Remove(padId);
                 KillGameTween(pad);
                 
                 if (!_legPositions.TryGetValue(padId, out var positions))
@@ -692,7 +706,7 @@ namespace DashFallMod
         /// <summary>
         /// Check if a leg is being controlled by velocity system
         /// </summary>
-        public static bool IsControlled(int padId)
+        public static bool IsControlled(EntityId padId)
         {
             return _controlledLegs.Contains(padId);
         }
@@ -700,7 +714,7 @@ namespace DashFallMod
         /// <summary>
         /// Get current extension amount for a leg (0-1)
         /// </summary>
-        public static float GetCurrentExtension(int padId)
+        public static float GetCurrentExtension(EntityId padId)
         {
             return _currentExtension.TryGetValue(padId, out float ext) ? ext : 0f;
         }
@@ -713,7 +727,7 @@ namespace DashFallMod
         {
             if (_localPositionField != null)
             {
-                try { return (Vector3)_localPositionField.GetValue(pad); }
+                try { return _localPositionField.GetValue(pad); }
                 catch { }
             }
             return Vector3.zero;
@@ -727,7 +741,11 @@ namespace DashFallMod
         {
             if (!_enabled || legPad == null) return;
             
-            int padId = legPad.GetInstanceID();
+            EntityId padId = legPad.GetEntityId();
+            
+            // The cache is dropped whenever the pad offset moves the markers, and the
+            // branches below read it without filling it. A no-op once it is filled.
+            CacheLegPositions(legPad, padId);
             
             // Detect game-native extend: Butterfly -> ButterflyExtended
             // Player pressed Q/E to extend - fully yield control to the game.
@@ -837,7 +855,7 @@ namespace DashFallMod
             
             try
             {
-                var tween = _localPositionTweenField.GetValue(legPad) as Tween;
+                var tween = _localPositionTweenField.GetValue(legPad);
                 if (tween != null && tween.IsActive())
                 {
                     tween.Kill(false);
@@ -851,7 +869,7 @@ namespace DashFallMod
         /// Try to get the controlled position for a pad (used by Update prefix)
         /// Returns true if this pad is controlled and has a cached position
         /// </summary>
-        public static bool TryGetControlledPosition(int padId, out Vector3 position)
+        public static bool TryGetControlledPosition(EntityId padId, out Vector3 position)
         {
             if (_controlledLegs.Contains(padId) && _lastSetPosition.TryGetValue(padId, out position))
                 return true;
@@ -864,7 +882,7 @@ namespace DashFallMod
         /// Clears any velocity-extension transient state for this pad to prevent
         /// one-frame flare from stale drop/extend data.
         /// </summary>
-        public static void ClearLegForStance(int padId)
+        public static void ClearLegForStance(EntityId padId)
         {
             _controlledLegs.Remove(padId);
             _inDropAnimation.Remove(padId);
@@ -889,13 +907,13 @@ namespace DashFallMod
             
             // If not sliding, release active control but keep last target/current extension.
             // This preserves momentum entry animation when CMM arrives before IsSliding replicates.
-            if (!body.IsSliding.Value)
+            if (!body.IsSliding)
             {
                 var legPadsForRelease = GetLegPads(body);
                 foreach (var (pad, isLeft) in legPadsForRelease)
                 {
                     if (pad == null) continue;
-                    int padId = pad.GetInstanceID();
+                    EntityId padId = pad.GetEntityId();
                     _controlledLegs.Remove(padId);
                     _dropAnimProgress.Remove(padId);
                     _inDropAnimation.Remove(padId);
@@ -915,7 +933,7 @@ namespace DashFallMod
             foreach (var (pad, isLeft) in legPads)
             {
                 if (pad == null) continue;
-                int padId = pad.GetInstanceID();
+                EntityId padId = pad.GetEntityId();
                 
                 // Skip pads in game-native extend
                 if (_gameNativeExtend.Contains(padId))
@@ -962,6 +980,12 @@ namespace DashFallMod
             }
         }
         
+        /// <summary>
+        /// Drop the cached marker positions so the next use re-reads them. Called when
+        /// the pad offset moves the markers under live pads; see PlayerLegPadPatch.
+        /// </summary>
+        public static void InvalidateLegPositions() => _legPositions.Clear();
+
         public static void ClearAll()
         {
             _currentExtension.Clear();
@@ -1020,7 +1044,7 @@ namespace DashFallMod
         public static void OnBodyDespawned(PlayerBodyV2 body)
         {
             if (body == null) return;
-            _bodyLegPads.Remove(body.GetInstanceID());
+            _bodyLegPads.Remove(body.GetEntityId());
             var netObj = body.GetComponent<NetworkObject>();
             if (netObj != null) _sendState.Remove(netObj.NetworkObjectId);
         }
@@ -1029,7 +1053,7 @@ namespace DashFallMod
         {
             if (legPad != null)
             {
-                int padId = legPad.GetInstanceID();
+                EntityId padId = legPad.GetEntityId();
                 _currentExtension.Remove(padId);
                 _targetExtension.Remove(padId);
                 _legPositions.Remove(padId);
@@ -1050,7 +1074,7 @@ namespace DashFallMod
         {
             if (!_enabled || legPad == null) return false;
             
-            int padId = legPad.GetInstanceID();
+            EntityId padId = legPad.GetEntityId();
 
             // Always suppress dash-triggered butterfly-extended visual, even at low velocity.
             if (IsDashExtending &&
@@ -1127,8 +1151,7 @@ namespace DashFallMod
         }
         
         // Cache the reflection field for the Update prefix
-        private static FieldInfo _updateLocalPositionField = typeof(PlayerLegPad).GetField("localPosition", 
-            BindingFlags.NonPublic | BindingFlags.Instance);
+        private static LegPadField<Vector3> _updateLocalPositionField = LegPadField<Vector3>.Find("localPosition");
         
         /// <summary>
         /// Prefix on PlayerLegPad.Update - re-apply our position AFTER DOTween has run.
@@ -1148,7 +1171,7 @@ namespace DashFallMod
             if (!GoalieDashExtend.Enabled) return;
             if (_updateLocalPositionField == null) return;
             
-            int padId = __instance.GetInstanceID();
+            EntityId padId = __instance.GetEntityId();
             
             // Yield to Stances if it controls this leg
             if (Stances.IsControlledByStance(padId)) return;
@@ -1172,8 +1195,8 @@ namespace DashFallMod
         [HarmonyTargetMethods]
         public static IEnumerable<MethodBase> TargetMethods()
         {
-            yield return AccessTools.Method(typeof(PlayerBodyV2), nameof(PlayerBodyV2.DashLeft));
-            yield return AccessTools.Method(typeof(PlayerBodyV2), nameof(PlayerBodyV2.DashRight));
+            // DashLeft and DashRight are one private Dash(float direction) in the beta.
+            yield return AccessTools.Method(typeof(PlayerBodyV2), "Dash", new[] { typeof(float) });
         }
         
         [HarmonyPrefix]
@@ -1183,20 +1206,20 @@ namespace DashFallMod
         }
 
         [HarmonyPostfix]
-        public static void Postfix(PlayerBodyV2 __instance, MethodBase __originalMethod)
+        public static void Postfix(PlayerBodyV2 __instance, float direction)
         {
             if (!GoalieDashExtend.Enabled) return;
             if (NetworkManager.Singleton == null || !NetworkManager.Singleton.IsServer) return;
             if (__instance.Player == null || __instance.Player.Role != PlayerRole.Goalie) return;
-            if (!__instance.IsSliding.Value) return;
+            if (!__instance.IsSliding) return;
 
             // Always revert dash-extend network var while sliding goalies to avoid
             // default dash extend visual sneaking through and causing jitter.
-            bool isDashLeft = __originalMethod.Name.Contains("Left");
+            bool isDashLeft = direction < 0f;
             if (isDashLeft)
-                __instance.IsExtendedRight.Value = false;
+                __instance.SetIsExtendedRight(false);
             else
-                __instance.IsExtendedLeft.Value = false;
+                __instance.SetIsExtendedLeft(false);
         }
 
         // Runs after Postfix AND after the original throws -- the Postfix's

@@ -9,8 +9,8 @@ namespace CompetitiveAdjustments
     public static class SharedConstants
     {
         public const string MOD_NAME = "COMPADJUST";
-        public const string COMPANION_VERSION = "0.4c";
-        public const string TWEAKS_VERSION = "0.6a-b45";
+        public const string COMPANION_VERSION = "0.5";
+        public const string TWEAKS_VERSION = "0.7";
 
         /// <summary>
         /// Monotonic build number, the one thing two builds can compare without agreeing on
@@ -22,7 +22,7 @@ namespace CompetitiveAdjustments
         /// has to remember to append to, and a version that never made the list reads as
         /// current. A number only has to be bigger.
         /// </summary>
-        public const int MOD_BUILD = 3;
+        public const int MOD_BUILD = 8;
 
         /// <summary>
         /// The oldest client build this server will not complain about.
@@ -46,7 +46,47 @@ namespace CompetitiveAdjustments
         /// build below it. The popup that branch raises is previewable from the debug section
         /// of the SETTINGS tab so it does not go untested. See ForceShowServerRejectedForTest.
         /// </summary>
-        public const int MIN_SUPPORTED_CLIENT_BUILD = 2;
+        public const int MIN_SUPPORTED_CLIENT_BUILD = 4;
+
+        /// <summary>
+        /// The first build with CompetitiveSkating. A server with that section switched on
+        /// requires at least this, whatever MIN_SUPPORTED_CLIENT_BUILD says: an older
+        /// client parses everything correctly but has no lateral skate or carve keys, so
+        /// its player is on the ice without a move everyone else has. A server with the
+        /// section off asks nothing new of anyone and keeps the plain minimum.
+        ///
+        /// This is the pattern for a feature an older client is not broken by but cannot
+        /// take part in: give it the build it first shipped in and add it to
+        /// ClientVersionCheck.RequiredBuild, rather than raising the minimum for everyone.
+        /// </summary>
+        public const int COMPETITIVE_SKATING_BUILD = 4;
+
+        /// <summary>
+        /// The first build that understands CPT_sync_padscale. A server whose goalie pad
+        /// scale is anything other than vanilla requires at least this: an older client
+        /// has no handler for the message, so it keeps drawing vanilla sized pads while
+        /// the server resolves shots against the scaled ones, and saves and goals stop
+        /// matching what that player sees. A server with the pads at 1 asks nothing new.
+        /// </summary>
+        public const int GOALIE_PAD_SCALE_BUILD = 6;
+
+        /// <summary>
+        /// The first build that understands CPT_sync_gloveblocker. A server with the goalie
+        /// blocker or the goalie glove switched on requires at least this: an older client
+        /// has no handler for the message, so it draws neither, while the server stops
+        /// shots on both, and saves happen on something that player cannot see. A server
+        /// with both switched off asks nothing new.
+        /// </summary>
+        public const int GOALIE_GLOVE_BLOCKER_BUILD = 8;
+
+        /// <summary>
+        /// The first build that understands CPT_sync_padoffset. A server whose goalie pad
+        /// offset is anything other than zero requires at least this: an older client
+        /// has no handler for the message, so it keeps drawing the pads where vanilla
+        /// puts them while the server resolves shots against the moved ones. A server
+        /// with all three offsets at 0 asks nothing new.
+        /// </summary>
+        public const int GOALIE_PAD_OFFSET_BUILD = 8;
     }
 }
 
@@ -92,7 +132,13 @@ namespace DashFallMod
     }
 
     /// <summary>
-    /// Widens the goalie butterfly leg pad by ButterflyPadOffset.
+    /// Widens the goalie's dropped leg pads by ButterflyPadOffset.
+    ///
+    /// The offset goes onto BOTH dropped poses, Butterfly and ButterflyExtended. It used
+    /// to go onto Butterfly alone, so anything that moved the pad toward the extended
+    /// pose (the extend keys, and the velocity extend a side dash drives, which blends
+    /// between the two) slid it back to a marker that had never been widened, and the
+    /// offset visibly disappeared for the length of the move.
     ///
     /// Deliberately lives in DashFallMod rather than CompetitiveCompanion.  The
     /// companion is only constructed when the process is not headless, so a patch
@@ -105,10 +151,10 @@ namespace DashFallMod
     [HarmonyPatch(typeof(PlayerLegPad), "Awake")]
     public class PlayerLegPadPatch
     {
-        // Vanilla localPosition of every Butterfly marker we have touched, kept
-        // alongside the marker so the offset always applies to an untouched
-        // baseline.  The previous version did `localPosition += offset`, which
-        // compounds the moment it runs twice on the same marker.
+        // Vanilla localPosition of every marker we have touched, kept alongside
+        // the marker so the offset always applies to an untouched baseline.  The
+        // previous version did `localPosition += offset`, which compounds the
+        // moment it runs twice on the same marker.
         private static readonly System.Collections.Generic.List<Entry> _entries =
             new System.Collections.Generic.List<Entry>();
 
@@ -116,6 +162,7 @@ namespace DashFallMod
         {
             public Transform Marker;
             public Vector3 BasePos;
+            public float Dir;   // +1 or -1: which way is outward for this pad
         }
 
         private static bool _loggedButterflyNotFound;
@@ -146,19 +193,33 @@ namespace DashFallMod
                 return;
             }
 
-            Transform marker = ___positions[PlayerLegPadState.Butterfly];
-            if (marker == null) return;
+            Transform butterfly = ___positions[PlayerLegPadState.Butterfly];
+            if (butterfly == null) return;
 
-            Vector3 basePos = Track(marker);
-            Apply(marker, basePos, Offset);
+            float offset = Offset;
+
+            // Sign by side so both pads widen outward instead of both sliding the
+            // same way across the crease.  Taken from the Butterfly marker and
+            // shared with the extended one, so the two can never disagree about
+            // which way is out.
+            Entry b = Track(butterfly, butterfly.localPosition.x > 0f ? 1f : -1f);
+            Apply(b, offset);
+
+            if (___positions.TryGetValue(PlayerLegPadState.ButterflyExtended, out Transform extended)
+                && extended != null && !ReferenceEquals(extended, butterfly))
+            {
+                Apply(Track(extended, b.Dir), offset);
+            }
         }
 
-        private static Vector3 Track(Transform marker)
+        private static Entry Track(Transform marker, float dir)
         {
             // Prune as we scan.  The list otherwise only shrinks inside ReapplyAll, which
             // fires on a config sync and nothing else, while every replay spawns two fresh
             // pads per recorded goalie.  A match with many goal replays would accumulate
             // dead Transform wrappers and make every Track call walk all of them.
+            Entry found = default;
+            bool have = false;
             for (int i = _entries.Count - 1; i >= 0; i--)
             {
                 if (_entries[i].Marker == null)   // Unity null: the pad was destroyed
@@ -168,59 +229,59 @@ namespace DashFallMod
                 }
                 // Keep ReferenceEquals for the identity match.  A plain == would let two
                 // destroyed wrappers compare equal and hand a fresh pad a stale baseline.
-                if (ReferenceEquals(_entries[i].Marker, marker)) return _entries[i].BasePos;
+                if (!have && ReferenceEquals(_entries[i].Marker, marker))
+                {
+                    found = _entries[i];
+                    have = true;
+                }
             }
+            if (have) return found;
 
-            var entry = new Entry { Marker = marker, BasePos = marker.localPosition };
+            var entry = new Entry { Marker = marker, BasePos = marker.localPosition, Dir = dir };
             _entries.Add(entry);
-            return entry.BasePos;
+            return entry;
         }
 
-        private static void Apply(Transform marker, Vector3 basePos, float offset)
+        private static void Apply(Entry e, float offset)
         {
-            // Sign by side so both pads widen outward instead of both sliding
-            // the same way across the crease.
-            float dir = basePos.x > 0f ? 1f : -1f;
-            marker.localPosition = new Vector3(basePos.x + dir * offset, basePos.y, basePos.z);
+            e.Marker.localPosition = new Vector3(e.BasePos.x + e.Dir * offset, e.BasePos.y, e.BasePos.z);
         }
 
         /// <summary>
-        /// Re-applies the current offset to every live marker.  A server knows its
-        /// value at load, but a client only learns it when the config sync lands,
-        /// which is normally after the pads have already run Awake.  Without this
-        /// the client would sit at offset 0 against a server that is not, which is
-        /// the same collider/visual divergence in the other direction.
+        /// Re-applies the current offset to every live marker.  A client only learns
+        /// the value when the config sync lands, which is normally after the pads have
+        /// already run Awake, and a server changes it under live pads on /reload or an
+        /// admin edit.  Either side skipping this leaves its pads at the old offset
+        /// against a peer that has moved on, which is a collider the puck hits in a
+        /// place the player does not see it.
         /// </summary>
         public static void ReapplyAll()
         {
             float offset = Offset;
             for (int i = _entries.Count - 1; i >= 0; i--)
             {
-                Transform marker = _entries[i].Marker;
-                if (marker == null)   // Unity null: the pad was destroyed
+                if (_entries[i].Marker == null)   // Unity null: the pad was destroyed
                 {
                     _entries.RemoveAt(i);
                     continue;
                 }
-                Apply(marker, _entries[i].BasePos, offset);
+                Apply(_entries[i], offset);
             }
+
+            // Both keep a per-pad copy of the marker positions and blend between them
+            // by hand.  A copy taken before the markers moved would keep steering the
+            // pad to the old spots until the goalie respawned.
+            GoalieDashExtend.InvalidateLegPositions();
+            Stances.InvalidateLegPositions();
         }
     }
 }
 
 namespace CompetitiveCompanion
 {
-    [HarmonyPatch(typeof(PuckManager), "AddPuck")]
-    public class PuckPatch
-    {
-        [HarmonyPostfix]
-        public static void Postfix(PuckManager __instance, Puck puck)
-        {
-            puck.transform.localScale = CompetitivePuckTweaks.src.PuckPatch.GetSyncedPuckScaleVector();
-            if (CompetitiveAdjustments.BallModeHelper.IsBallModeEnabled)
-                CompetitiveAdjustments.BallModeHelper.TransformPuckToBall(puck);
-        }
-    }
+    // The PuckManager.AddPuck postfix that used to sit here is gone with the method: the
+    // beta registers a puck from Puck.OnNetworkPostSpawn (PuckRegistry.Add), and the
+    // postfix below already does the same scale and ball-mode work at that point.
 
     [HarmonyPatch(typeof(Puck), "OnNetworkPostSpawn")]
     public class PuckPostSpawnPatch
@@ -237,7 +298,10 @@ namespace CompetitiveCompanion
 
             // Client timing guard: if spawn happened before receiving CPT_sync_config,
             // ask the server for a fresh sync and let ReceiveMessage re-apply to all pucks.
-            if (NetworkManager.Singleton != null && NetworkManager.Singleton.IsClient)
+            // Only then. This used to ask on every puck spawn, so every faceoff had each
+            // client request, receive and fully re-apply a config it already held.
+            if (!PluginCore.HasReceivedConfigSync
+                && NetworkManager.Singleton != null && NetworkManager.Singleton.IsClient)
                 PluginCore.RequestConfigSyncFromServer("Companion.Puck.OnNetworkPostSpawn");
         }
     }
@@ -275,22 +339,21 @@ namespace CompetitivePuckTweaks.src
         public float value { get; set; } = 0f;
     }
 
-    // b1117 GoalController is a plain MonoBehaviour with no OnNetworkSpawn (b897
-    // had one); patching the missing method threw at patch time and silently
-    // dropped the goal-post bounciness tweak. Retarget to Awake, which sets the
-    // private `goal` field on its first line, so ___goal is valid in this postfix.
-    [HarmonyPatch(typeof(GoalController), "Awake")]
+    // The beta has no GoalController; Goal.Awake is where a goal now sets itself up, and
+    // it runs once per goal as the controller's Awake did, so the goal-post bounciness
+    // tweak hangs off that instead.
+    [HarmonyPatch(typeof(Goal), "Awake")]
     public class GoalControllerPatch
     {
         [HarmonyPostfix]
-        public static void Postfix(GoalController __instance, ref Goal ___goal)
+        public static void Postfix(Goal __instance)
         {
-            if (___goal == null) return;
+            if (__instance == null) return;
 
             Transform postCollider = null;
-            for (int i = 0; i < ___goal.transform.childCount; i++)
+            for (int i = 0; i < __instance.transform.childCount; i++)
             {
-                Transform child = ___goal.transform.GetChild(i);
+                Transform child = __instance.transform.GetChild(i);
                 if (child.name.Contains("Goal Post Collider"))
                 {
                     postCollider = child;
@@ -310,12 +373,16 @@ namespace CompetitivePuckTweaks.src
         }
     }
 
-    [HarmonyPatch(typeof(PuckManager), nameof(PuckManager.Server_SpawnPucksForPhase))]
+    // Server_SpawnPucksForPhase(phase) is the private handler of the beta's
+    // PucksForPhaseSpawnRequested message. It still spawns the phase's pucks before it
+    // returns, so a postfix sees them as it did.
+    [HarmonyPatch(typeof(PuckManager), "OnPucksForPhaseSpawnRequested")]
     public class PuckManagerPatch
     {
         [HarmonyPostfix]
-        public static void Postfix(PuckManager __instance, GamePhase phase) {
+        public static void Postfix(PuckManager __instance, PucksForPhaseSpawnRequested message) {
             try {
+                GamePhase phase = message.Phase;
                 if (NetworkManager.Singleton == null || !NetworkManager.Singleton.IsServer)
                     return;
 
@@ -323,7 +390,7 @@ namespace CompetitivePuckTweaks.src
                 // across a phase transition (warmup -> play) otherwise keep vanilla
                 // mass/drag and fall out of PuckIDs, which is why the feel is right
                 // in a fresh warmup but "breaks" once a game is played.
-                foreach (Puck puck in __instance.GetPucks())
+                foreach (Puck puck in PuckRegistry.GetPucks())
                     PuckPatch.ApplyPuckPhysics(puck);
 
                 // Scale warm-up puck spawns with the arena sizing, matching the player
@@ -333,7 +400,7 @@ namespace CompetitivePuckTweaks.src
                 // phases drop the puck at centre ice (world origin), where scaling is a
                 // no-op, so we gate to Warm-up to leave face-off/replay pucks untouched.
                 if (phase == GamePhase.Warmup) {
-                    foreach (Puck puck in __instance.GetPucks()) {
+                    foreach (Puck puck in PuckRegistry.GetPucks()) {
                         if (puck == null) continue;
                         var raw = puck.transform.position;
                         var scaled = DashFallMod.GoalNetTweaks.ScaleSpawnPositionWithArena(raw);
@@ -349,7 +416,7 @@ namespace CompetitivePuckTweaks.src
 
                 // Random drop only overrides the Play phase; keep other phases vanilla.
                 if (PluginCore.config.RandomPuckDrop && phase == GamePhase.Play) {
-                    foreach (Puck puck in __instance.GetPucks())
+                    foreach (Puck puck in PuckRegistry.GetPucks())
                         puck.Rigidbody.AddForce(Vector3.down * UnityEngine.Random.Range(5.5f, 9f), ForceMode.VelocityChange);
                 }
             }
@@ -407,12 +474,12 @@ namespace CompetitivePuckTweaks.src
             switch (command)
             {
                 case "/resetserver":
-                    if (GameManager.Instance == null)
+                    if (NetSingleton<GameManager>.Instance == null)
                     {
                         SendSystemMessage(clientId, "<color=#ff9900>No active game to reset.</color>");
                         return false;
                     }
-                    GameManager.Instance.Server_SetGameState(
+                    NetSingleton<GameManager>.Instance.Server_SetGameState(
                         phase: GamePhase.Warmup,
                         tick: 0,
                         period: 1,
@@ -429,7 +496,7 @@ namespace CompetitivePuckTweaks.src
                 case "/forcesync":
                 case "/fs":
                 {
-                    var players = PlayerManager.Instance?.GetPlayers();
+                    var players = PlayerRegistry.GetPlayers();
                     if (players != null)
                     {
                         foreach (Player player in players)
@@ -454,7 +521,7 @@ namespace CompetitivePuckTweaks.src
 
         private static void SendSystemMessage(ulong clientId, string message)
         {
-            var chatMgr = NetworkBehaviourSingleton<ChatManager>.Instance;
+            var chatMgr = NetSingleton<ChatManager>.Instance;
             if (chatMgr != null)
             {
                 chatMgr.Server_SendChatMessage(message, "#b8b8b8", new ulong[] { clientId });

@@ -36,9 +36,9 @@ namespace DashFallMod
         /// </summary>
         private const float MinRodAspect = 4f;
 
-        private static readonly Dictionary<int, Vector3> _framePartBaseScale = new Dictionary<int, Vector3>();
-        private static readonly Dictionary<int, Vector3> _framePartBasePosition = new Dictionary<int, Vector3>();
-        private static readonly Dictionary<int, int> _loggedFrameComposition = new Dictionary<int, int>();
+        private static readonly Dictionary<EntityId, Vector3> _framePartBaseScale = new Dictionary<EntityId, Vector3>();
+        private static readonly Dictionary<EntityId, Vector3> _framePartBasePosition = new Dictionary<EntityId, Vector3>();
+        private static readonly Dictionary<EntityId, int> _loggedFrameComposition = new Dictionary<EntityId, int>();
 
         // ── Pivot-to-front measurement ───────────────────────────────────────────
         // The goal's PIVOT rides the resized level root, but SyncGoals holds the goal at
@@ -69,7 +69,7 @@ namespace DashFallMod
 
         private const int GoalFrameLayerUnresolved = -2;
         private static int _goalFrameLayer = GoalFrameLayerUnresolved;
-        private static readonly HashSet<int> _loggedFrontOffsetFailure = new HashSet<int>();
+        private static readonly HashSet<EntityId> _loggedFrontOffsetFailure = new HashSet<EntityId>();
 
         /// <summary>
         /// Signed world-Z offset from a goal's VANILLA WORLD pivot to the front-most plane
@@ -91,7 +91,7 @@ namespace DashFallMod
             if (!TryMeasureGoalFrontOffsetZ(goal, marker, out frontOffsetZ))
             {
                 frontOffsetZ = 0f;
-                if (_loggedFrontOffsetFailure.Add(goal.transform.GetInstanceID()))
+                if (_loggedFrontOffsetFailure.Add(goal.transform.GetEntityId()))
                 {
                     CompetitiveAdjustments.ConfigManager.LogWarning(
                         $"Could not measure the front plane of '{goal.name}'s frame, so the goal keeps its " +
@@ -294,7 +294,7 @@ namespace DashFallMod
         /// </summary>
         private static Matrix4x4 BaselineLocalTRS(Transform t)
         {
-            int id = t.GetInstanceID();
+            EntityId id = t.GetEntityId();
             Vector3 position = _framePartBasePosition.TryGetValue(id, out Vector3 p) ? p : t.localPosition;
             Vector3 scale    = _framePartBaseScale.TryGetValue(id, out Vector3 s)    ? s : t.localScale;
             return Matrix4x4.TRS(position, t.localRotation, scale);
@@ -328,7 +328,7 @@ namespace DashFallMod
             if (goal == null) return false;
 
             Transform goalRoot = goal.transform;
-            int rootId = goalRoot.GetInstanceID();
+            EntityId rootId = goalRoot.GetEntityId();
 
             if (!_goalBaseScale.TryGetValue(rootId, out Vector3 baseScale)
                 || !_goalBasePosition.TryGetValue(rootId, out Vector3 basePosition))
@@ -440,7 +440,7 @@ namespace DashFallMod
         {
             if (!isRod) return;
 
-            int id = t.GetInstanceID();
+            EntityId id = t.GetEntityId();
             if (!_framePartBaseScale.ContainsKey(id))
             {
                 _framePartBaseScale[id] = t.localScale;
@@ -520,7 +520,7 @@ namespace DashFallMod
         // Re-reported whenever the shape of the scan changes, so a run that happens before
         // the goals are fully built does not become the permanent record.
         private static void LogFrameCompositionOnce(
-            int goalRootId, int total, int batched, int rods, string firstBatched)
+            EntityId goalRootId, int total, int batched, int rods, string firstBatched)
         {
             int signature = (total * 73856093) ^ (batched * 19349663) ^ (rods * 83492791);
             if (_loggedFrameComposition.TryGetValue(goalRootId, out int previous) && previous == signature) return;

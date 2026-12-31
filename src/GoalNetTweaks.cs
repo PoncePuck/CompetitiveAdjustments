@@ -11,11 +11,11 @@ namespace DashFallMod
     public static partial class GoalNetTweaks
     {
         // Cached base localScale per goal (by instance ID), captured on first encounter.
-        private static readonly Dictionary<int, Vector3> _goalBaseScale = new Dictionary<int, Vector3>();
-        private static readonly Dictionary<int, Vector3> _goalBasePosition = new Dictionary<int, Vector3>();
+        private static readonly Dictionary<EntityId, Vector3> _goalBaseScale = new Dictionary<EntityId, Vector3>();
+        private static readonly Dictionary<EntityId, Vector3> _goalBasePosition = new Dictionary<EntityId, Vector3>();
 
         // Cached base CapsuleCollider radii on Goal Post Collider.
-        private static readonly Dictionary<int, float> _capsuleBaseRadius = new Dictionary<int, float>();
+        private static readonly Dictionary<EntityId, float> _capsuleBaseRadius = new Dictionary<EntityId, float>();
         private static readonly List<Collider> _scaledArenaBoundaryColliders = new List<Collider>();
         private static readonly Dictionary<int, Vector3> _arenaBoxColliderBaseSize = new Dictionary<int, Vector3>();
         private static readonly Dictionary<int, Vector3> _arenaBoxColliderBaseCenter = new Dictionary<int, Vector3>();
@@ -56,6 +56,9 @@ namespace DashFallMod
         private static float _syncedArenaOffsetX = 0f;
         private static float _syncedArenaOffsetY = 0f;
         private static float _syncedArenaOffsetZ = 0f;
+        private static float _syncedEndGlassExtraHeight = 0f;
+        private static float _syncedEndGlassRampStartZ = 0f;
+        private static float _syncedEndGlassRampEndZ = 0f;
         private static bool _loggedArenaRootMissing;
         // Pairs populated by SyncArenaVisualAppearance; used by LiveSyncArenaSourceTextures
         // to propagate per-frame texture/color changes from the (hidden) source renderers to
@@ -264,6 +267,35 @@ namespace DashFallMod
             try { OnTweaksSynced?.Invoke(); } catch { }
         }
 
+        /// <summary>
+        /// The end-zone glass ramp, as stated by the server. Call it BEFORE
+        /// SetSyncedTweaks, which is what applies everything; on its own this only
+        /// records the numbers.
+        ///
+        /// Separate from SetSyncedTweaks rather than three more arguments on it because
+        /// that signature is positional, thirteen values long, and public. Same rules as
+        /// there: stored raw and sanitized at the point of use, and mirrored into the
+        /// config on a client only, where the config is a display copy of what the server
+        /// said.
+        /// </summary>
+        public static void SetSyncedEndGlass(float extraHeight, float rampStartZ, float rampEndZ)
+        {
+            _syncedEndGlassExtraHeight = extraHeight;
+            _syncedEndGlassRampStartZ = rampStartZ;
+            _syncedEndGlassRampEndZ = rampEndZ;
+
+            var nmRole = NetworkManager.Singleton;
+            var ca = (nmRole != null && nmRole.IsServer)
+                ? null
+                : CompetitiveAdjustments.ConfigManager.Config?.CompAdjust;
+            if (ca != null)
+            {
+                ca.EndGlassExtraHeight = extraHeight;
+                ca.EndGlassRampStartZ = rampStartZ;
+                ca.EndGlassRampEndZ = rampEndZ;
+            }
+        }
+
         // Fired whenever synced tweaks are received from the server (or applied locally).
         // Client-side systems (minimap, HUD) subscribe to re-apply dependent state.
         public static event Action OnTweaksSynced;
@@ -317,7 +349,7 @@ namespace DashFallMod
         // the bundled arena prefab with the base rink it stood in for, and both are gone
         // with it: the hybrid resize scales the REAL base geometry, so 1.0 is base size by
         // construction and there is nothing left to correct. The ServerConfig
-        // SpawnFitInset field is kept so existing config files still load.
+        // SpawnFitInset field was removed in ConfigVersion 23.
 
         /// <summary>
         /// Kept as a stable no-op. The faceoff PlayerPosition and puck PuckPosition
@@ -344,10 +376,24 @@ namespace DashFallMod
             // It deliberately does NOT announce an arena change: nothing about the arena
             // moved because a player spawned, and telling subscribers otherwise is what
             // made the Ruleset re-place the barrier collider on every respawn.
-            _forceNextRefresh = true;
+            //
+            // Asked for here and run once by the runner, on its next Update. A faceoff
+            // respawns every body in the same frame, and each of those used to pay for
+            // the whole re-apply (two whole-scene scans among other things) on its own.
             EnsureRunner();
+            if (_runnerObject != null)
+            {
+                _spawnRefreshPending = true;
+                return;
+            }
+
+            // No runner to hand it to, so do it now as before.
+            _forceNextRefresh = true;
             RefreshAll();
         }
+
+        // Set by the body-spawn postfix above, cleared by the runner.
+        private static bool _spawnRefreshPending;
 
         private sealed class Runner : MonoBehaviour
         {
@@ -355,17 +401,33 @@ namespace DashFallMod
 
             private void Update()
             {
+                // One re-apply for however many bodies spawned since the last frame.
+                if (_spawnRefreshPending)
+                {
+                    _spawnRefreshPending = false;
+                    _forceNextRefresh = true;
+                    RefreshAll();
+                }
+
                 if (Time.unscaledTime < _nextRefreshAt)
                     return;
 
                 _nextRefreshAt = Time.unscaledTime + 1f;
-                if (HasUncompensatedGoal()) { _forceNextRefresh = true; RefreshAll(); }
+
+                // Two things the config hash cannot see: a goal SyncGoals has not handled
+                // yet (a level that respawned its goals), and an arena that was wanted
+                // before its root was in the scene. Either one needs the full pass. With
+                // neither, RefreshAll is left to its hash and does almost nothing.
+                if (HasUncompensatedGoal() || _loggedArenaRootMissing) _forceNextRefresh = true;
 
                 RefreshAll();
                 // Retry / re-scan the arena proxy independently of the config hash, so a
                 // failed early attempt does not latch the bundled prefab in for good and
                 // late-appearing geometry still gets picked up.
                 TickArenaProxyRescan();
+                // Same idea for the end-zone glass collider: its first attempt can land
+                // before the barrier it is built on is there to be traced.
+                ArenaEndGlass.Tick();
                 // The 1 Hz ChunkSyncClient.TickRegistrationRetry() poll that used to sit
                 // here is gone. It existed to retry a CustomMessagingManager handler
                 // registration for the old chunk side channel; the B1231 design carries
@@ -413,7 +475,7 @@ namespace DashFallMod
             // way round) is how one of these silently goes missing for a whole session.
             try
             {
-                EventManager.AddEventListener("Event_Everyone_OnLevelSpawned", OnLevelSpawnedResetBaselines);
+                EventManager.Subscribe<LevelSpawned>(OnLevelSpawnedResetBaselines);
             }
             catch (Exception ex)
             {
@@ -479,7 +541,7 @@ namespace DashFallMod
 
             try
             {
-                EventManager.RemoveEventListener("Event_Everyone_OnLevelSpawned", OnLevelSpawnedResetBaselines);
+                EventManager.Unsubscribe<LevelSpawned>(OnLevelSpawnedResetBaselines);
             }
             catch (Exception ex)
             {
@@ -498,11 +560,12 @@ namespace DashFallMod
 
             _runnerObject = null;
             _runnerSpawned = false;
+            _spawnRefreshPending = false;
             _hasSyncedTweaks = false;
             _forceNextRefresh = true;
         }
 
-        private static void OnLevelSpawnedResetBaselines(Dictionary<string, object> _) => ResetCapturedBaselines();
+        private static void OnLevelSpawnedResetBaselines(LevelSpawned _) => ResetCapturedBaselines();
 
         /// <summary>
         /// Drops every transform baseline this feature has captured, so a freshly spawned
@@ -521,9 +584,11 @@ namespace DashFallMod
         internal static void ResetCapturedBaselines()
         {
             BeginNetClothHold();
+            ForgetArenaRoot();   // a new level: search for its arena again
 
             try {
                 ArenaProxyVisual.Clear();
+                ArenaEndGlass.ClearVisuals();
                 RestoreAllStrandedScenery();
 
                 // RESTORE BEFORE FORGETTING. Every one of these baselines is "the vanilla
@@ -578,7 +643,7 @@ namespace DashFallMod
                 if (goal == null) continue;
 
                 Transform t = goal.transform;
-                int rootId = t.GetInstanceID();
+                EntityId rootId = t.GetEntityId();
 
                 if (_goalBaseScale.TryGetValue(rootId, out Vector3 baseScale)) t.localScale = baseScale;
                 if (_goalBasePosition.TryGetValue(rootId, out Vector3 basePos)) t.localPosition = basePos;
@@ -586,14 +651,14 @@ namespace DashFallMod
                 var postColliders = t.Find("Goal Post Collider");
                 if (postColliders != null) {
                     foreach (var cap in postColliders.GetComponents<CapsuleCollider>()) {
-                        if (cap != null && _capsuleBaseRadius.TryGetValue(cap.GetInstanceID(), out float radius))
+                        if (cap != null && _capsuleBaseRadius.TryGetValue(cap.GetEntityId(), out float radius))
                             cap.radius = radius;
                     }
                 }
 
                 foreach (var child in t.GetComponentsInChildren<Transform>(true)) {
                     if (child == null) continue;
-                    int id = child.GetInstanceID();
+                    EntityId id = child.GetEntityId();
                     if (_framePartBaseScale.TryGetValue(id, out Vector3 partScale)) child.localScale = partScale;
                     if (_framePartBasePosition.TryGetValue(id, out Vector3 partPos)) child.localPosition = partPos;
                 }
@@ -687,6 +752,23 @@ namespace DashFallMod
             float arenaOffsetX   = ResolveOffset(useSynced, useSynced ? _syncedArenaOffsetX : cfg.ArenaOffsetX, "ArenaOffsetX");
             float arenaOffsetY   = ResolveOffset(useSynced, useSynced ? _syncedArenaOffsetY : cfg.ArenaOffsetY, "ArenaOffsetY");
             float arenaOffsetZ   = ResolveOffset(useSynced, useSynced ? _syncedArenaOffsetZ : cfg.ArenaOffsetZ, "ArenaOffsetZ");
+            // End-zone glass ramp. Part of the arena resize, so it is off whenever that is.
+            // Negative values have no meaning for any of the three (0 is "off" for the
+            // height and "work it out from the rink" for the two positions), so they
+            // floor at 0 rather than produce glass that dips below the boards.
+            float endGlassExtra  = arenaEnabled ? Mathf.Max(0f, ResolveOffset(useSynced, useSynced ? _syncedEndGlassExtraHeight : cfg.EndGlassExtraHeight, "EndGlassExtraHeight")) : 0f;
+            float endGlassStartZ = Mathf.Max(0f, ResolveOffset(useSynced, useSynced ? _syncedEndGlassRampStartZ : cfg.EndGlassRampStartZ, "EndGlassRampStartZ"));
+            float endGlassEndZ   = Mathf.Max(0f, ResolveOffset(useSynced, useSynced ? _syncedEndGlassRampEndZ : cfg.EndGlassRampEndZ, "EndGlassRampEndZ"));
+            // Off is off. With no extra height the two positions describe a ramp that
+            // does not exist, so they are dropped here rather than carried into the
+            // refresh hash, where editing one would tear down and rebuild the whole
+            // visual layer to arrive at exactly what was already on screen.
+            if (!ArenaEndGlass.IsOn(endGlassExtra))
+            {
+                endGlassExtra = 0f;
+                endGlassStartZ = 0f;
+                endGlassEndZ = 0f;
+            }
             int currentHash = ComputeRefreshHash(
                 enabled, thicknessScale, scaleX, scaleY, scaleZ, goalBackOffset,
                 arenaEnabled, arenaWidth, arenaHeight, arenaLength,
@@ -696,6 +778,11 @@ namespace DashFallMod
                 // Client-local, so it is not in ComputeRefreshHash: fold it in or
                 // switching the arena visual mode never triggers a rebuild.
                 currentHash = currentHash * 397 ^ (int)ResolveArenaVisualMode();
+                // Not in ComputeRefreshHash either, whose thirteen positional floats are
+                // easy enough to get out of order as it is.
+                currentHash = currentHash * 397 ^ endGlassExtra.GetHashCode();
+                currentHash = currentHash * 397 ^ endGlassStartZ.GetHashCode();
+                currentHash = currentHash * 397 ^ endGlassEndZ.GetHashCode();
             }
 
             // Two separate questions, and collapsing them is what tied arena state to
@@ -722,6 +809,10 @@ namespace DashFallMod
                     // vanilla-sized geometry and a lighting flash for everyone already in game.
                     if (configChanged) InvalidateVisualState();
 
+                    // Read by SyncArenaVisuals, for the collider, and by the proxy scan it
+                    // starts, for the glass itself.
+                    ArenaEndGlass.Configure(endGlassExtra, endGlassStartZ, endGlassEndZ);
+
                     SyncArenaVisuals(
                         arenaEnabled,
                         arenaWidth,
@@ -742,6 +833,13 @@ namespace DashFallMod
 
                     SyncGoals(enabled, thicknessScale, scaleX, scaleY, scaleZ, goalBackOffset,
                               arenaEnabled, arenaWidth, arenaHeight, arenaLength);
+                }
+                catch
+                {
+                    // The hash above already says "applied". Without this a pass that threw
+                    // part way through would not be tried again until something else forced one.
+                    _forceNextRefresh = true;
+                    throw;
                 }
                 finally { EndNetClothHold(); }
             }
@@ -823,7 +921,7 @@ namespace DashFallMod
                 };
             }
 
-            EventManager.TriggerEvent("Event_CompetitiveAdjustments_OnArenaSync", message);
+            ModEvents.TriggerEvent("Event_CompetitiveAdjustments_OnArenaSync", message);
         }
 
         /// <summary>
@@ -881,7 +979,7 @@ namespace DashFallMod
                 Mathf.Abs(lx.z) * localScale.x + Mathf.Abs(ly.z) * localScale.y + Mathf.Abs(lz.z) * localScale.z);
         }
 
-        private static readonly Dictionary<int, int> _loggedGoalFrontPin = new Dictionary<int, int>();
+        private static readonly Dictionary<EntityId, int> _loggedGoalFrontPin = new Dictionary<EntityId, int>();
 
         /// <summary>
         /// Re-reported whenever the numbers behind the pin change, because the difference
@@ -889,7 +987,7 @@ namespace DashFallMod
         /// nothing" is invisible in game on a rink you have not seen at vanilla scale.
         /// </summary>
         private static void LogGoalFrontPinOnce(
-            int rootId, string name, float frontOffsetZ, float sZ, float gZ, float worldShiftZ, float localShiftZ)
+            EntityId rootId, string name, float frontOffsetZ, float sZ, float gZ, float worldShiftZ, float localShiftZ)
         {
             int signature;
             unchecked { signature = frontOffsetZ.GetHashCode() * 397 ^ sZ.GetHashCode() * 31 ^ gZ.GetHashCode(); }
@@ -901,13 +999,13 @@ namespace DashFallMod
                 $" -> world shift {worldShiftZ:F4} m, local shift {localShiftZ:F4} m.");
         }
 
-        private static readonly HashSet<int> _loggedGoalPinSkipped = new HashSet<int>();
+        private static readonly HashSet<EntityId> _loggedGoalPinSkipped = new HashSet<EntityId>();
 
         /// <summary>
         /// Says so when the pin was wanted but could not be expressed, so the case reads
         /// differently in the log from "the pin ran" and from "the pin was never needed".
         /// </summary>
-        private static void LogGoalPinSkippedOnce(int rootId, string name, Transform parent)
+        private static void LogGoalPinSkippedOnce(EntityId rootId, string name, Transform parent)
         {
             if (!_loggedGoalPinSkipped.Add(rootId)) return;
 
@@ -962,7 +1060,7 @@ namespace DashFallMod
             _warnedLevelRootBaselineOffset = false;
         }
 
-        private static readonly HashSet<int> _loggedGoalTriggerParentage = new HashSet<int>();
+        private static readonly HashSet<EntityId> _loggedGoalTriggerParentage = new HashSet<EntityId>();
 
         /// <summary>
         /// Reports where the scoring volume sits relative to the goal, once per goal.
@@ -978,7 +1076,7 @@ namespace DashFallMod
         /// </summary>
         private static void LogGoalTriggerParentageOnce(Goal goal)
         {
-            if (goal == null || _loggedGoalTriggerParentage.Contains(goal.transform.GetInstanceID())) return;
+            if (goal == null || _loggedGoalTriggerParentage.Contains(goal.transform.GetEntityId())) return;
 
             try
             {
@@ -1013,7 +1111,7 @@ namespace DashFallMod
 
                 // Only after something was actually said, so a scan that ran too early
                 // retries on the next pass instead of latching silence.
-                _loggedGoalTriggerParentage.Add(goalRoot.GetInstanceID());
+                _loggedGoalTriggerParentage.Add(goalRoot.GetEntityId());
             }
             catch { }
         }
@@ -1054,6 +1152,10 @@ namespace DashFallMod
                 && !ApproxEqual(new Vector3(arenaWidth, arenaHeight, arenaLength), Vector3.one);
             var arenaWorld = new Vector3(arenaWidth, arenaHeight, arenaLength);
 
+            // Rebuilt on every pass, so it only ever lists goals that are alive and that
+            // this pass got through. HasUncompensatedGoal reads it.
+            _compensatedGoalIds.Clear();
+
             foreach (var goal in UnityEngine.Object.FindObjectsByType<Goal>(FindObjectsSortMode.None))
             {
                 if (goal == null) continue;
@@ -1064,7 +1166,7 @@ namespace DashFallMod
                 // We only change the transform when the current scale differs from the
                 // target to avoid repeatedly disrupting the cloth simulation.
                 var t = goal.transform;
-                int rootId = t.GetInstanceID();
+                EntityId rootId = t.GetEntityId();
 
                 // Off the object, not off a live measurement, for the same reason the level
                 // root is: a goal we have already scaled must never be re-measured as if it
@@ -1213,7 +1315,7 @@ namespace DashFallMod
                     bool hadCloth = cloth != null && cloth.enabled;
                     if (hadCloth) {
                         // Record the scale the net is running at BEFORE we change anything.
-                        _clothScaleWhenSuspended[cloth.GetInstanceID()] = cloth.transform.lossyScale;
+                        _clothScaleWhenSuspended[cloth.GetEntityId()] = cloth.transform.lossyScale;
                         cloth.enabled = false;
                     }
 
@@ -1225,6 +1327,10 @@ namespace DashFallMod
                     if (hadCloth) ReenableGoalNetCloth(new List<Cloth> { cloth });
                 }
 
+                // The goal is at its target scale and position: the runner no longer has
+                // to force a pass on its account.
+                _compensatedGoalIds.Add(goal.GetEntityId());
+
                 // ── Post collider thickness ───────────────────────────────────────
                 // Goal Post Collider holds 3 CapsuleColliders for the physical posts.
                 var postColliderT = t.Find("Goal Post Collider");
@@ -1232,7 +1338,7 @@ namespace DashFallMod
                 {
                     foreach (var cap in postColliderT.GetComponents<CapsuleCollider>())
                     {
-                        int id = cap.GetInstanceID();
+                        EntityId id = cap.GetEntityId();
                         if (!_capsuleBaseRadius.ContainsKey(id))
                             _capsuleBaseRadius[id] = cap.radius;
                         cap.radius = enabled
@@ -1321,16 +1427,21 @@ namespace DashFallMod
             return false;
         }
 
-        private static readonly HashSet<int> _compensatedGoalIds = new HashSet<int>();
+        // Goals the last SyncGoals pass brought to their target. Filled there; this set was
+        // declared and checked without ever being added to, which made every goal read as
+        // new and forced the full re-apply once a second for the whole session.
+        private static readonly HashSet<EntityId> _compensatedGoalIds = new HashSet<EntityId>();
 
         private static bool HasUncompensatedGoal() {
             foreach (var g in UnityEngine.Object.FindObjectsByType<Goal>(FindObjectsSortMode.None))
-                if (g != null && !_compensatedGoalIds.Contains(g.GetInstanceID())) return true;
+                if (g != null && !_compensatedGoalIds.Contains(g.GetEntityId())) return true;
             return false;
         }
     }
 
-    [HarmonyPatch(typeof(BaseGameMode<BaseGameModeConfig>), "OnGameStateChanged")]
+    // HandleGameStateChanged is what OnGameStateChanged(old, new) was up to B1231. The beta's
+    // OnGameStateChanged is the event handler in front of it and takes the message instead.
+    [HarmonyPatch(typeof(BaseGameMode<BaseGameModeConfig>), "HandleGameStateChanged")]
     public static class RefreshOnPregame {
         [HarmonyPrefix]
         public static bool Prefix(GameState oldGameState, GameState newGameState) {

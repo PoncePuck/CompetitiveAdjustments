@@ -80,7 +80,7 @@ namespace CompetitiveSkatingMod
                         {
                             mover.BurstUntil = now + cfg.FirstMoveTime;
                             mover.CooldownUntil = now + cfg.FirstMoveCooldown;
-                            me.Stamina.Value = Mathf.Max(0f, me.Stamina.Value - cfg.FirstMoveStamina);
+                            me.SetStamina(Mathf.Max(0f, me.Stamina - cfg.FirstMoveStamina));
                         }
                     }
                 }
@@ -102,7 +102,7 @@ namespace CompetitiveSkatingMod
         {
             var cfg = Skating.Cfg;
             if (!cfg.PressureEscape || me == null || me.Player == null) return;
-            if (me.Player.Role == PlayerRole.Goalie || me.Stamina.Value <= 0.05f) return;
+            if (me.Player.Role == PlayerRole.Goalie || me.Stamina <= 0.05f) return;
 
             int moveSign = MoveSign(move);
             int lateralSign = LateralSign(left, right);
@@ -114,7 +114,7 @@ namespace CompetitiveSkatingMod
             intent.Normalize();
 
             var opponent = NearestOpponent(me, cfg.EscapeRange);
-            if (opponent == null || opponent.HasFallen.Value) return;
+            if (opponent == null || opponent.HasFallen) return;
 
             Vector3 toOpponent = opponent.Rigidbody.position - me.Rigidbody.position;
             toOpponent.y = 0f;
@@ -137,8 +137,8 @@ namespace CompetitiveSkatingMod
             flatVel += intent * Mathf.Min(cfg.EscapeAccel * pressure * Time.fixedDeltaTime, cap - Mathf.Max(0f, along));
             if (applyStamina)
             {
-                me.Stamina.Value = Mathf.Max(0f, me.Stamina.Value
-                    - cfg.EscapeStaminaPerSecond * pressure * Time.fixedDeltaTime * staminaScale);
+                me.SetStamina(Mathf.Max(0f, me.Stamina
+                    - cfg.EscapeStaminaPerSecond * pressure * Time.fixedDeltaTime * staminaScale));
             }
         }
     }

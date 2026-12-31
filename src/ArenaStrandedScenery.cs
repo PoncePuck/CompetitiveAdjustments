@@ -92,10 +92,10 @@ namespace DashFallMod
             private static bool _probed;
             private static bool _warned;
 
-            private static readonly HashSet<int> _hidden = new HashSet<int>();
+            private static readonly HashSet<EntityId> _hidden = new HashSet<EntityId>();
 
             internal static Transform ManagerTransform =>
-                CrowdManager.Instance != null ? CrowdManager.Instance.transform : null;
+                MonoSingleton<CrowdManager>.Instance != null ? MonoSingleton<CrowdManager>.Instance.transform : null;
 
             private static FieldInfo ResolveMapField()
             {
@@ -117,9 +117,19 @@ namespace DashFallMod
                 return _mapField;
             }
 
+            // When the last full pass ran, and what it saw. The pass walks every crowd member
+            // through a non-generic dictionary (reflection, boxing, a transform read each), too much
+            // for every frame. Members the game spawns are already on their seats, so a pass is only
+            // needed when the hide switch flips, members come or go, or the rink may have been rescaled.
+            private static float _nextPassAt;
+            private static int _lastCount = -1;
+            private static bool _lastHide;
+            private static CrowdManager _lastManager;
+            private const float RecheckSeconds = 1f;
+
             internal static void Sync(bool hide)
             {
-                var manager = CrowdManager.Instance;
+                var manager = MonoSingleton<CrowdManager>.Instance;
                 if (manager == null) return;
 
                 var field = ResolveMapField();
@@ -127,6 +137,13 @@ namespace DashFallMod
 
                 if (!(field.GetValue(manager) is IDictionary map)) return;
 
+                float now = Time.unscaledTime;
+                if (hide == _lastHide && map.Count == _lastCount && manager == _lastManager && now < _nextPassAt)
+                    return;
+                _lastHide = hide;
+                _lastCount = map.Count;
+                _lastManager = manager;
+                _nextPassAt = now + RecheckSeconds;
                 foreach (DictionaryEntry entry in map)
                 {
                     var seat = entry.Key as Component;
@@ -134,7 +151,7 @@ namespace DashFallMod
                     if (seat == null || member == null) continue;
 
                     var memberTransform = member.transform;
-                    int id = memberTransform.gameObject.GetInstanceID();
+                    EntityId id = memberTransform.gameObject.GetEntityId();
 
                     if (hide)
                     {
@@ -160,16 +177,17 @@ namespace DashFallMod
             /// <summary>Undoes the hide. Seating needs no undo: the seats ARE the vanilla answer.</summary>
             internal static void Release()
             {
+                _lastCount = -1;   // the next Sync does a full pass
                 if (_hidden.Count == 0) return;
 
-                var manager = CrowdManager.Instance;
+                var manager = MonoSingleton<CrowdManager>.Instance;
                 var field = manager != null ? ResolveMapField() : null;
                 if (field != null && field.GetValue(manager) is IDictionary map)
                 {
                     foreach (DictionaryEntry entry in map)
                     {
                         if (!(entry.Value is Component member) || member == null) continue;
-                        if (_hidden.Contains(member.gameObject.GetInstanceID()) && !member.gameObject.activeSelf)
+                        if (_hidden.Contains(member.gameObject.GetEntityId()) && !member.gameObject.activeSelf)
                             member.gameObject.SetActive(true);
                     }
                 }
@@ -186,6 +204,8 @@ namespace DashFallMod
             // The follower runs even with no containers, because the crowd pass is driven
             // from its LateUpdate and the crowd no longer produces containers at all.
             EnsureSceneryFollower();
+            // Switched off by RestoreStrandedScenery; this is the only thing that feeds it.
+            if (!_sceneryFollower.enabled) _sceneryFollower.enabled = true;
             _sceneryFollower.Hide = ResolveHideArenaCrowd();
 
             if (containers == null || containers.Count == 0)
@@ -225,9 +245,9 @@ namespace DashFallMod
             if (a == null || b == null) return false;
             if (a.Length != b.Length) return false;
 
-            var seen = new HashSet<int>();
-            for (int i = 0; i < a.Length; i++) if (a[i] != null) seen.Add(a[i].GetInstanceID());
-            for (int i = 0; i < b.Length; i++) if (b[i] == null || !seen.Contains(b[i].GetInstanceID())) return false;
+            var seen = new HashSet<EntityId>();
+            for (int i = 0; i < a.Length; i++) if (a[i] != null) seen.Add(a[i].GetEntityId());
+            for (int i = 0; i < b.Length; i++) if (b[i] == null || !seen.Contains(b[i].GetEntityId())) return false;
 
             return true;
         }
@@ -262,7 +282,7 @@ namespace DashFallMod
             internal Matrix4x4 Delta = Matrix4x4.identity;
             internal bool Hide;
 
-            private readonly Dictionary<int, Vector3> _baselines = new Dictionary<int, Vector3>();
+            private readonly Dictionary<EntityId, Vector3> _baselines = new Dictionary<EntityId, Vector3>();
             private float _nextPrune;
 
             /// <summary>Puts every tracked child back on its vanilla position and forgets it.</summary>
@@ -276,7 +296,7 @@ namespace DashFallMod
                     for (int i = 0; i < container.childCount; i++)
                     {
                         Transform child = container.GetChild(i);
-                        if (_baselines.TryGetValue(child.GetInstanceID(), out Vector3 baseline))
+                        if (_baselines.TryGetValue(child.GetEntityId(), out Vector3 baseline))
                             child.position = baseline;
                     }
                 }
@@ -302,7 +322,7 @@ namespace DashFallMod
                     for (int i = 0; i < container.childCount; i++)
                     {
                         Transform child = container.GetChild(i);
-                        int id = child.GetInstanceID();
+                        EntityId id = child.GetEntityId();
 
                         if (!_baselines.TryGetValue(id, out Vector3 baseline))
                         {
@@ -331,16 +351,16 @@ namespace DashFallMod
             {
                 if (_baselines.Count < 512) return;
 
-                var live = new HashSet<int>();
+                var live = new HashSet<EntityId>();
                 for (int c = 0; c < Containers.Length; c++)
                 {
                     Transform container = Containers[c];
                     if (container == null) continue;
                     for (int i = 0; i < container.childCount; i++)
-                        live.Add(container.GetChild(i).GetInstanceID());
+                        live.Add(container.GetChild(i).GetEntityId());
                 }
 
-                var dead = new List<int>();
+                var dead = new List<EntityId>();
                 foreach (var kv in _baselines)
                     if (!live.Contains(kv.Key)) dead.Add(kv.Key);
 
@@ -357,6 +377,19 @@ namespace DashFallMod
             // members the game itself disabled stay disabled.
             CrowdSeating.Release();
             _sceneryFollower?.ReleaseContainers();
+
+            // And stop the follower, with its Hide flag cleared. It is DontDestroyOnLoad and
+            // its LateUpdate runs the crowd pass on every frame from whatever Hide was last
+            // set to, so releasing the crowd above was undone one frame later: with
+            // HideArenaCrowd on, turning arena tweaks off or joining a vanilla server left
+            // the crowd hidden for good. Disabling it also ends that per-frame pass for as
+            // long as there is no resized arena to follow. SyncStrandedScenery switches it
+            // back on.
+            if (_sceneryFollower != null)
+            {
+                _sceneryFollower.Hide = false;
+                _sceneryFollower.enabled = false;
+            }
 
             _lastReportedScenery = -1;
         }
