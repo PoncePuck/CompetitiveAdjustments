@@ -875,6 +875,15 @@ namespace CompetitiveAdjustments {
         // as the shooter sees it, so without their skating speed) or more. Stickhandling
         // lets go of the puck all the time, and anything slower than this gets no extra
         // speed, spends nothing and is not reported.
+        // A puck that was only on the stick for a moment also has to have been made
+        // fast by it: it must leave a third faster than it arrived. That leaves out a
+        // puck that is tipped or deflected (in fast, out no faster) and the taps of a
+        // quick dangle (sent back about as fast as it came), and keeps every real shot,
+        // a one-timer included. And within StickFlexHandlingTime seconds of the same
+        // stick letting the puck go, sending it back the other way is stickhandling
+        // however hard the tap, unless a slam is loaded (a slapshot after a dangle has
+        // its wind-up behind it). 0 switches that last rule off. A puck that was caught
+        // and swept (a wrist shot) is not judged by either.
         // StickFlexShotSpeedMultiplier scales every such shot, loaded or not: 0.85 makes
         // shots 15% slower (as the shooter sees it) and leaves handling and soft passes
         // alone; 1 changes nothing. A slowed shot is never slowed below
@@ -904,6 +913,7 @@ namespace CompetitiveAdjustments {
         // See StickMomentumFlex.cs and StickFlexVisual.cs.
         public bool EnableStickFlex = false;
         public float StickFlexMinShotSpeed = 10f;
+        public float StickFlexHandlingTime = 0.4f;
         public float StickFlexShotSpeedMultiplier = 1f;
         public float StickFlexMomentumBonus = 0.3f;
         public float StickFlexMomentumMinSwing = 1f;
@@ -977,7 +987,7 @@ namespace CompetitiveAdjustments {
         // Single source of truth for the config schema version.  Bump this
         // whenever fields are added or removed so existing files are migrated
         // (merged onto the current defaults) on the next load.
-        public const int CURRENT_VERSION = 69;
+        public const int CURRENT_VERSION = 70;
         public int ConfigVersion = CURRENT_VERSION;
         // Top-level section enables.  Each gates a whole feature category so
         // a user who only wants one category can disable the others without
@@ -1877,6 +1887,8 @@ namespace CompetitiveAdjustments {
                 // v67: a swing and a slam both need a wind-up that took time.
                 || !clean.Contains("\"StickFlexMomentumMinTime\"")
                 || !clean.Contains("\"StickFlexSlamMinAirTime\"")
+                // v70 on the flex branch: tips, deflections and handling taps are not shots.
+                || !clean.Contains("\"StickFlexHandlingTime\"")
                 // v61 (v51 on the branch without flex): stick unstuck for the shaft alone.
                 || !clean.Contains("\"StickShaftUnstuck\"")
                 || !clean.Contains("\"StickShaftStuckDistance\"")

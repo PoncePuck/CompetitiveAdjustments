@@ -65,6 +65,15 @@
 // counts when the puck leaves at StickFlexMinShotSpeed or more, as the shooter sees it.
 // Anything slower gets nothing, spends nothing and is not reported.
 //
+// And only shots the stick made. A puck that was on the stick for a moment has to leave a
+// third faster than it arrived: a tipped or deflected puck does not, nor does the puck of a
+// quick dangle, sent back about as fast as it came. The same stick sending the puck back
+// the other way within StickFlexHandlingTime of letting it go is stickhandling however
+// hard (a loaded slam excepted), and a puck clipped again on its way out of a shot is
+// that shot still. The puck's velocity from before the contact and when each stick last
+// let go of it are kept on the puck (StickFlexPuckBehaviour). A caught and swept puck is
+// not judged by any of this.
+//
 // When "the puck leaves" is. A struck puck (a slapshot, a one-timer) is gone the tick the
 // contact ends, and gets its extra speed then. A carried puck (a wrist shot) chatters on
 // the blade through the sweep, and an early kick would throw it off the blade before the
@@ -179,6 +188,23 @@ namespace CompetitivePuckTweaks.src
         // StickFlexMinShotSpeed is never read as less than this, and an extra speed smaller
         // than MIN_KICK is not worth writing to the rigidbody.
         private const float MIN_RELEASE_SPEED = 1f;
+
+        // A struck puck is a shot when the stick is what made it fast: it has to leave
+        // this share of its speed faster than it arrived (both as the player sees them),
+        // so a third faster or more. A puck that is tipped or deflected arrives fast and
+        // leaves no faster; a tap in a run of stickhandling sends back a puck that came
+        // about as fast as it goes; a shot, a one-timer included, leaves far faster than
+        // whatever it was doing before.
+        private const float SHOT_GAIN_SHARE = 0.25f;
+
+        // A stick back on a puck this soon after leaving it is the same touch, chattering.
+        internal const float CHATTER_SECONDS = 0.05f;
+
+        // A puck the same stick let go of this recently and is sending on the same way
+        // (within 60 degrees) is still in the one sweep: bouncing along the blade of a
+        // wrist shot, or clipped again on its way out of a shot.
+        private const float SAME_SWEEP_SECONDS = 0.5f;
+        private const float SAME_SWEEP_COS = 0.5f;
         private const float MIN_KICK = 0.05f;
 
         // ── what players see ────────────────────────────────────────────────
@@ -729,21 +755,37 @@ namespace CompetitivePuckTweaks.src
         /// <paramref name="aimTravelAtStart"/> and <paramref name="swingSecondsAtStart"/>
         /// (see <see cref="Snapshot"/>) count too.
         /// </param>
-        internal static void Release(Puck puck, Stick stick, bool struck, Vector3 bladeTravelAtStart, Vector3 aimTravelAtStart,
-                                     float swingSecondsAtStart, float runLengthAtStart)
+        /// <param name="incomingVelocity">The puck's velocity before this stick touched it.</param>
+        /// <param name="sinceLastOnStick">
+        /// Seconds between this stick last letting go of this puck and touching it again
+        /// for this release; infinity if it had not had it.
+        /// </param>
+        /// <param name="lastWasShot">That earlier release was a shot.</param>
+        /// <param name="lastWay">
+        /// The way the puck left this stick that earlier time, as its player saw it (in
+        /// the body rotation frame); zero if it had not, or barely moved.
+        /// </param>
+        /// <param name="way">The same for this release, for the next one.</param>
+        /// <returns>True if this release was a shot.</returns>
+        internal static bool Release(Puck puck, Stick stick, bool struck, Vector3 bladeTravelAtStart, Vector3 aimTravelAtStart,
+                                     float swingSecondsAtStart, float runLengthAtStart,
+                                     Vector3 incomingVelocity, float sinceLastOnStick, bool lastWasShot, Vector3 lastWay,
+                                     out Vector3 way)
         {
+            way = Vector3.zero;
+
             var cfg = PluginCore.config;
-            if (cfg == null || !cfg.EnableStickFlex || !IsServer) return;
-            if (puck == null || stick == null) return;
+            if (cfg == null || !cfg.EnableStickFlex || !IsServer) return false;
+            if (puck == null || stick == null) return false;
 
             State state = Find(stick);
-            if (state == null) return;
+            if (state == null) return false;
 
             Rigidbody puckRigidbody = puck.Rigidbody;
-            if (puckRigidbody == null || puckRigidbody.isKinematic || puck.IsReplay || puck.IsFrozen) return;
+            if (puckRigidbody == null || puckRigidbody.isKinematic || puck.IsReplay || puck.IsFrozen) return false;
 
             PlayerBody body = stick.PlayerBody;
-            if (body == null || body.Rigidbody == null) return;
+            if (body == null || body.Rigidbody == null) return false;
 
             // The shot as the shooter sees it: what the stick gave the puck, without the
             // speed the two of them were already skating at.
@@ -757,11 +799,48 @@ namespace CompetitivePuckTweaks.src
             // it is: no extra speed, nothing spent, nothing reported.
             float minShotSpeed = cfg.StickFlexMinShotSpeed;
             if (!(minShotSpeed >= MIN_RELEASE_SPEED)) minShotSpeed = MIN_RELEASE_SPEED;
-            if (!(shotSpeed >= minShotSpeed)) return;
-            Vector3 direction = shot / shotSpeed;
-
             Quaternion frame = body.Rigidbody.transform.rotation;
+            Vector3 direction = shotSpeed > MIN_RELEASE_SPEED * 0.5f ? shot / shotSpeed : Vector3.zero;
             Vector3 directionInFrame = Quaternion.Inverse(frame) * direction;
+            way = directionInFrame;
+
+            if (!(shotSpeed >= minShotSpeed)) return false;
+
+            float now = Time.fixedTime;
+
+            // The puck this stick let go of a moment ago, still going the way it was sent.
+            bool sameSweep = sinceLastOnStick < SAME_SWEEP_SECONDS && Vector3.Dot(lastWay, directionInFrame) > SAME_SWEEP_COS;
+
+            // A shot is one release. The puck coming off the blade and clipping it again
+            // on its way out is still that shot, not a second one.
+            if (lastWasShot && (sinceLastOnStick < CHATTER_SECONDS || (struck && sameSweep)))
+                return Skipped(cfg, stick, "the same shot again", shotSpeed, 0f, sinceLastOnStick);
+
+            // Judged only for a puck that was on the stick for a moment. One that was
+            // caught and then swept off it (a wrist shot) was the stick's all along.
+            if (struck)
+            {
+                // What the puck arrived with, as the player sees it.
+                float incomingSpeed = (incomingVelocity - body.Rigidbody.linearVelocity).magnitude;
+
+                // The stick has to be what made it fast. Tipped and deflected pucks come
+                // in fast and leave no faster, and so does the puck of a quick dangle,
+                // sent back about as fast as it came. Not asked of a puck still in the
+                // one sweep: what it arrived with is that sweep's own doing.
+                if (!sameSweep && shotSpeed - incomingSpeed < SHOT_GAIN_SHARE * shotSpeed)
+                    return Skipped(cfg, stick, float.IsInfinity(sinceLastOnStick) || sinceLastOnStick >= SAME_SWEEP_SECONDS
+                                                   ? "tipped or deflected" : "handling, sent back no faster than it came",
+                                   shotSpeed, incomingSpeed, sinceLastOnStick);
+
+                // Stickhandling: the same stick sending the puck back the other way a
+                // moment after letting it go, however hard. A slapshot after a dangle has
+                // its wind-up behind it, which loaded a slam, so a loaded slam is never
+                // handling.
+                float handlingTime = cfg.StickFlexHandlingTime;
+                if (handlingTime > 0f && sinceLastOnStick >= CHATTER_SECONDS && sinceLastOnStick < handlingTime
+                    && Vector3.Dot(lastWay, directionInFrame) < 0f && !(SlamNow(state, cfg, now) > 0f))
+                    return Skipped(cfg, stick, "handling, sent back the other way", shotSpeed, incomingSpeed, sinceLastOnStick);
+            }
 
             // StickFlexShotSpeedMultiplier: every shot, loaded or not, leaves this much
             // faster or slower as its shooter sees it. A slowed shot is not slowed past
@@ -797,7 +876,6 @@ namespace CompetitivePuckTweaks.src
             // gives more for what it reads (the slam was read when it landed).
             float stiffness = StickFlexOwn.Stiffness(stick, cfg);
 
-            float now = Time.fixedTime;
             float momentum = Curve(swing / stiffness, cfg.StickFlexMomentumMinSwing, cfg.StickFlexMomentumFullSwing)
                            * TimeShare(cfg, swingSeconds);
             float slam = SlamNow(state, cfg, now);
@@ -864,6 +942,29 @@ namespace CompetitivePuckTweaks.src
             if (cfg.DebugStickFlex)
                 Report(stick, struck, swing, swingSeconds, momentum, slamSpeed, slamHeight, slamAir, slam, pressDepth, press, swingSpeed, speedBefore, speedAfter,
                        StickFlexOwn.ServerRating(stick, cfg), stiffness);
+            return true;
+        }
+
+        /// <summary>
+        /// A fast release that is not a shot: nothing is added, spent or shown. With
+        /// DebugStickFlex it goes to the server log, not the chat, with what it was
+        /// judged on.
+        /// </summary>
+        private static bool Skipped(CompetitiveAdjustments.CompTweaksConfig cfg, Stick stick, string why, float shotSpeed,
+                                    float incomingSpeed, float sinceLastOnStick)
+        {
+            if (!cfg.DebugStickFlex) return false;
+            try
+            {
+                Player player = stick.Player;
+                PluginCore.Log("[StickFlex] " + (player != null ? player.Username.ToString() : "?") + ": not a shot (" + why + "): left at "
+                             + shotSpeed.ToString("0.0") + " m/s, came in at " + incomingSpeed.ToString("0.0")
+                             + " m/s, "
+                             + (float.IsInfinity(sinceLastOnStick) ? "not on this stick before" : sinceLastOnStick.ToString("0.00") + " s since it was last on this stick")
+                             + ".");
+            }
+            catch (Exception) { }
+            return false;
         }
 
         /// <summary>
@@ -1354,14 +1455,57 @@ namespace CompetitivePuckTweaks.src
             public Vector3 AimTravelAtStart;
             public float SwingSecondsAtStart;
             public float RunLengthAtStart;
+            public Vector3 IncomingVelocity;
+            public float SinceLastOnStick;
+            public bool LastWasShot;
+            public Vector3 LastWay;
         }
 
+        // The last time each stick let go of this puck, and whether that was a shot.
+        private struct Left
+        {
+            public Stick Stick;
+            public float At;
+            public bool WasShot;
+            public Vector3 Way;
+        }
+
+        private const int LEFT_KEPT = 6;
+
         private readonly List<Touch> _touches = new List<Touch>(4);
+        private readonly List<Left> _left = new List<Left>(LEFT_KEPT);
         private Puck _puck;
+        private Rigidbody _rigidbody;
+        private Vector3 _velocityBefore;
 
         private void Awake()
         {
             _puck = GetComponent<Puck>();
+            _rigidbody = GetComponent<Rigidbody>();
+        }
+
+        // The puck's velocity from before the physics step that is about to run, which is
+        // what a stick it meets in that step finds it with: by the time the contact is
+        // reported the velocity is already the one it left the collision with. Taken in
+        // both loops because the game steps its physics from either (PhysicsManager).
+        private void RememberVelocity()
+        {
+            if (_rigidbody != null) _velocityBefore = _rigidbody.linearVelocity;
+        }
+
+        private void Update() => RememberVelocity();
+
+        private void NoteLeft(Stick stick, float at, bool wasShot, Vector3 way)
+        {
+            var left = new Left { Stick = stick, At = at, WasShot = wasShot, Way = way };
+            for (int i = 0; i < _left.Count; i++)
+            {
+                if (_left[i].Stick != stick) continue;
+                _left[i] = left;
+                return;
+            }
+            if (_left.Count >= LEFT_KEPT) _left.RemoveAt(0);
+            _left.Add(left);
         }
 
         private static bool IsServer => NetworkManager.Singleton != null && NetworkManager.Singleton.IsServer;
@@ -1383,7 +1527,19 @@ namespace CompetitivePuckTweaks.src
                     return;
                 }
 
-                var touch = new Touch { Stick = stick, StartedAt = now, LastTouchedAt = now };
+                var touch = new Touch
+                {
+                    Stick = stick, StartedAt = now, LastTouchedAt = now,
+                    IncomingVelocity = _velocityBefore, SinceLastOnStick = float.PositiveInfinity,
+                };
+                for (int i = 0; i < _left.Count; i++)
+                {
+                    if (_left[i].Stick != stick) continue;
+                    touch.SinceLastOnStick = Mathf.Max(0f, now - _left[i].At);
+                    touch.LastWasShot = _left[i].WasShot;
+                    touch.LastWay = _left[i].Way;
+                    break;
+                }
                 StickMomentumFlex.Snapshot(stick, out touch.BladeTravelAtStart, out touch.AimTravelAtStart, out touch.SwingSecondsAtStart,
                                            out touch.RunLengthAtStart);
                 _touches.Add(touch);
@@ -1393,13 +1549,18 @@ namespace CompetitivePuckTweaks.src
 
         private void FixedUpdate()
         {
-            if (_touches.Count == 0) return;
+            if (_touches.Count == 0)
+            {
+                RememberVelocity();
+                return;
+            }
 
             try
             {
                 if (!StickMomentumFlex.Enabled || !IsServer || _puck == null || _puck.CollisionReporter == null)
                 {
                     _touches.Clear();
+                    _left.Clear();
                     return;
                 }
 
@@ -1428,11 +1589,18 @@ namespace CompetitivePuckTweaks.src
                     if (!struck && touch.ClearTicks < StickMomentumFlex.CONFIRM_TICKS) continue;
 
                     _touches.RemoveAt(i);
-                    StickMomentumFlex.Release(_puck, touch.Stick, struck, touch.BladeTravelAtStart, touch.AimTravelAtStart,
-                                              touch.SwingSecondsAtStart, touch.RunLengthAtStart);
+                    bool shot = StickMomentumFlex.Release(_puck, touch.Stick, struck, touch.BladeTravelAtStart, touch.AimTravelAtStart,
+                                                          touch.SwingSecondsAtStart, touch.RunLengthAtStart,
+                                                          touch.IncomingVelocity, touch.SinceLastOnStick, touch.LastWasShot,
+                                                          touch.LastWay, out Vector3 way);
+                    // A shot clipped again on its way out stays that shot for as long as
+                    // the clipping goes on.
+                    bool sameShot = !shot && touch.LastWasShot && touch.SinceLastOnStick < StickMomentumFlex.CHATTER_SECONDS;
+                    NoteLeft(touch.Stick, touch.LastTouchedAt, shot || sameShot, way);
                 }
             }
             catch (Exception e) { StickMomentumFlex.ReportOnce("puck release", e); }
+            finally { RememberVelocity(); }
         }
     }
 
